@@ -1,0 +1,224 @@
+{
+  "id": "20261127-141238_5m_minvol_1_candles",
+  "created": "2026-11-27T14:12:38.472Z",
+  "symbol": "NQ=F",
+  "interval": "5m",
+  "window": {
+    "from": "2026-09-03 00:05",
+    "to": "2026-11-24 08:30",
+    "days": 69,
+    "candles": 15697,
+    "formingLast": false
+  },
+  "gamma": {
+    "snapshots": 1,
+    "from": "2026-11-14 07:36",
+    "to": "2026-11-14 07:36",
+    "tradesWithSnapshot": 1
+  },
+  "footprint": {
+    "candles": 8053,
+    "from": "2026-10-14 01:30",
+    "source": "estimated from 1m bars",
+    "rowStep": 5
+  },
+  "engine": "apps/web/lib/tv/ar-strategy.ts",
+  "costs": {
+    "instrument": "NQ",
+    "contracts": 1,
+    "commission": null,
+    "slipTicks": 1,
+    "roundTripPts": 0.725
+  },
+  "a": {
+    "settings": {
+      "swingMult": 2,
+      "valueRows": 30,
+      "envWindow": 12,
+      "envWindow4h": 6,
+      "windowStart": 570,
+      "windowEnd": 960,
+      "flatAt": 960,
+      "minRR": 1.5,
+      "entry": "pullback",
+      "entryWait": 3,
+      "confirmWithin": 6,
+      "candleRule": "beyond",
+      "stopBuffer": 0.1,
+      "requireOutsideValue": false,
+      "allowWarnings": true,
+      "requireStack": false,
+      "confirm": "candles",
+      "absorbVol": 1.5,
+      "flipShare": 0.1,
+      "flowRule": "tree",
+      "absorbAt": "extreme",
+      "zone": "fib",
+      "gamma": "off",
+      "sessionLegs": false,
+      "trendRule": "swings",
+      "envRule": "structure",
+      "compress": 0.6,
+      "minVolume": 0,
+      "sideways": "warn",
+      "sidewaysWhen": "both",
+      "range": "both",
+      "rangeDays": 7,
+      "legRule": "structure",
+      "legTrades": 3,
+      "breakeven": 25,
+      "breakevenUnit": "points",
+      "trail": "candle"
+    },
+    "changed": {
+      "confirm": "candles"
+    },
+    "stats": {
+      "trades": 25,
+      "wins": 10,
+      "losses": 15,
+      "winRate": 0.4,
+      "gross": -5365.834743915257,
+      "cost": 362.5,
+      "net": -5728.334743915257,
+      "avgNet": -229.13338975661026,
+      "medianNet": -14.5,
+      "avgR": -0.110735442700209,
+      "medianR": -0.012167146205085867,
+      "profitFactor": 0.4179829993471735,
+      "avgWin": 411.38773177427356,
+      "avgLoss": -656.1474707771995,
+      "best": 739.3602009582246,
+      "worst": -3022,
+      "maxDrawdown": 5728.334743915257,
+      "netWithoutTop3": -7878.3266469613445,
+      "byOutcome": {
+        "stop": {
+          "n": 8,
+          "net": -6733.212061657992
+        },
+        "trail": {
+          "n": 10,
+          "net": 4113.877317742736
+        },
+        "breakeven": {
+          "n": 6,
+          "net": -87
+        },
+        "time": {
+          "n": 1,
+          "net": -3022
+        }
+      },
+      "byDir": {
+        "long": {
+          "n": 4,
+          "net": -576.5234851452697,
+          "wins": 2
+        },
+        "short": {
+          "n": 21,
+          "net": -5151.811258769987,
+          "wins": 8
+        }
+      }
+    },
+    "skips": 145
+  },
+  "b": {
+    "settings": {
+      "swingMult": 2,
+      "valueRows": 30,
+      "envWindow": 12,
+      "envWindow4h": 6,
+      "windowStart": 570,
+      "windowEnd": 960,
+      "flatAt": 960,
+      "minRR": 1.5,
+      "entry": "pullback",
+      "entryWait": 3,
+      "confirmWithin": 6,
+      "candleRule": "beyond",
+      "stopBuffer": 0.1,
+      "requireOutsideValue": false,
+      "allowWarnings": true,
+      "requireStack": false,
+      "confirm": "candles",
+      "absorbVol": 1.5,
+      "flipShare": 0.1,
+      "flowRule": "tree",
+      "absorbAt": "extreme",
+      "zone": "fib",
+      "gamma": "off",
+      "sessionLegs": false,
+      "trendRule": "swings",
+      "envRule": "structure",
+      "compress": 0.6,
+      "minVolume": 1,
+      "sideways": "warn",
+      "sidewaysWhen": "both",
+      "range": "both",
+      "rangeDays": 7,
+      "legRule": "structure",
+      "legTrades": 3,
+      "breakeven": 25,
+      "breakevenUnit": "points",
+      "trail": "candle"
+    },
+    "changed": {
+      "confirm": "candles",
+      "minVolume": 1
+    },
+    "stats": {
+      "trades": 22,
+      "wins": 10,
+      "losses": 12,
+      "winRate": 0.45454545454545453,
+      "gross": -4384.808849526671,
+      "cost": 319,
+      "net": -4703.808849526671,
+      "avgNet": -213.80949316030322,
+      "medianNet": -14.5,
+      "avgR": -0.12291532075114553,
+      "medianR": -0.00805893984608361,
+      "profitFactor": 0.43967362682162947,
+      "avgWin": 369.09572630248294,
+      "avgLoss": -699.563842712625,
+      "best": 709.2626953139261,
+      "worst": -3022,
+      "maxDrawdown": 4703.808849526671,
+      "netWithoutTop3": -6557.440551614534,
+      "byOutcome": {
+        "stop": {
+          "n": 6,
+          "net": -5300.266112551501
+        },
+        "trail": {
+          "n": 8,
+          "net": 3027.4572630248294
+        },
+        "breakeven": {
+          "n": 5,
+          "net": -72.5
+        },
+        "time": {
+          "n": 3,
+          "net": -2358.5
+        }
+      },
+      "byDir": {
+        "long": {
+          "n": 4,
+          "net": -576.5234851452697,
+          "wins": 2
+        },
+        "short": {
+          "n": 18,
+          "net": -4127.285364381401,
+          "wins": 8
+        }
+      }
+    },
+    "skips": 154
+  }
+}

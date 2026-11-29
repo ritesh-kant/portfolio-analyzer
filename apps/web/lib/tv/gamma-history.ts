@@ -22,6 +22,16 @@ export interface GammaSet {
   gammaWall: number | null;
   /** $ per 1 % move, summed over every contract in the set. */
   netGex: number;
+  /**
+   * TanukiTrade's walls (C1… / P1…: largest positive net GEX above the HVL, largest negative below it), the ones his
+   * screen shows; absent in snapshots recorded before 2026-11-28 (then `callWalls` / `putWalls` stand in).
+   */
+  tw?: { calls: number[]; puts: number[] };
+  /** The transition band around the flip, cT above and pT below (`transitionEdges`); absent before 2026-11-28. */
+  cT?: number | null;
+  pT?: number | null;
+  /** Strikes carrying two or more TanukiTrade labels (his "stacked" levels), with the labels; absent before 2026-11-28. */
+  stacks?: { strike: number; labels: string[] }[];
 }
 
 export interface GammaSnap {
@@ -49,6 +59,27 @@ export interface GammaLevel {
 
 export type GammaRegime = 'positive' | 'negative';
 
+/**
+ * TanukiTrade's four profile states, as its sidebar names them on his screens: above cT = positive gamma, HVL to cT =
+ * positive transition, pT to HVL = negative transition, below pT = negative gamma. Without cT / pT (older snapshots)
+ * only the two outer ones are used.
+ */
+export type GammaZone = 'positive' | 'positive transition' | 'negative transition' | 'negative';
+
+/**
+ * Which options the regime and levels come from: the nearest expiry only (his screen: 0 DTE on NQ; on NIFTY the
+ * nearest weekly expiry), or every expiry in the recorder's window.
+ */
+export type GammaScope = 'nearest' | 'all';
+
+/** A level he treats as a decision point: the flip, the first wall on each side, or a strike with this many labels. */
+export interface GammaLevelInfo extends GammaLevel {
+  /** 'flip' | 'wall' (C1/P1) | 'wall2' (C2…, P2…) | 'stack' (a non-wall strike with several labels) | 'gamma wall'. */
+  kind: 'flip' | 'wall' | 'wall2' | 'stack' | 'gamma wall';
+  /** TanukiTrade labels on that strike (empty when the snapshot has none). */
+  labels: string[];
+}
+
 /** Snapshots older than this (4 days: a Friday read still covers Monday) are not used. */
 export const GAMMA_MAX_AGE = 4 * 86_400;
 
@@ -60,6 +91,10 @@ const set = (l: GexLevels | undefined): GammaSet | null =>
         putWalls: l.putWalls.slice(0, 3),
         gammaWall: l.gammaWall ?? null,
         netGex: l.netGex,
+        ...(l.walls ? { tw: { calls: l.walls.calls.slice(0, 7), puts: l.walls.puts.slice(0, 7) } } : {}),
+        ...(l.cTrans !== undefined ? { cT: l.cTrans } : {}),
+        ...(l.pTrans !== undefined ? { pT: l.pTrans } : {}),
+        ...(l.tags ? { stacks: l.tags.filter((t) => t.labels.length >= 2) } : {}),
       }
     : null;
 
@@ -112,6 +147,13 @@ export function parseSnapshots(text: string): GammaSnap[] {
   return out.sort((a, b) => a.asOf - b.asOf);
 }
 
+/** Two lists of snapshots as one, oldest first; the same read (symbol and time) is kept once. */
+export function mergeSnapshots(a: GammaSnap[], b: GammaSnap[]): GammaSnap[] {
+  const by = new Map<string, GammaSnap>();
+  for (const s of [...a, ...b]) by.set(`${s.symbol}|${s.asOf}`, s);
+  return [...by.values()].sort((x, y) => x.asOf - y.asOf);
+}
+
 /** The newest snapshot read at or before `t` (unix seconds), if it is at most `maxAge` old. */
 export function snapAt(snaps: GammaSnap[], t: number, maxAge = GAMMA_MAX_AGE): GammaSnap | null {
   let lo = 0;
@@ -129,37 +171,117 @@ export function snapAt(snaps: GammaSnap[], t: number, maxAge = GAMMA_MAX_AGE): G
   return t - s.asOf <= maxAge ? s : null;
 }
 
-/** Flip, walls and the gamma wall in chart prices (the 'all' set: every expiry in the window). */
-export function gammaLevels(s: GammaSnap): GammaLevel[] {
+/** The set a scope reads: the nearest expiry when the snapshot has it, else every expiry. */
+export function gammaSet(s: GammaSnap, scope: GammaScope = 'all'): GammaSet {
+  return scope === 'nearest' && s.nearest ? s.nearest : s.all;
+}
+
+/** Flip, walls and the gamma wall in chart prices (the 'all' set unless `scope` says otherwise). */
+export function gammaLevels(s: GammaSnap, scope: GammaScope = 'all'): GammaLevel[] {
   const k = s.scale;
+  const g = gammaSet(s, scope);
   const out: GammaLevel[] = [];
-  if (s.all.flip != null) out.push({ name: 'gamma flip', price: s.all.flip * k });
-  s.all.callWalls.forEach((p, i) => out.push({ name: `C${i + 1}`, price: p * k }));
-  s.all.putWalls.forEach((p, i) => out.push({ name: `P${i + 1}`, price: p * k }));
-  if (s.all.gammaWall != null) out.push({ name: 'gamma wall', price: s.all.gammaWall * k });
+  if (g.flip != null) out.push({ name: 'gamma flip', price: g.flip * k });
+  (g.tw?.calls ?? g.callWalls).slice(0, 3).forEach((p, i) => out.push({ name: `C${i + 1}`, price: p * k }));
+  (g.tw?.puts ?? g.putWalls).slice(0, 3).forEach((p, i) => out.push({ name: `P${i + 1}`, price: p * k }));
+  if (g.gammaWall != null) out.push({ name: 'gamma wall', price: g.gammaWall * k });
   return out;
 }
 
 /**
- * The regime at a price: above the flip = positive, below = negative. With no flip in range, the sign of the net
- * GEX decides (`basis: 'net'`).
+ * Every level with what it is, in chart prices: the flip (HVL), C1/P1 ('wall'), the other walls ('wall2'), strikes
+ * with at least `stackMin` TanukiTrade labels that are not already a wall ('stack'), and the gamma wall. One entry
+ * per price: a stacked wall stays a wall and carries its labels.
  */
-export function gammaRegime(s: GammaSnap, price: number): { regime: GammaRegime; basis: 'flip' | 'net'; flip: number | null } {
-  if (s.all.flip != null) {
-    const flip = s.all.flip * s.scale;
-    return { regime: price >= flip ? 'positive' : 'negative', basis: 'flip', flip };
+export function gammaLevelInfo(s: GammaSnap, scope: GammaScope = 'all', stackMin = 3): GammaLevelInfo[] {
+  const k = s.scale;
+  const g = gammaSet(s, scope);
+  const labelsAt = new Map((g.stacks ?? []).map((t) => [t.strike, t.labels]));
+  const out = new Map<number, GammaLevelInfo>();
+  const add = (strike: number, name: string, kind: GammaLevelInfo['kind']) => {
+    if (!out.has(strike)) out.set(strike, { name, price: strike * k, kind, labels: labelsAt.get(strike) ?? [] });
+  };
+  if (g.flip != null) out.set(g.flip, { name: 'HVL', price: g.flip * k, kind: 'flip', labels: [] });
+  // Snapshots from before 2026-11-28 only have the older walls (call gamma above spot, put gamma below it). On his
+  // screen a call wall is never below the HVL nor a put wall above it, so those are left out here.
+  const calls = g.tw?.calls ?? g.callWalls.filter((p) => g.flip == null || p >= g.flip);
+  const puts = g.tw?.puts ?? g.putWalls.filter((p) => g.flip == null || p <= g.flip);
+  if (calls[0] != null) add(calls[0], 'C1', 'wall');
+  if (puts[0] != null) add(puts[0], 'P1', 'wall');
+  for (const t of g.stacks ?? []) if (t.labels.length >= stackMin) add(t.strike, t.labels.join('·'), 'stack');
+  calls.slice(1, 3).forEach((p, i) => add(p, `C${i + 2}`, 'wall2'));
+  puts.slice(1, 3).forEach((p, i) => add(p, `P${i + 2}`, 'wall2'));
+  if (g.gammaWall != null) add(g.gammaWall, 'gamma wall', 'gamma wall');
+  return [...out.values()].sort((a, b) => a.price - b.price);
+}
+
+/**
+ * His wall zones: "here is the put wall … and then we had net put volume, put volume and absolute open interest sitting
+ * right below it, so I treated this more so as a zone" (P1 29,980 to the next strike 29,940; daily recap 22 Jul). The
+ * strike next to a wall on its far side (`dir` 'up' = a long at a wall below price, so the strike below it), in chart
+ * prices, when that strike carries at least `minLabels` TanukiTrade labels; else null. The strike step is the
+ * smallest gap between the set's strikes. `minLabels` 2 is OUR number (his example had three).
+ */
+export function wallZoneEdge(s: GammaSnap, scope: GammaScope, strike: number, dir: 'up' | 'down', minLabels = 2): number | null {
+  const g = gammaSet(s, scope);
+  const strikes = [...new Set([...(g.tw?.calls ?? g.callWalls), ...(g.tw?.puts ?? g.putWalls), ...(g.stacks ?? []).map((t) => t.strike)])].sort((a, b) => a - b);
+  let step = Infinity;
+  for (let k = 1; k < strikes.length; k += 1) step = Math.min(step, strikes[k]! - strikes[k - 1]!);
+  if (!Number.isFinite(step) || step <= 0) return null;
+  const next = dir === 'up' ? strike - step : strike + step;
+  const hit = (g.stacks ?? []).find((t) => Math.abs(t.strike - next) < step * 1e-6);
+  return hit && hit.labels.length >= minLabels ? next * s.scale : null;
+}
+
+/** The levels he trades at and holds toward: the HVL, C1, P1 and stacked strikes (not C2/P2… or the gamma wall). */
+export const isMajor = (l: GammaLevelInfo) => l.kind === 'flip' || l.kind === 'wall' || l.kind === 'stack';
+
+/**
+ * The regime at a price: above the flip = positive, below = negative. With no flip in range, the sign of the net
+ * GEX decides (`basis: 'net'`). `zone` adds TanukiTrade's transition band when the snapshot has cT / pT.
+ */
+export function gammaRegime(
+  s: GammaSnap,
+  price: number,
+  scope: GammaScope = 'all',
+): { regime: GammaRegime; zone: GammaZone; basis: 'flip' | 'net'; flip: number | null } {
+  const g = gammaSet(s, scope);
+  if (g.flip != null) {
+    const flip = g.flip * s.scale;
+    const regime: GammaRegime = price >= flip ? 'positive' : 'negative';
+    const cT = g.cT != null ? g.cT * s.scale : null;
+    const pT = g.pT != null ? g.pT * s.scale : null;
+    const zone: GammaZone =
+      regime === 'positive'
+        ? cT != null && price < cT
+          ? 'positive transition'
+          : 'positive'
+        : pT != null && price > pT
+          ? 'negative transition'
+          : 'negative';
+    return { regime, zone, basis: 'flip', flip };
   }
-  return { regime: s.all.netGex >= 0 ? 'positive' : 'negative', basis: 'net', flip: null };
+  const regime: GammaRegime = g.netGex >= 0 ? 'positive' : 'negative';
+  return { regime, zone: regime, basis: 'net', flip: null };
 }
 
 /**
  * The first gamma level a trade meets on its way to the target: strictly between entry and target, nearest the
- * entry. Null when none lies in between.
+ * entry. `which: 'major'` only counts the HVL, C1, P1 and stacked strikes. Null when none lies in between.
  */
-export function firstLevelBefore(s: GammaSnap, dir: 'long' | 'short', entry: number, target: number): GammaLevel | null {
+export function firstLevelBefore(
+  s: GammaSnap,
+  dir: 'long' | 'short',
+  entry: number,
+  target: number,
+  scope: GammaScope = 'all',
+  which: 'any' | 'major' = 'any',
+  stackMin = 3,
+): GammaLevelInfo | null {
   const long = dir === 'long';
-  let best: GammaLevel | null = null;
-  for (const l of gammaLevels(s)) {
+  let best: GammaLevelInfo | null = null;
+  for (const l of gammaLevelInfo(s, scope, stackMin)) {
+    if (which === 'major' && !isMajor(l)) continue;
     const between = long ? l.price > entry && l.price < target : l.price < entry && l.price > target;
     if (!between) continue;
     if (!best || (long ? l.price < best.price : l.price > best.price)) best = l;

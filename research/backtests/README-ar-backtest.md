@@ -74,11 +74,12 @@ pnpm bt:ar --from 2026-10-14 --set confirm=orderflow --set entry=lvn
 - **Gamma (phase 5).** Every run reads the recorded gamma snapshots in `gamma_snapshots/<SYMBOL>.jsonl`
   (`pnpm bt:gex`, below). Each candle uses the newest snapshot read before it closed, if it is at most 4 days old.
   Every trade records its regime: price above the gamma flip is positive gamma, below it is negative. The run also
-  prints a by-regime split. `gamma=targets` adds our version of his "positive gamma: take profit quickly": in
-  positive gamma, the target moves to the first gamma level (flip, C1–C3, P1–P3, gamma wall) between entry and the
-  leg's end, and the reward ÷ risk check uses that target. Extra CSV columns: `gamma_regime`, `gamma_flip`,
-  `gamma_level`, `leg_target`. **Recording started 2026-11-14**, so earlier candles have no regime. Until weeks of
-  snapshots exist, `gamma=targets` changes nothing.
+  prints a by-regime split. Since 2026-11-28 the default is `gamma=levels`: gamma levels are trade locations and
+  targets, as in his live trades (see "Gamma as he uses it" below); `gamma=targets` keeps only the targets and the
+  tighter management, `gamma=off` only labels trades. Extra CSV columns: `gamma_regime`, `gamma_zone`, `gamma_flip`,
+  `gamma_at`, `gamma_level`, `leg_target`. **Recording started 2026-11-14** (NQ, one snapshot so far), so earlier
+  candles have no regime, and levels are only used from a snapshot at most 60 minutes old: on the saved NQ history
+  gamma changes nothing yet.
 - `--from` / `--to` (YYYY-MM-DD) cut the window; `--interval` is `5m` (default, his timeframe), `15m` or `60m`.
 - Costs default to NQ × 1, one tick of slippage per side, ~IBKR all-in fees: 0.725 points a round trip.
 - Every run is saved to `ar_runs/<id>/` (`run.json` with the exact settings, `trades.csv`, `trades_b.csv` with
@@ -148,8 +149,9 @@ or "right above … the POC of the last 15-minute candle". Settings:
 - Exits at a moved stop are labelled `breakeven` or `trail`, and R is still measured against the initial stop.
 - `ar_validate.mjs` replays the moves with its own code; the `poc15` trail is not re-checked there.
 
-Not modelled: his DOM references (trailing above "large sellers"), and trailing tighter in positive gamma or where buyers
-already defended once.
+Not modelled: his DOM references (trailing above "large sellers") and trailing tighter where buyers already defended
+once. Positive gamma does tighten the management since 2026-11-28: breakeven, and so the trail, comes at half the
+usual distance (see "Gamma as he uses it").
 
 First look (exploratory, 5 m, 09-03 → 11-24, week range, `ar_runs/20261126-131905_5m_manage_vs_none/`):
 
@@ -435,6 +437,165 @@ and delta flips +11,039 at 13:20. Long 25,825.20 at 13:25, stop 25,763.58, trail
 | After | 6 trades, 3 wins, +₹5,219, median −₹259, without best 3 −₹9,696 | 3 trades, 3 wins, +₹10,915, median +₹1,475 | 8 trades, 4 wins, +₹2,577, median −₹340 |
 
 The decision tree gains 25 Nov (+₹1,475) and 4 Nov (+₹8,145, target); 11 Nov drops out. Six trades: exploratory.
+
+## NSE futures: footprints from the contract's start (2026-11-27)
+
+The chart asked for only 4 weeks of 1-minute bars on NSE futures (four 7-day windows), so order flow could confirm
+only from 27 Oct. Upstox serves the contract's 1-minute bars from its listing (Dec contract: 30 Sep), so the chart
+now walks back a week at a time up to the delta view's depth (93 days). The note now reads "~58 days (100% of
+candles covered)".
+
+The trades did not change (still 6, +₹5,219): every October candle fails at the environment step, "not enough 4h
+swings yet to read the market", until 27 Oct. The 4h structure is read from the contract's own candles, and a
+contract that started on 30 Sep needs about four weeks of them. Trading October would need the 4h read from a longer
+series (older contracts joined, or the NIFTY index).
+
+## Low volume: his "low participation" (`minVolume`, 2026-11-27, off by default)
+
+**His words** (notes from the full transcript): the third environment is "low participation / compression": "slow
+tape, thin liquidity", tight overlapping candles; in it he does not trade ("there isn't even room for a decent
+reward-to-risk"). "A level without participation is not a trade." He gives no number.
+
+**OUR codification** (`relativeVolume` in lib/tv/ar.ts): at each candle, the volume of the candles in the last 30
+minutes ÷ the median volume in the same clock window on up to 20 earlier days (at least 5, else "volume not
+checked", a warning). Same clock window because volume follows the clock (busy open, quiet lunch). Below
+`minVolume` × usual fails the environment. Thresholds tested, fixed before running: 1.0 and 0.8.
+
+**NSE futures:** a contract's own volume before the previous monthly expiry is the quiet next-month contract's, so
+the chart compares only with days since then (`volumeSince`, `nseFrontMonthSince`: the day after the previous
+month's last Tuesday). The Dec contract has 3 such days, so on NIFTY it reads "not checked" and changes nothing yet.
+
+**NQ 5m, all saved data** (`pnpm bt:ar --vs minVolume=…`; runs `ar_runs/20261127-141223_5m_minvol_*`):
+
+| | Off (default) | 0.8 | 1.0 |
+|---|---|---|---|
+| Decision tree | 12 trades, 58% won, +$2,439, median +$334, without best 3 −$161 | 10, 70%, **+$3,846**, median +$432, without best 3 +$1,245 | 7, 71%, **+$3,317**, median +$709, without best 3 +$717 |
+| Candle rule | 25 trades, 40% won, −$5,728, median −$15 | 24, 38%, −$6,433 | 22, 45%, −$4,704 |
+
+On the decision tree both levels remove only losing or flat trades (0.8 removes two stop-outs). On the candle rule
+the effect is mixed (0.8 worse by $705, 1.0 better by $1,024; the filter also lets a few different setups through
+later). Twelve and 25 trades: exploratory, not a result. Off by default until a pre-registered test.
+
+## Candle confirmation removed (2026-11-27)
+
+At the user's request, following the video: he always confirms on the footprint, never on a candle pattern. The
+`confirm` setting (`'candles' | 'orderflow'`) and `candleRule` are gone; confirmation is always order flow
+(`flowRule`: his decision tree by default, or 'video' / 'ours'). Candles without a footprint cannot confirm and skip as
+"no footprint data". The candle-rule numbers earlier in this file (and the "Candle rule" rows in the tables above) are
+history: `pnpm bt:ar --vs confirm=candles` is now refused as an unknown setting. The default results do not change
+(NQ: 12 trades, +$2,439), since order flow was already the default. The strategy tests now give their synthetic
+candles a footprint whose delta follows each candle's colour.
+
+## Environment read: three fixes (2026-11-28)
+
+A review of step 1 on the saved NQ candles (1-hour: 2024-06-23 → 2026-11-24, ~600 sessions; 5-minute: 2026-09-03 →
+11-24). All three rules are OURS (he gives no numbers), each has a setting that restores the older behaviour, and
+all three are on by default.
+
+**1. A 4h break holds (`breakHolds`, default on).** "Closed past the last swing" used to lapse on the next candle
+that closed back inside the tolerance. The read then fell back to swings that had all formed before the break, so it
+could flip up → down with no break downwards. Now the break stands until a later swing is confirmed or a candle
+closes past the opposite swing.
+
+**2. Equal highs and lows (`equalSwings`, default 0.25 × ATR, 0 = off).** A high one tick above the last one counted
+as a higher high. Now a swing high (low) is higher or lower only when it differs by more than 0.25 × the 4h ATR, the
+same margin a close must clear a swing by. Inside that the swings are equal, which reads sideways.
+
+Effect on the 4h read (NQ, 3,731 four-hour candles):
+
+| | Older | New |
+|---|---|---|
+| Up / down / sideways | 46% / 31% / 24% | 44% / 27% / 29% |
+| States lasting one candle | 66 of 356 (18.5%) | 23 of 312 (7.4%) |
+| Median state | 0.8 days | 1.2 days |
+| Up ↔ down flips with no break the other way | 13 | 0 |
+
+**3. Choppy from the last hour (`chopRule: 'hour'`, default; `'day'` = the older rule).** The older rule compared the
+last trading day's range with a normal day's, which describes yesterday. The new rule (`chopReads` in `ar.ts`)
+compares the last hour with the same clock hour on up to 20 earlier days (at least 5):
+- **tight:** its high-low is under `compress` (0.6) × the usual for that hour, and
+- **slow:** its volume is under `chopVolume` (0.8) × the usual for that hour. With too few earlier days to compare
+  volume (an NSE future just after expiry), or `chopVolume: 0`, tight alone.
+
+It needs half an hour of the session's own candles, so it does not read the first 30 minutes after an open.
+
+How well each sign anticipated the next hour (NQ 1-hour candles closing 09:30–15:00 New York, 3,570 hours on 597
+days; "tight next hour" = its range under 0.6 × the usual for that hour, which happens 15.5% of the time):
+
+| Flag | Hours flagged | Next hour tight after the flag / without | Median next-hour range (× usual) |
+|---|---|---|---|
+| Older: last day's range < 0.6 | 12.9% | 33% / 13% | 0.72 vs 1.03 |
+| Last hour's range < 0.6 | 15.0% | 36% / 12% | 0.68 vs 1.05 |
+| Last hour's volume < 0.8 | 18.9% | 34% / 11% | 0.71 vs 1.05 |
+| **New: tight AND slow** | 8.8% | **43% / 13%** | **0.64** vs 1.03 |
+
+Tested and left out: **candle overlap** (the share of each candle's range inside the one before) and **efficiency**
+(net move ÷ path). On 5-minute NQ the next hour was tight 4.6% of the time after high overlap and 5.1% without, and
+4.1% vs 5.5% for low efficiency: no information. `environment()` still computes both for the `efficiency` rule.
+
+**Trades.** `pnpm bt:ar --vs chopRule=day --vs breakHolds=off --vs equalSwings=0` (run
+`20261128-105641_5m_env_fixes_vs_old`): the same 12 trades either way (+$2,439, 58% won, median +$334). The
+environment line changed on 294 of the 4,445 candles inside 09:30–16:00, but none of them held a confirmed setup.
+The new chop rule flags 97 candles on 13 days; the older one 96 candles on 3 days.
+
+**What this does not show.** These fixes make the read steadier and closer to his words. They are not evidence of
+an edge: on the same 600 sessions a 4h "up" read was followed by a higher close one candle later 54.6% of the time
+against 53.3% for any candle, and "down" by a lower close 45.5% of the time. The thresholds were looked at on this
+same data, so the table above is in-sample.
+
+Still missing from his step 1: the no-trade vote (2–3 of six signs), failed-breakout counting, value migration
+(session and weekly value areas, the overnight VAL), and the gamma regime as part of the environment line.
+
+## Gamma as he uses it (default since 2026-11-28)
+
+From the 4-hour course's gamma lesson (2:08–2:46) and both live-trading days (3:30–3:50), re-read with the frames
+(notes: "Gamma in his decisions" in `research/specs/orderflow-course-ar-model.md`). He never enters because of a gamma
+level: "gamma is going to suggest, but order flow in my system always is the one that decides". What changed:
+
+| | Before | Now |
+|---|---|---|
+| Regime read from | every expiry recorded | **the nearest expiry** (`gammaScope: 'nearest'`; his screen has 0 DTE selected; on NIFTY the nearest weekly). `'all'` is the old read |
+| Zones | positive / negative | **four**, with TanukiTrade's transition band: positive, positive transition (HVL → cT), negative transition (pT → HVL), negative. Shown in the panel and on each trade; the rules below use only positive / negative |
+| Target | positive gamma only: the first level before the leg's end | **both regimes**. Positive: the first level of any kind (take profit quickly). Negative: the first **major** level, so it holds through C2/P2… (all five of his live targets were a put wall or P-level, and he exited at the wall) |
+| Management | same in both regimes | positive gamma: breakeven, and so the trail, at **half** the usual distance |
+| Location | Fib zones only | `gamma: 'levels'`: a **major level is a location of its own**, and a major level inside a Fib zone is named there (his "location within location") |
+
+**Major levels:** the gamma flip (HVL), the first call wall (C1), the first put wall (P1), and a strike carrying at
+least `gammaStack` (4) of TanukiTrade's labels: a "stacked" level. His two examples have 4 and 5 labels.
+
+**A gamma level as a location** (18 May: three shorts under the HVL toward the put wall; 28 Apr: two longs off the put
+wall, then a short from a 4-label strike back to it):
+- The zone is the level ± `gammaBand` × ATR 14 (0.5).
+- The side price comes from sets the idea: from below, a short if buyers fail there; from above, a long if sellers
+  fail.
+- Confirmation is the same footprint read as for any zone. The stop goes beyond the extreme since the touch.
+- A close through the far side of the band is acceptance: the idea is cancelled, and the level becomes a location
+  for the other side.
+- The target is the next major level beyond the entry. With none there, no trade.
+- A level that has been reached stays where it was reached, even if a later snapshot moves it (his "where the put
+  wall used to be"). It can be traded up to `legTrades` times a session.
+- The 4h trend the other way only warns for these trades, because he took them that way on both days. For Fib zones
+  the trend still decides.
+- A Fib zone that price has already reached keeps priority over a gamma level.
+
+**Freshness:** levels and targets only come from a snapshot at most `gammaFresh` minutes old (60). His levels move
+during the day ("P1 then switched to this level"), so a morning snapshot is not an afternoon location. The regime
+label alone still uses a snapshot up to 4 days old.
+
+**What is ours, not his:** the band (0.5 × ATR), the 60 minutes, the half-distance breakeven, which levels count in
+which regime, and the reading of cT / pT (TanukiTrade's docs give only "walk from the wall toward the HVL"; ours stops
+at the first strike whose net gamma has the other sign, which reproduces his 13 Apr screen).
+
+**Data:** new snapshots carry TanukiTrade's walls, cT / pT and the stacked strikes. The eight recorded before
+2026-11-28 only have the older walls: from those, a call wall below the flip or a put wall above it is ignored, and
+there are no stacked strikes or transition zones. The chart reads the recorder's snapshots **and** the AR auto
+trader's (one every 15 minutes of the NSE session, from Mongo), and re-reads them every 5 minutes.
+
+**Evidence: none yet.** The rules are tested on built scenarios (`ar-strategy.test.mjs`, including no look-ahead).
+On real data, four saved NIFTY sessions (18, 25, 26, 27 Nov) give the same trades as before at the default 60
+minutes, because the recorder's snapshots that week were hours apart. With 240 minutes allowed, the one trade on
+26 Nov is skipped (a put wall sat between entry and target: reward ÷ risk 1.21). There is not one real gamma-level
+trade to look at until the service has recorded some sessions.
 
 ## Read the numbers honestly
 

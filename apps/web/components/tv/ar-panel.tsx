@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import type { ArMarket, AvrDay, Bias, EnvironmentRead, RangeFib } from '../../lib/tv/ar';
-import { type ArStrategyResult, type CheckState, STEPS, arSummary } from '../../lib/tv/ar-strategy';
+import { type ArStrategyCfg, type ArStrategyResult, type ArTrade, type CheckState, STEPS, arSummary } from '../../lib/tv/ar-strategy';
+import type { GammaDiff } from '../../lib/tv/ar-gamma-diff';
 import type { StackZone } from '../../lib/tv/stacked-imbalance';
 import { wallClock } from '../../lib/tv/timeframes';
 
@@ -22,12 +23,13 @@ export interface ArPanelState {
   stack?: { zones: StackZone[]; showUsed: boolean; covered: number; ticks: number } | null;
   /** The strategy's run, when "AR Strategy" is on. */
   strat: ArStrategyResult | null;
-  /** The strategy's confirmation rule, for the note under the trade list. */
-  confirm?: 'candles' | 'orderflow';
   /** Range Fib Zone draws the "dark pool decoder" stand-in box. */
   decoder?: boolean;
   /** AR Strategy on: how many gamma snapshots are on file (`pnpm bt:gex`). */
   gamma?: { snapshots: number } | null;
+  /** AR Strategy on: its gamma setting, and what gamma changes against the other setting (null without snapshots). */
+  gammaMode?: ArStrategyCfg['gamma'] | null;
+  gammaEffect?: GammaDiff | null;
 }
 
 const MARK: Record<CheckState, { glyph: string; color: string }> = {
@@ -40,6 +42,26 @@ const MARK: Record<CheckState, { glyph: string; color: string }> = {
 /** "HH:MM" of a wall-clock timestamp (the chart's exchange-time seconds). */
 const hhmm = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1000).toISOString().slice(11, 16));
 const mmdd = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1000).toISOString().slice(5, 10));
+
+/** γ after a trade that had a gamma snapshot: bright when it was at most 60 min old at the confirmation, dim when older. */
+function GammaMark({ t }: { t: ArTrade }) {
+  if (!t.gamma) return null;
+  return <span style={{ color: t.gamma.fresh ? GAMMA_FRESH : GAMMA_OLD }}> γ</span>;
+}
+const GAMMA_FRESH = '#b388ff';
+const GAMMA_OLD = '#6c6390';
+/** The tooltip line for a trade's gamma: when its snapshot was read and whether the strategy used its levels. */
+function gammaTip(t: ArTrade, times: number[], chartSecs: number, displayTz: string): string {
+  const g = t.gamma;
+  if (!g) return 'Gamma: no snapshot covered this trade (none recorded within 4 days before it)';
+  const close = (times[t.confirmIndex] ?? 0) + chartSecs;
+  const read = wallClock(g.asOf, displayTz);
+  const age = Math.max(0, Math.round((close - read) / 60));
+  const ageText = age >= 120 ? `${Math.round(age / 60)} h` : `${age} min`;
+  return `Gamma: snapshot read ${mmdd(read)} ${hhmm(read)}, ${ageText} before the confirmation close · ${g.regime} gamma${
+    g.fresh ? ' · current (60 min or less)' : ' · older than 60 min'
+  }${g.at ? ` · taken at ${g.at}` : ''}${g.level ? ` · target ${g.level}` : ''}\nClick: the chart shows this snapshot's levels`;
+}
 
 const UP = '#089981';
 const DOWN = '#f23645';
@@ -107,6 +129,12 @@ export function ArPanel({
   displayTz,
   onFocusTrade,
   onGoTo,
+  minVolume,
+  onMinVolume,
+  auto,
+  onTradeGamma,
+  gammaPin,
+  chartSecs = 300,
 }: {
   state: ArPanelState;
   price: number | undefined;
@@ -119,6 +147,17 @@ export function ArPanel({
   displayTz: string;
   onFocusTrade: (id: number | null) => void;
   onGoTo: (index: number) => void;
+  /** AR Strategy on: its low-volume threshold (0 = off), shared by every chart; null hides the control. */
+  minVolume?: number | null;
+  onMinVolume?: (n: number) => void;
+  /** The AR auto paper trader (NIFTY futures, ar-trader/): its status line and on/off switch. */
+  auto?: { text: string; tone: 'ok' | 'warn' | 'off'; enabled: boolean | null; onToggle: (v: boolean) => void; title?: string };
+  /** A trade was clicked: show the gamma levels of its snapshot on the chart (or clear them when it had none). */
+  onTradeGamma?: (t: ArTrade) => void;
+  /** The gamma levels the chart is showing for a clicked trade, and how to clear them. */
+  gammaPin?: { text: string; stale: boolean; onClear: () => void } | null;
+  /** The chart's candle length in seconds (a candle's close = its time + this). */
+  chartSecs?: number;
 }) {
   const [open, setOpenState] = useState(readOpen);
   /** A trade clicked in the list: the checklist shows its confirmation candle until the cursor is on the chart. */
@@ -195,6 +234,61 @@ export function ArPanel({
         </button>
       </div>
 
+      {minVolume != null && onMinVolume ? (
+        <label
+          className="flex items-center justify-between gap-2 border-t border-[#2a2e39] px-2.5 py-1.5 text-[#b2b5be]"
+          title={
+            'His "low participation": no trade when the last 30 minutes traded less than this × the usual volume for ' +
+            'that time of day (median of the previous 20 days). The number is ours; he gives none. 0 = off. ' +
+            'Applies to every chart.'
+          }
+        >
+          <span>
+            Low volume below <span className="text-[#787b86]">× usual · 0 = off · all charts</span>
+          </span>
+          <input
+            type="number"
+            min={0}
+            max={3}
+            step={0.1}
+            value={minVolume}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (e.target.value !== '' && Number.isFinite(n) && n >= 0) onMinVolume(Math.min(3, n));
+            }}
+            className="w-14 rounded border border-[#363a45] bg-[#131722] px-1.5 py-0.5 text-right tabular-nums text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          />
+        </label>
+      ) : null}
+
+      {auto ? (
+        <div
+          className="flex items-center justify-between gap-2 border-t border-[#2a2e39] px-2.5 py-1.5"
+          title={
+            auto.title ??
+            'The AR auto paper trader: an always-on process that runs this strategy on NIFTY futures (front month) with the ' +
+              'settings above and paper-trades it (account "AR auto" in the Paper Trading panel). Off = no new orders; an ' +
+              'open trade is still managed to its exit.'
+          }
+        >
+          <span className="min-w-0">
+            <span className="text-[#b2b5be]">Auto paper: </span>
+            <span style={{ color: auto.tone === 'ok' ? '#089981' : auto.tone === 'warn' ? '#ff9800' : '#787b86' }}>{auto.text}</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!auto.enabled}
+            disabled={auto.enabled == null}
+            onClick={() => auto.onToggle(!auto.enabled)}
+            className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-40 ${auto.enabled ? 'bg-[#2962ff]' : 'bg-[#363a45]'}`}
+            title={auto.enabled ? 'Auto paper trading is on: click to stop new orders' : 'Auto paper trading is off: click to let the service place orders'}
+          >
+            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${auto.enabled ? 'left-3.5' : 'left-0.5'}`} />
+          </button>
+        </div>
+      ) : null}
+
       {strat && read ? (
         <div className={section}>
           <div className={head}>
@@ -263,18 +357,18 @@ export function ArPanel({
           {state.gamma ? (
             <div
               className="mt-1 flex gap-1.5 leading-snug"
-              title="From the newest recorded gamma snapshot read before this candle closed (QQQ options scaled to NQ, pnpm bt:gex). Above the flip: positive gamma (he takes profit quickly); below: negative (hold toward the target)."
+              title="From the newest recorded gamma snapshot read before this candle closed (pnpm bt:gex), from the nearest expiry as on his screen unless set otherwise. Above the flip: positive gamma (he takes profit quickly, skips breakouts); below: negative (hold toward the next major level). Transition: between the flip and the band's edge either side of it."
             >
               <span className="w-3 shrink-0 text-center" style={{ color: read.gamma ? (read.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}>
                 γ
               </span>
               <span className="text-[#9598a1]">
                 {read.gamma
-                  ? `${read.gamma.regime === 'positive' ? 'Positive' : 'Negative'} gamma: ${
+                  ? `${(read.gamma.zone ?? read.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(read.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
                       read.gamma.flip != null
                         ? `${read.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${fmt(read.gamma.flip)}`
                         : 'no flip in range (net GEX sign)'
-                    } · snapshot ${mmdd(wallClock(read.gamma.asOf, displayTz))}`
+                    }${read.gamma.scope === 'nearest' ? ' · nearest expiry' : ''} · snapshot ${mmdd(wallClock(read.gamma.asOf, displayTz))}`
                   : state.gamma.snapshots
                     ? 'Gamma: no snapshot covers this candle (recording started later, or it is over 4 days old)'
                     : 'Gamma: no snapshots recorded for this symbol (pnpm bt:gex)'}
@@ -336,6 +430,7 @@ export function ArPanel({
                   onClick={() => {
                     setPinnedTrade(t.id);
                     onGoTo(t.entryIndex);
+                    onTradeGamma?.(t);
                   }}
                   title={[
                     t.warnings.length ? `Taken with warnings:\n${t.warnings.join('\n')}` : 'All four steps passed',
@@ -344,6 +439,7 @@ export function ArPanel({
                       ? `Order flow (${t.flow.source === 'ticks' ? 'recorded ticks' : 'estimated footprint'}): absorption ${t.flow.volRatio.toFixed(1)}× volume, flip ${Math.round(t.flow.flipShare * 100)}% of volume`
                       : '',
                     t.entryRule === 'lvn' ? 'Filled at the confirmation candle’s LVN' : '',
+                    strat.trades.some((x) => x.gamma) || state.gamma?.snapshots ? gammaTip(t, times, chartSecs, displayTz) : '',
                   ]
                     .filter(Boolean)
                     .join('\n')}
@@ -353,6 +449,7 @@ export function ArPanel({
                     {mmdd(times[t.entryIndex])} {hhmm(times[t.entryIndex])}
                     {t.warnings.length ? <span className="text-[#ffb74d]"> △</span> : null}
                     {t.stack === 'zone' ? <span className="text-[#4db6ac]"> ≡</span> : null}
+                    <GammaMark t={t} />
                   </span>
                   <span>
                     <span className="text-[#787b86]">{t.outcome} </span>
@@ -375,6 +472,7 @@ export function ArPanel({
                     setPinnedTrade(t.id);
                     setLocked(true);
                     onGoTo(t.entryIndex);
+                    onTradeGamma?.(t);
                   }}
                   className={`shrink-0 px-1 py-0.5 ${
                     lockedOn && pinned?.id === t.id
@@ -389,14 +487,42 @@ export function ArPanel({
               </li>
             ))}
           </ul>
+          {gammaPin ? (
+            <div className="mt-1 flex items-center justify-between gap-1 rounded bg-[#1e222d] px-1.5 py-1 text-[11px]">
+              <span style={{ color: gammaPin.stale ? GAMMA_OLD : GAMMA_FRESH }}>γ</span>
+              <span className="min-w-0 flex-1 text-[#b2b5be]">{gammaPin.text}</span>
+              <button type="button" onClick={gammaPin.onClear} className="shrink-0 px-1 text-[#787b86] hover:text-[#d1d4dc]" title="Remove these gamma lines">
+                ✕
+              </button>
+            </div>
+          ) : null}
           <div className="mt-1 text-[10px] leading-snug text-[#5d606b]">
+            {strat.trades.some((x) => x.gamma) ? (
+              <>
+                <span style={{ color: GAMMA_FRESH }}>γ</span> gamma snapshot 60 min old or less,{' '}
+                <span style={{ color: GAMMA_OLD }}>γ</span> older, none = no snapshot; click a trade to draw its
+                levels.{' '}
+              </>
+            ) : null}
             {strat.skips.length} setups skipped (✕ on the chart; hover one to read why).{' '}
-            {state.confirm === 'orderflow'
-              ? 'Confirmation reads the footprint (absorption, then a delta flip): from recorded ticks only where a trade says so, else estimated from 1-minute bars.'
-              : 'Confirmation is estimated from candles, not real order flow.'}{' '}
+            Confirmation reads the footprint (selling or buying at the level fails, then the delta flips): from
+            recorded ticks only where a trade says so, else estimated from 1-minute bars.{' '}
             Costs, drawdown and A/B comparisons: Strategy Tester (bottom bar).
           </div>
         </div>
+      ) : null}
+
+      {strat && state.gammaEffect ? (
+        <GammaEffect
+          d={state.gammaEffect}
+          on={state.gammaMode !== 'off'}
+          times={times}
+          fmtR={fmtR}
+          section={section}
+          head={head}
+          onGoTo={onGoTo}
+          onTradeGamma={onTradeGamma}
+        />
       ) : null}
 
       {state.ladder.length ? (
@@ -589,6 +715,100 @@ function StackSection({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** What gamma changed: trades it filtered out, added, or whose target / exit it moved (vs the same run the other way). */
+function GammaEffect({
+  d,
+  on,
+  times,
+  fmtR,
+  section,
+  head,
+  onGoTo,
+  onTradeGamma,
+}: {
+  d: GammaDiff;
+  /** Gamma is on on this chart (else the lists say what it WOULD do). */
+  on: boolean;
+  times: number[];
+  fmtR: (r: number | null) => string;
+  section: string;
+  head: string;
+  onGoTo: (index: number) => void;
+  onTradeGamma?: (t: ArTrade) => void;
+}) {
+  const none = !d.removed.length && !d.added.length && !d.changed.length;
+  const when = (t: ArTrade) => `${mmdd(times[t.entryIndex])} ${hhmm(times[t.entryIndex])}`;
+  const row = (t: ArTrade, right: React.ReactNode, key: string) => (
+    <li key={key}>
+      <button
+        type="button"
+        onClick={() => {
+          onGoTo(t.entryIndex);
+          onTradeGamma?.(t);
+        }}
+        className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left tabular-nums hover:bg-[#2a2e39]"
+        title="Go to this trade on the chart"
+      >
+        <span>
+          <span style={{ color: t.dir === 'long' ? UP : DOWN }}>{t.dir === 'long' ? '▲' : '▼'}</span> {when(t)}
+          <GammaMark t={t} />
+        </span>
+        {right}
+      </button>
+    </li>
+  );
+  const rText = (t: ArTrade) => (
+    <span>
+      <span className="text-[#787b86]">{t.outcome} </span>
+      <span style={{ color: t.r == null ? MUTED : t.r >= 0 ? UP : DOWN }}>{fmtR(t.r)}</span>
+    </span>
+  );
+  const sub = 'mt-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#787b86]';
+  return (
+    <div className={section}>
+      <div className={head}>{on ? 'What gamma changed' : 'What gamma would change (if on)'}</div>
+      <div className="text-[#b2b5be]">
+        With gamma {fmtR(d.rOn)} · without {fmtR(d.rOff)}{' '}
+        <span className="text-[#787b86]">(closed trades, before costs)</span>
+      </div>
+      {none ? <div className="mt-1 text-[#787b86]">No trade differs: gamma changes nothing on these candles.</div> : null}
+      {d.removed.length ? (
+        <>
+          <div className={sub}>{on ? 'Filtered out by gamma' : 'Gamma would filter out'} · {d.removed.length}</div>
+          <ul className="max-h-32 space-y-0.5 overflow-y-auto">{d.removed.map((t) => row(t, <span className="opacity-80">would have been {rText(t)}</span>, `r${t.id}`))}</ul>
+        </>
+      ) : null}
+      {d.added.length ? (
+        <>
+          <div className={sub}>{on ? 'Taken only because of gamma' : 'Gamma would add'} · {d.added.length}</div>
+          <ul className="max-h-32 space-y-0.5 overflow-y-auto">{d.added.map((t) => row(t, rText(t), `a${t.id}`))}</ul>
+        </>
+      ) : null}
+      {d.changed.length ? (
+        <>
+          <div className={sub}>Target or exit moved by gamma · {d.changed.length}</div>
+          <ul className="max-h-32 space-y-0.5 overflow-y-auto">
+            {d.changed.map((c) =>
+              row(
+                c.on,
+                <span>
+                  <span className="text-[#787b86]">{c.off.outcome} {fmtR(c.off.r)} → </span>
+                  {rText(c.on)}
+                </span>,
+                `c${c.on.id}`,
+              ),
+            )}
+          </ul>
+        </>
+      ) : null}
+      <div className="mt-1 text-[10px] leading-snug text-[#5d606b]">
+        The same candles run with gamma {on ? 'off' : 'on (levels)'}, trade by trade. Each candle only sees gamma snapshots read
+        before it closed.
+      </div>
     </div>
   );
 }

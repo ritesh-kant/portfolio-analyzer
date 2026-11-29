@@ -9,11 +9,12 @@
  *   pnpm bt:ar --set entry=close --set minRR=2   other settings (any key of ArStrategyCfg; times as HH:MM)
  *   pnpm bt:ar --vs entry=close                  A (defaults + --set) vs B (A + --vs), side by side
  *   pnpm bt:ar --interval 60m                    1-hour candles (~2.4 years saved; not his timeframe)
- *   pnpm bt:ar --set confirm=orderflow --set entry=lvn   phase 4: absorption + delta flip on the footprint,
+ *   pnpm bt:ar --set entry=lvn                   phase 4 entry: the confirmation candle's LVN on the footprint,
  *                                                that the chart ESTIMATES from the saved 1-minute bars (~4 weeks)
- *   pnpm bt:ar --set gamma=targets              phase 5: in positive gamma take profit at the first gamma level
- *                                                (needs recorded snapshots, `pnpm bt:gex`; candles before the first
- *                                                snapshot run without, and every trade says which regime it had)
+ *   pnpm bt:ar --vs gamma=off                   phase 5: gamma levels as locations and targets (the default since
+ *                                                2026-11-28) against labels only; `gamma=targets` = targets and
+ *                                                management without the locations (needs recorded snapshots,
+ *                                                `pnpm bt:gex`; candles before the first snapshot run without)
  *   pnpm bt:ar --from 2026-10-01 --to 2026-11-01 --contract MNQ --contracts 2 --slip 2 --tag myrun
  *
  * Every run is saved to research/backtests/ar_runs/<id>/ (trades.csv in bt17 column names where they apply,
@@ -257,7 +258,7 @@ function tradesCsv(results) {
   const cols = [
     'date', 'symbol', 'side', 'setup', 'entry_time', 'exit_time', 'entry', 'stop', 'target', 'exit', 'exit_reason',
     'qty', 'gross_pts', 'net_pts', 'net_r', 'gross_pct', 'net_pct', 'gross_usd', 'net_usd', 'confirm', 'flow_source',
-    'absorb_time', 'absorb_vol_x', 'flip_share', 'entry_rule', 'stack', 'gamma_regime', 'gamma_flip', 'gamma_level',
+    'absorb_time', 'absorb_vol_x', 'flip_share', 'entry_rule', 'stack', 'gamma_regime', 'gamma_zone', 'gamma_at', 'gamma_flip', 'gamma_level',
     'leg_target', 'warnings',
   ];
   const q = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
@@ -285,7 +286,7 @@ function tradesCsv(results) {
       net_pct: ((r.netPts / t.entry) * 100).toFixed(4),
       gross_usd: r.gross.toFixed(2),
       net_usd: r.net.toFixed(2),
-      confirm: t.flow ? 'orderflow' : 'candles',
+      confirm: 'orderflow',
       flow_source: t.flow?.source ?? '',
       absorb_time: t.flow ? ny(bars[t.flow.absorbIndex].time) : '',
       absorb_vol_x: t.flow ? t.flow.volRatio.toFixed(2) : '',
@@ -293,6 +294,8 @@ function tradesCsv(results) {
       entry_rule: t.entryRule,
       stack: t.stack ?? '',
       gamma_regime: t.gamma?.regime ?? '',
+      gamma_zone: t.gamma?.zone ?? '',
+      gamma_at: t.gamma?.at ?? '',
       gamma_flip: t.gamma?.flip != null ? t.gamma.flip.toFixed(2) : '',
       gamma_level: t.gamma?.level ?? '',
       leg_target: t.gamma ? t.gamma.legTarget.toFixed(4) : '',

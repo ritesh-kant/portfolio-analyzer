@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { isNseTradingDay, previousTradingDay } from '../../ar-trader/calendar.ts';
+import { Book, accountView, crosses, fiveMinute, resolveCfg, sessionOpen } from '../../ar-trader/core.ts';
+import { decodeFeed, encodeFeed } from '../../ar-trader/proto.ts';
+import { synthesizeFeed } from '../../ar-trader/replay-feed.ts';
+import { checkSession } from '../../ar-trader/replay-check.ts';
+import { Trader } from '../../ar-trader/trader.ts';
+import { arAutoStatusLine } from './ar-auto.ts';
+
+// The AR auto paper trader (apps/web/ar-trader/): feed decoding, candles, the paper book and the replay check.
+// The end-to-end check on real sessions is `node ar-trader/main.ts --replay DAY` + `ar-trader/replay-check.ts`.
+
+const DAY = '2026-11-26';
+const OPEN = sessionOpen(DAY);
+const contract = { symbol: 'NIFTY26DECFUT.NFO', key: 'NSE_FO|58875', expiry: '2026-12-29', lotSize: 65, tickSize: 0.1 };
+const cfg = resolveCfg(null);
+
+test('ar-trader proto: a full-mode update round-trips through the V3 wire format', () => {
+  const m = {
+    ltpc: { ltp: 25895.9, ltt: 1795681830500, ltq: 75, cp: 25800.1 },
+    quotes: [{ bidQ: 150, bidP: 25895.8, askQ: 225, askP: 25896 }],
+    ohlc: [
+      { interval: 'I1', open: 25890, high: 25897.5, low: 25889.2, close: 25895.9, vol: 12345, ts: 1795681800000 },
+      { interval: '1d', open: 25700, high: 25950, low: 25690, close: 25895.9, vol: 6789012, ts: 1795656600000 },
+    ],
+    vtt: 6789012,
+    atp: 25812.34,
+  };
+  const msg = decodeFeed(encodeFeed('NSE_FO|58875', m, 1795681831000));
+  assert.equal(msg.type, 'live_feed');
+  assert.equal(msg.currentTs, 1795681831000);
+  assert.deepEqual(msg.feeds['NSE_FO|58875'], m);
+});
+
+test('ar-trader: 5-minute candles from 1-minute ones are anchored at 09:15 IST', () => {
+  const m = (k, o, h, l, c, v) => ({ time: OPEN + k * 60, open: o, high: h, low: l, close: c, volume: v });
+  const bars = fiveMinute([m(0, 10, 12, 9, 11, 5), m(4, 11, 15, 10, 14, 7), m(5, 14, 14, 13, 13, 1), m(7, 13, 16, 12, 16, 2)]);
+  assert.deepEqual(bars, [
+    { time: OPEN, open: 10, high: 15, low: 9, close: 14, volume: 12 },
+    { time: OPEN + 300, open: 14, high: 16, low: 12, close: 16, volume: 3 },
+  ]);
+});
+
+/** A minimal strategy run: candles every 5 minutes from 09:15, and the result the strategy would give. */
+function fakeRun({ n = 10, trades = [], pending = null, skips = [], formingLast = false } = {}) {
+  const bars = Array.from({ length: n }, (_, i) => ({ time: OPEN + i * 300, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+  const reads = bars.map((_, index) => ({ index, tradeId: null, checks: { environment: { state: 'pass', text: 'env' }, location: { state: 'pass', text: 'loc' }, path: { state: 'pass', text: 'path' }, confirmation: { state: 'pass', text: 'conf' } } }));
+  return { bars, footprints: [], formingLast, firstToday: 0, tickCandles: 0, result: { reads, trades, skips, pending } };
+}
+const trade = (over = {}) => ({
+  id: 1, dir: 'long', touchIndex: 1, confirmIndex: 2, entryIndex: 3, entry: 100, stop: 98, target: 106, exitIndex: null, exit: null,
+  outcome: 'open', stopNow: 98, stopMoves: [], breakevenAt: null, points: null, r: null, warnings: [], stack: null, entryRule: 'mid',
+  flow: null, gamma: null, ...over,
+});
+const ctx = (over = {}) => ({ nowMs: (OPEN + 3600) * 1000, account: 'test', day: DAY, contract, cfg, lots: 1, enabled: true, bookFromS: OPEN, ...over });
+
+test('ar-trader book: order → fill → stop moves → exit, P&L = points × lots × lot size', () => {
+  const book = new Book();
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: ['path warns'] };
+  let r = book.apply(fakeRun({ n: 3, pending }), ctx());
+  const t = book.list()[0];
+  assert.equal(t.key, `${OPEN + 600}:long`);
+  assert.equal(t.status, 'working');
+  assert.equal(t.qty, 65);
+  assert.equal(t.orderUntil, OPEN + 600 + 3 * 300);
+  assert.equal(t.checklist.location.text, 'loc');
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['order']);
+
+  // filled on candle 3; candle 4 (complete) moved the stop to breakeven; candle 5 (forming) proposes a trail
+  const moves = [{ index: 4, price: 100, why: 'breakeven' }, { index: 5, price: 101, why: 'trail' }];
+  r = book.apply(fakeRun({ n: 6, formingLast: true, trades: [trade({ stopMoves: moves, stopNow: 101 })] }), ctx());
+  assert.equal(t.status, 'open');
+  assert.equal(t.entryTime, OPEN + 900);
+  assert.deepEqual(t.stopMoves.map((m) => m.price), [100], 'the forming candle has not decided its move yet');
+  assert.equal(t.stopNow, 100);
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['fill', 'stop']);
+  assert.equal(crosses(book, 99.9, DAY), true, 'a trade through the stop re-runs at once');
+  assert.equal(crosses(book, 103, DAY), false);
+
+  r = book.apply(fakeRun({ n: 7, trades: [trade({ stopMoves: moves, stopNow: 101, exitIndex: 6, exit: 101, outcome: 'trail', points: 1, r: 0.5 })] }), ctx());
+  assert.equal(t.status, 'closed');
+  assert.equal(t.pnl, 65);
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['stop', 'exit']);
+  const v = accountView(book.list(), 500_000, null);
+  assert.equal(v.cash, 500_065);
+  assert.equal(v.closed, 1);
+});
+
+test('ar-trader book: declines trades confirmed before the start or with the switch off; cancels an order that never filled', () => {
+  const book = new Book();
+  const pending = { dir: 'short', limit: 100, stop: 102, target: 94, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  let r = book.apply(fakeRun({ n: 3, pending }), ctx({ bookFromS: OPEN + 3600 }));
+  assert.deepEqual(r.declined, [{ key: `${OPEN + 600}:short`, reason: 'confirmed before the service started' }]);
+  assert.equal(book.list().length, 0);
+
+  const book2 = new Book();
+  r = book2.apply(fakeRun({ n: 3, pending }), ctx({ enabled: false }));
+  assert.equal(r.declined[0].reason, 'auto paper trading was off');
+  // switched on later: the same order is still not booked (it was decided while off)
+  r = book2.apply(fakeRun({ n: 4, pending }), ctx());
+  assert.equal(book2.list().length, 0);
+
+  const book3 = new Book();
+  book3.apply(fakeRun({ n: 3, pending }), ctx());
+  const skips = [{ index: 2, price: 100, dir: 'short', step: 'entry', reason: 'pull-back to 100.00 never came' }];
+  r = book3.apply(fakeRun({ n: 7, skips }), ctx());
+  const t = book3.list()[0];
+  assert.equal(t.status, 'cancelled');
+  assert.equal(t.cancelReason, 'pull-back to 100.00 never came');
+});
+
+test('ar-trader replay check: flags a booked trade that differs from the batch replay', () => {
+  // no candles today → the replay takes nothing: a booked trade is reported as extra
+  const data = { day: DAY, contract, step: 1, bars5: [], bars1: [], daily: [], minutes: [], ticks: [] };
+  const booked = [{ key: `${OPEN}:long`, day: DAY, status: 'closed', stopMoves: [] }];
+  const r = checkSession(data, cfg, booked, new Set(), OPEN);
+  assert.deepEqual(r.extra, [`${OPEN}:long`]);
+});
+
+test('ar-trader replay feed: price updates rebuild each minute candle; ticks (day volume) only when asked', () => {
+  const minutes = [
+    { time: OPEN, open: 100, high: 104, low: 99, close: 103, volume: 130 },
+    { time: OPEN + 60, open: 103, high: 103.5, low: 101, close: 101.5, volume: 65 },
+  ];
+  assert.ok(synthesizeFeed(minutes).every((e) => e.m.vtt == null), 'default: no ticks, so footprints stay the 1-minute estimate');
+  const ev = synthesizeFeed(minutes, { ticks: true });
+  assert.equal(ev.length, 8);
+  assert.deepEqual(ev.slice(0, 4).map((e) => e.m.ltpc.ltp), [100, 99, 104, 103]);
+  assert.deepEqual(ev.slice(4).map((e) => e.m.ltpc.ltp), [103, 103.5, 101, 101.5]);
+  const lastOfFirst = ev[3].m.ohlc.at(-1);
+  assert.deepEqual([lastOfFirst.open, lastOfFirst.high, lastOfFirst.low, lastOfFirst.close, lastOfFirst.vol], [100, 104, 99, 103, 130]);
+  assert.equal(ev.at(-1).m.vtt, 195);
+});
+
+test('ar-trader trader: keeps one tick per new last trade and ignores yesterday’s snapshot', async () => {
+  const tr = new Trader({ account: 'test', mode: 'replay', store: null, localDir: null, log: () => {}, evalEveryMs: 1000, settleMs: 0, heartbeatEveryMs: 1e9, saveEveryMs: 1e9, tickSource: 'synthetic' });
+  await tr.init({ contract, history: { bars5: [], bars1: [], daily: [], from5: 0 }, day: DAY, nowMs: OPEN * 1000 });
+  const upd = (ltt, ltp, vtt) => ({ ltpc: { ltp, ltt, ltq: 65, cp: 0 }, quotes: [], ohlc: [], vtt, atp: null });
+  tr.onMarket(upd((OPEN - 86400) * 1000, 99, 10), 0);
+  tr.onMarket(upd(OPEN * 1000 + 500, 100, 65), 0);
+  tr.onMarket(upd(OPEN * 1000 + 500, 100, 65), 0);
+  tr.onMarket(upd(OPEN * 1000 + 1500, 100.5, 130), 0);
+  assert.deepEqual(tr.data.ticks.map((k) => [k.p, k.v]), [[100, 65], [100.5, 130]]);
+  assert.equal(tr.lastPrice, 100.5);
+});
+
+test('ar-trader calendar: weekends and listed NSE holidays are not trading days', () => {
+  assert.equal(isNseTradingDay('2026-11-27'), true);
+  assert.equal(isNseTradingDay('2026-11-28'), false);
+  assert.equal(isNseTradingDay('2026-12-25'), false);
+  assert.equal(previousTradingDay('2026-11-30'), '2026-11-27');
+});
+
+test('ar-auto status line: running, stale and never-run states', () => {
+  const now = Date.parse('2026-12-01T07:50:41Z');
+  const hb = { mode: 'live', status: 'running', detail: '', at: now - 2000, lastTickMs: now - 1000, openTrades: 1, working: 0, feed: 'open' };
+  const base = { available: true, account: 'live', control: { enabled: true, lots: 1, initial: 500000, updatedAt: 0 }, trades: [], view: null };
+  assert.deepEqual(arAutoStatusLine({ ...base, heartbeat: hb, running: true }, now), { text: 'running · last tick 13:20:40 · 1 open trade', tone: 'ok' });
+  assert.equal(arAutoStatusLine({ ...base, heartbeat: null, running: false }, now).text, 'never ran');
+  assert.match(arAutoStatusLine({ ...base, heartbeat: { ...hb, status: 'stopped', detail: 'session over' }, running: false }, now).text, /^stopped: session over \(last seen 12-01 13:20:39 IST\)$/);
+});
+
+test('ar-trader trade chart: the session and the day before, footprints from recorded ticks where they cover a candle', async () => {
+  const { sessionChart } = await import('../../ar-trader/core.ts');
+  const PREV = sessionOpen('2026-11-25');
+  const bar = (time, p, v = 100) => ({ time, open: p, high: p + 2, low: p - 2, close: p + 1, volume: v });
+  const bars5 = [bar(PREV - 86400 * 3, 90), bar(PREV, 95), bar(PREV + 300, 96)];
+  const bars1 = [bar(PREV, 95, 50), bar(PREV + 60, 95.5, 50), bar(PREV + 300, 96, 100)];
+  const minutes = [0, 1, 2, 3, 4, 5].map((k) => bar(OPEN + k * 60, 100 + k, 10));
+  // ticks covering the whole first candle (09:15:00 → past 09:20:00) and running into the second
+  const ticks = Array.from({ length: 70 }, (_, k) => ({ t: (OPEN - 1) * 1000 + k * 5000, p: 100 + (k % 5), q: 65, v: 65 * (k + 1), bp: null, bq: null, ap: null, aq: null }));
+  const c = sessionChart({ day: DAY, contract, step: 1, bars5, bars1, daily: [], minutes, ticks });
+  assert.deepEqual(c.bars.map((b) => b.time), [PREV, PREV + 300, OPEN, OPEN + 300], 'the day before, then the session (older days dropped)');
+  assert.equal(c.footprints[0]?.source, undefined, 'the day before: estimated');
+  assert.equal(c.footprints[2]?.source, 'ticks', 'a candle the recording covered: recorded ticks');
+  assert.equal(c.tickCandles, 2);
+});
+
+test('ar-trader gamma: snapshots from the store and the session merge one per read time', async () => {
+  const { mergeSnaps } = await import('../../ar-trader/trader.ts');
+  const s = (asOf, flip) => ({ asOf, symbol: 'NIFTY1!.NFO', spot: 1, scale: 1, convention: 'x', days: 45, expiries: [], all: { flip, callWalls: [], putWalls: [], gammaWall: null, netGex: 0 }, nearest: null });
+  assert.deepEqual(mergeSnaps([s(3, 1), s(1, 1)], [s(2, 2), s(3, 9)]).map((x) => [x.asOf, x.all.flip]), [[1, 1], [2, 2], [3, 9]]);
+});
+
+test('ar-trader gamma: each candle sees only snapshots read before it closed (no look-ahead)', async () => {
+  const { buildRun } = await import('../../ar-trader/core.ts');
+  // three sessions of synthetic 5-minute candles
+  const bars5 = [];
+  for (let d = 0; d < 3; d++) {
+    const o = sessionOpen('2026-11-24') + d * 86400;
+    for (let k = 0; k < 75; k++) {
+      const p = 25800 + 40 * Math.sin((d * 75 + k) / 9);
+      bars5.push({ time: o + k * 300, open: p, high: p + 6, low: p - 6, close: p + 2, volume: 1000 + k });
+    }
+  }
+  const snap = (asOf, flip) => ({ asOf, symbol: 'NIFTY1!.NFO', spot: 25700, scale: 1.004, convention: 'dealer_long_calls', days: 45, expiries: ['2026-12-01'], all: { flip, callWalls: [26000], putWalls: [25500], gammaWall: 26000, netGex: 1 }, nearest: { flip, callWalls: [26000], putWalls: [25500], gammaWall: 26000, netGex: 1 } });
+  const t1 = sessionOpen('2026-11-25') + 3600 + 17;
+  const t2 = sessionOpen('2026-11-26') + 2 * 3600 + 5;
+  const snaps = [snap(t1, 25700), snap(t2, 25900)];
+  // the session after the three: all three are history
+  const data = { day: '2026-11-27', contract, step: 2, bars5, bars1: [], daily: [], minutes: [], ticks: [] };
+  const now = sessionOpen('2026-11-27');
+  const full = buildRun({ ...data, gamma: snaps }, cfg, now);
+  const early = buildRun({ ...data, gamma: snaps.slice(0, 1) }, cfg, now);
+  const upTo = full.bars.findLastIndex((b) => b.time + 300 <= t2);
+  assert.deepEqual(full.result.reads.slice(0, upTo + 1).map((r) => r.gamma), early.result.reads.slice(0, upTo + 1).map((r) => r.gamma), 'the later snapshot changes nothing before it was read');
+  const first = full.result.reads.find((r) => r.gamma);
+  assert.ok(full.bars[first.index].time + 300 >= t1, 'no candle uses a snapshot read after it closed');
+  assert.equal(full.result.reads.at(-1).gamma.asOf, t2, 'later candles move on to the newer snapshot');
+});
+
+test('resolveCfg: gamma is fixed to "as he trades it"; a gamma stored before 2026-11-29 is ignored', () => {
+  assert.equal(resolveCfg({ gamma: 'off', minVolume: 1 }).gamma, 'levels');
+  assert.equal(resolveCfg({ gamma: 'off', minVolume: 1 }).minVolume, 1);
+});

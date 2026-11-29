@@ -1,0 +1,505 @@
+import { avrDays, dailyAtrByDay, nseFrontMonthSince, sessionBoxes } from '../lib/tv/ar.ts';
+import {
+  type ArPendingOrder,
+  type ArStrategyCfg,
+  type ArStrategyResult,
+  type ArTrade,
+  type Check,
+  type StepKey,
+  arStrategyDefaults,
+  runArStrategy,
+} from '../lib/tv/ar-strategy.ts';
+import type { RawTick } from '../lib/tv/bigtrades.ts';
+import { buildFootprints } from '../lib/tv/footprint.ts';
+import type { GammaSnap } from '../lib/tv/gamma-history.ts';
+import { bucketStart } from '../lib/tv/futures-live.ts';
+import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
+import { buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
+import type { Bar, FootprintCandle } from '../lib/tv/types';
+
+/**
+ * The AR auto trader's pure core: the inputs it recorded → the strategy run → the paper book. No I/O, no clock: the
+ * live service and the replay check (`replay-check.ts`) both call `buildRun`, so a trade the service booked can be
+ * reproduced from what it recorded.
+ *
+ * Inputs are built exactly as the chart builds them for `NIFTY1!.NFO` on 5 minutes (components/tv/tv-chart.tsx):
+ * 5-minute candles, a footprint per candle (recorded ticks where they cover the candle, else estimated from the
+ * 1-minute candles), stacked-imbalance zones from those footprints at their defaults (3×, 3 rows), the AVR levels from
+ * 20-day daily ATR, `volumeSince` = the previous monthly expiry, and the gamma snapshots the service recorded itself
+ * (`SessionData.gamma`; the chart reads the Mac's recorder instead. Since 2026-11-28 the default is `gamma: 'levels'`,
+ * where gamma levels are trade locations and targets from a snapshot at most `gammaFresh` minutes old, so the chart
+ * and the service can take different trades when their snapshots differ; with `gamma: 'off'` they only label trades).
+ */
+
+export const NSE_TZ = 'Asia/Kolkata';
+export const CANDLE_SECS = 300;
+const IST = 19_800;
+
+export interface Contract {
+  /** Chart symbol of the contract, e.g. NIFTY26DECFUT.NFO (the service trades `NIFTY1!.NFO`, the front month). */
+  symbol: string;
+  key: string;
+  /** Expiry day, YYYY-MM-DD (IST). */
+  expiry: string;
+  lotSize: number;
+  tickSize: number;
+}
+
+/** Everything one session's decisions depend on. Recorded by the service; the replay check re-runs it. */
+export interface SessionData {
+  /** IST day traded, YYYY-MM-DD. */
+  day: string;
+  contract: Contract;
+  /** Footprint row size, fixed for the session (the chart's auto step, from the history at start). */
+  step: number;
+  /** 5-minute candles before the session (the chart's 60-day window, fixed at start). */
+  bars5: Bar[];
+  /** 1-minute candles before the session, back to the contract's listing. */
+  bars1: Bar[];
+  daily: Bar[];
+  /** The session's own 1-minute candles: the exchange's (`I1` in the feed), REST-backfilled where the feed missed one. */
+  minutes: Bar[];
+  /** Feed updates, one per new last trade (the tick recorder's format). */
+  ticks: RawTick[];
+  /**
+   * NIFTY gamma snapshots (`lib/tv/gamma-history.ts`), oldest first: the service records one every 15 minutes. The
+   * strategy reads, at each candle, the newest one taken before that candle closed (no look-ahead), as the chart does
+   * with the Mac's recorded snapshots.
+   */
+  gamma?: GammaSnap[];
+}
+
+/** 09:15 IST on `day`, unix seconds. */
+export function sessionOpen(day: string): number {
+  return Date.parse(`${day}T09:15:00+05:30`) / 1000;
+}
+export const istDay = (unixS: number) => new Date((unixS + IST) * 1000).toISOString().slice(0, 10);
+export const istMinute = (unixS: number) => {
+  const d = new Date((unixS + IST) * 1000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+export const hhmmss = (ms: number) => new Date(ms + IST * 1000).toISOString().slice(11, 19);
+
+/** Today's 5-minute candles from 1-minute ones, anchored at 09:15 like Upstox's. */
+export function fiveMinute(minutes: Bar[]): Bar[] {
+  const out: Bar[] = [];
+  let cur: Bar | null = null;
+  for (const m of minutes) {
+    const t = bucketStart(m.time, CANDLE_SECS);
+    if (cur && cur.time === t) {
+      cur.high = Math.max(cur.high, m.high);
+      cur.low = Math.min(cur.low, m.low);
+      cur.close = m.close;
+      cur.volume += m.volume;
+    } else {
+      cur = { time: t, open: m.open, high: m.high, low: m.low, close: m.close, volume: m.volume };
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+/** The strategy's settings for NSE: the chart's NSE defaults, the shared AR Strategy settings on top. */
+export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined): ArStrategyCfg {
+  // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
+  const { gamma: _old, ...rest } = saved ?? {};
+  void _old;
+  return { ...arStrategyDefaults(NSE_TZ), ...rest };
+}
+
+export interface Run {
+  bars: Bar[];
+  footprints: (FootprintCandle | null)[];
+  result: ArStrategyResult;
+  /** The newest candle is still forming at `nowS`. */
+  formingLast: boolean;
+  /** Index of the session's first candle. */
+  firstToday: number;
+  /** Candles whose footprint came from the recorded ticks. */
+  tickCandles: number;
+}
+
+const histFps = new WeakMap<Bar[], { step: number; open: number; n: number; fps: (FootprintCandle | null)[] }>();
+
+/** The chart's inputs from what was recorded, then `runArStrategy`. `nowS` decides whether the last candle is forming. */
+export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number): Run {
+  const open = sessionOpen(data.day);
+  const minutes = data.minutes.filter((m) => m.time >= open && m.time <= nowS).sort((a, b) => a.time - b.time);
+  const before5 = data.bars5.filter((b) => b.time < open);
+  const today5 = fiveMinute(minutes);
+  const bars = [...before5, ...today5];
+  const last = bars[bars.length - 1];
+  const formingLast = !!last && last.time + CANDLE_SECS > nowS;
+  // each candle's estimate reads only its own minutes, so the history's (final) are built once per session
+  let hist = histFps.get(data.bars1);
+  if (!hist || hist.step !== data.step || hist.open !== open || hist.n !== before5.length) {
+    hist = { step: data.step, open, n: before5.length, fps: buildFootprints(before5, data.bars1.filter((b) => b.time < open), CANDLE_SECS, data.step, false) };
+    histFps.set(data.bars1, hist);
+  }
+  const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
+  const cut = (nowS + 1) * 1000;
+  const ticks = data.ticks.filter((k) => k.t < cut);
+  const tickFps = ticks.length ? buildTickFootprints(bars, volumeSteps(ticks), CANDLE_SECS, data.step) : [];
+  const footprints = mergeFootprints(estimated, tickFps);
+  const covered = footprints.map((f) => f != null);
+  const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: 3, minRows: 3 }), covered } : undefined;
+  const boxes = sessionBoxes(bars, NSE_TZ);
+  const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
+  const result = runArStrategy(bars, {
+    timeZone: NSE_TZ,
+    displayTimeZone: NSE_TZ,
+    chartSecs: CANDLE_SECS,
+    avr,
+    formingLast,
+    stacks,
+    footprints: covered.some(Boolean) ? footprints : undefined,
+    volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
+    gamma: data.gamma?.length ? data.gamma : undefined,
+    cfg,
+  });
+  return {
+    bars,
+    footprints,
+    result,
+    formingLast,
+    firstToday: before5.length,
+    tickCandles: tickFps.filter((f) => f != null).length,
+  };
+}
+
+// ── the paper book ─────────────────────────────────────────────────────────
+
+export type BookStatus = 'working' | 'open' | 'closed' | 'cancelled';
+
+export interface BookEvent {
+  /** When the service saw it (ms; virtual clock in a replay). */
+  at: number;
+  kind: 'order' | 'fill' | 'stop' | 'exit' | 'cancel' | 'revised' | 'vanished';
+  price?: number;
+  text: string;
+}
+
+/** One AR trade on the paper account, from its order to its exit. Prices in index points, P&L in ₹ before costs. */
+export interface BookedTrade {
+  /** `<confirmation candle time>:<dir>`: stable across runs. */
+  key: string;
+  account: string;
+  day: string;
+  symbol: string;
+  instrumentKey: string;
+  tag: 'AR';
+  dir: 'long' | 'short';
+  lots: number;
+  /** Contracts (lots × lot size): ₹ per index point. */
+  qty: number;
+  status: BookStatus;
+  confirmTime: number;
+  entryRule: ArTrade['entryRule'];
+  /** The resting order's price (the fill for an entry at the close). */
+  limit: number;
+  /** Last candle the order may fill on (unix s). */
+  orderUntil: number | null;
+  entryTime: number | null;
+  entry: number | null;
+  /** Initial stop (R is measured against it), the stop in force now, the target. */
+  stop: number;
+  stopNow: number;
+  target: number;
+  stopMoves: { time: number; price: number; why: 'breakeven' | 'trail' }[];
+  exitTime: number | null;
+  exit: number | null;
+  outcome: ArTrade['outcome'] | 'cancelled' | null;
+  points: number | null;
+  r: number | null;
+  /** ₹, gross: points × qty. */
+  pnl: number | null;
+  warnings: string[];
+  flow: ArTrade['flow'];
+  /** The four steps at the confirmation candle's close. */
+  checklist: Record<StepKey, Check> | null;
+  /** The full strategy settings it was taken with. */
+  settings: ArStrategyCfg;
+  /** Gamma regime and levels when it was confirmed; null without a snapshot (absent on trades from before 11-28). */
+  gamma?: ArTrade['gamma'];
+  /** First tick seen through the fill / exit price (what triggered it live), ms. */
+  liveFillAt: number | null;
+  liveExitAt: number | null;
+  events: BookEvent[];
+  cancelReason: string | null;
+  updatedAt: number;
+}
+
+export interface BookCtx {
+  nowMs: number;
+  account: string;
+  day: string;
+  contract: Contract;
+  cfg: ArStrategyCfg;
+  lots: number;
+  enabled: boolean;
+  /** Trades confirmed on candles that closed before this (unix s) are not booked: the service was not running. */
+  bookFromS: number;
+}
+
+const keyOf = (bars: Bar[], confirmIndex: number, dir: 'long' | 'short') => `${bars[confirmIndex]!.time}:${dir}`;
+const timeAt = (bars: Bar[], i: number | null) => (i == null ? null : (bars[i]?.time ?? null));
+
+export interface BookChange {
+  trade: BookedTrade;
+  events: BookEvent[];
+}
+
+/**
+ * The paper account's trades. `apply` takes a strategy run and books what is new, follows what is booked, and returns
+ * what changed. A trade is booked at its first appearance (a resting order or a fill) when its confirmation candle
+ * closed after the service started and auto trading was on; otherwise it is declined once, with the reason.
+ */
+export class Book {
+  readonly trades = new Map<string, BookedTrade>();
+  readonly declined = new Map<string, string>();
+
+  constructor(existing: BookedTrade[] = []) {
+    for (const t of existing) this.trades.set(t.key, t);
+  }
+
+  apply(run: Run, ctx: BookCtx): { changes: BookChange[]; declined: { key: string; reason: string }[] } {
+    const { bars, result } = run;
+    const changes = new Map<string, BookChange>();
+    const declinedNow: { key: string; reason: string }[] = [];
+    const touch = (t: BookedTrade, ev?: Omit<BookEvent, 'at'>) => {
+      const c = changes.get(t.key) ?? { trade: t, events: [] };
+      if (ev) {
+        const e = { at: ctx.nowMs, ...ev };
+        t.events.push(e);
+        c.events.push(e);
+      }
+      t.updatedAt = ctx.nowMs;
+      changes.set(t.key, c);
+    };
+    const admit = (key: string, confirmIndex: number): boolean => {
+      if (this.trades.has(key)) return true;
+      if (this.declined.has(key)) return false;
+      const closeS = bars[confirmIndex]!.time + CANDLE_SECS;
+      const reason = closeS < ctx.bookFromS ? 'confirmed before the service started' : !ctx.enabled ? 'auto paper trading was off' : null;
+      if (reason) {
+        this.declined.set(key, reason);
+        declinedNow.push({ key, reason });
+        return false;
+      }
+      return true;
+    };
+    const fresh = (dir: 'long' | 'short', confirmIndex: number, o: { limit: number; stop: number; target: number; rule: ArTrade['entryRule']; warnings: string[]; until: number | null }): BookedTrade => ({
+      key: keyOf(bars, confirmIndex, dir),
+      account: ctx.account,
+      day: ctx.day,
+      symbol: 'NIFTY1!.NFO',
+      instrumentKey: ctx.contract.key,
+      tag: 'AR',
+      dir,
+      lots: ctx.lots,
+      qty: ctx.lots * ctx.contract.lotSize,
+      status: 'working',
+      confirmTime: bars[confirmIndex]!.time,
+      entryRule: o.rule,
+      limit: o.limit,
+      orderUntil: o.until,
+      entryTime: null,
+      entry: null,
+      stop: o.stop,
+      stopNow: o.stop,
+      target: o.target,
+      stopMoves: [],
+      exitTime: null,
+      exit: null,
+      outcome: null,
+      points: null,
+      r: null,
+      pnl: null,
+      warnings: o.warnings,
+      flow: null,
+      checklist: result.reads[confirmIndex]?.checks ?? null,
+      settings: ctx.cfg,
+      liveFillAt: null,
+      liveExitAt: null,
+      events: [],
+      cancelReason: null,
+      updatedAt: ctx.nowMs,
+    });
+    const seen = new Set<string>();
+    const lastDone = run.formingLast ? bars.length - 2 : bars.length - 1;
+
+    // a resting order
+    const p: ArPendingOrder | null | undefined = result.pending;
+    if (p) {
+      const key = keyOf(bars, p.confirmIndex, p.dir);
+      seen.add(key);
+      if (admit(key, p.confirmIndex)) {
+        let t = this.trades.get(key);
+        if (!t) {
+          t = fresh(p.dir, p.confirmIndex, { ...p, until: null });
+          this.trades.set(key, t);
+          touch(t, { kind: 'order', price: p.limit, text: `${p.dir === 'long' ? 'buy' : 'sell'} ${t.qty} @ ${p.limit.toFixed(2)} limit (stop ${p.stop.toFixed(2)}, target ${p.target.toFixed(2)})` });
+        } else if (t.status !== 'working') {
+          touch(t, { kind: 'revised', text: `back to a resting order (was ${t.status})` });
+          t.status = 'working';
+        }
+        // the order's last candle may not exist yet: until = confirm + entryWait candles
+        t.orderUntil = bars[p.confirmIndex]!.time + (p.until - p.confirmIndex) * CANDLE_SECS;
+      }
+    }
+
+    // fills and exits
+    for (const tr of result.trades) {
+      const key = keyOf(bars, tr.confirmIndex, tr.dir);
+      seen.add(key);
+      if (!admit(key, tr.confirmIndex)) continue;
+      let t = this.trades.get(key);
+      if (!t) {
+        t = fresh(tr.dir, tr.confirmIndex, { limit: tr.entry, stop: tr.stop, target: tr.target, rule: tr.entryRule, warnings: tr.warnings, until: null });
+        this.trades.set(key, t);
+        touch(t, { kind: 'order', price: tr.entry, text: `${tr.dir === 'long' ? 'buy' : 'sell'} ${t.qty} @ ${tr.entry.toFixed(2)} (${tr.entryRule})` });
+      }
+      const was = { status: t.status, exit: t.exit, outcome: t.outcome, moves: t.stopMoves.length };
+      t.flow = tr.flow;
+      t.gamma = tr.gamma;
+      t.warnings = tr.warnings;
+      t.entryTime = timeAt(bars, tr.entryIndex);
+      t.entry = tr.entry;
+      t.stop = tr.stop;
+      t.target = tr.target;
+      // a move decided at the close of the still-forming candle is not decided yet (and applies only from the next one)
+      const moves = tr.stopMoves.filter((m) => m.index <= lastDone);
+      t.stopMoves = moves.map((m) => ({ time: bars[m.index]!.time, price: m.price, why: m.why }));
+      t.stopNow = tr.outcome === 'open' ? (moves.at(-1)?.price ?? tr.stop) : tr.stopNow;
+      t.exitTime = timeAt(bars, tr.exitIndex);
+      t.exit = tr.exit;
+      t.outcome = tr.outcome;
+      t.points = tr.points;
+      t.r = tr.r;
+      t.pnl = tr.points == null ? null : tr.points * t.qty;
+      t.status = tr.outcome === 'open' ? 'open' : 'closed';
+      t.cancelReason = null;
+      if (was.status === 'working' || (was.status !== 'open' && was.status !== 'closed')) {
+        if (t.liveFillAt == null) t.liveFillAt = ctx.nowMs;
+        touch(t, { kind: 'fill', price: tr.entry, text: `filled ${t.dir} ${t.qty} @ ${tr.entry.toFixed(2)}` });
+      }
+      for (const m of t.stopMoves.slice(was.moves)) touch(t, { kind: 'stop', price: m.price, text: `stop → ${m.price.toFixed(2)} (${m.why})` });
+      if (t.status === 'closed' && was.status !== 'closed') {
+        if (t.liveExitAt == null) t.liveExitAt = ctx.nowMs;
+        touch(t, { kind: 'exit', price: tr.exit ?? undefined, text: `${tr.outcome} @ ${tr.exit?.toFixed(2)}: ${fmtPts(tr.points)} pts, ₹${fmtInr(t.pnl)}` });
+      } else if (t.status === 'closed' && (was.exit !== t.exit || was.outcome !== t.outcome)) {
+        touch(t, { kind: 'revised', price: tr.exit ?? undefined, text: `exit revised at the candle close: ${was.outcome} @ ${was.exit?.toFixed(2)} → ${tr.outcome} @ ${tr.exit?.toFixed(2)}` });
+      } else if (was.status === 'closed' && t.status === 'open') {
+        t.liveExitAt = null;
+        touch(t, { kind: 'revised', text: `exit at ${was.exit?.toFixed(2)} undone at the candle close: still open` });
+      } else touch(t);
+    }
+
+    // booked orders that are gone: cancelled (never filled), or (should not happen) a trade that vanished
+    for (const t of this.trades.values()) {
+      if (t.day !== ctx.day || t.account !== ctx.account || seen.has(t.key)) continue;
+      if (t.status === 'working') {
+        const ci = bars.findIndex((b) => b.time === t.confirmTime);
+        const skip = result.skips.find((k) => k.step === 'entry' && k.dir === t.dir && k.index >= ci);
+        t.status = 'cancelled';
+        t.outcome = 'cancelled';
+        t.cancelReason = skip?.reason ?? 'order no longer resting';
+        touch(t, { kind: 'cancel', text: `order cancelled: ${t.cancelReason}` });
+      } else if ((t.status === 'open' || t.status === 'closed') && !t.events.some((e) => e.kind === 'vanished')) {
+        touch(t, { kind: 'vanished', text: 'the strategy no longer shows this trade (data revised?)' });
+      }
+    }
+    return { changes: [...changes.values()], declined: declinedNow };
+  }
+
+  list(): BookedTrade[] {
+    return [...this.trades.values()].sort((a, b) => a.confirmTime - b.confirmTime);
+  }
+}
+
+const fmtPts = (n: number | null) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}`);
+const fmtInr = (n: number | null) => (n == null ? '—' : `${n >= 0 ? '+' : '−'}${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`);
+
+// ── the account ────────────────────────────────────────────────────────────
+
+export const AR_DEFAULT_CAPITAL = 500_000;
+
+export interface AccountView {
+  initial: number;
+  realized: number;
+  cash: number;
+  open: BookedTrade | null;
+  working: BookedTrade | null;
+  unrealized: number;
+  equity: number;
+  closed: number;
+  wins: number;
+}
+
+/** The account from its trades: balance = capital + realized gross P&L (no costs modelled), open P&L at `price`. */
+export function accountView(trades: BookedTrade[], initial: number, price: number | null): AccountView {
+  const closed = trades.filter((t) => t.status === 'closed');
+  const realized = closed.reduce((a, t) => a + (t.pnl ?? 0), 0);
+  const open = trades.find((t) => t.status === 'open') ?? null;
+  const working = trades.find((t) => t.status === 'working') ?? null;
+  const unrealized = open && open.entry != null && price != null ? (price - open.entry) * (open.dir === 'long' ? 1 : -1) * open.qty : 0;
+  return {
+    initial,
+    realized,
+    cash: initial + realized,
+    open,
+    working,
+    unrealized,
+    equity: initial + realized + unrealized,
+    closed: closed.length,
+    wins: closed.filter((t) => (t.pnl ?? 0) > 0).length,
+  };
+}
+
+// ── what the live crossing check needs ─────────────────────────────────────
+
+/** True when this trade price crosses a level the book is waiting on (fill, stop, target): re-run now, not later. */
+export function crosses(book: Book, price: number, day: string): boolean {
+  for (const t of book.trades.values()) {
+    if (t.day !== day) continue;
+    const long = t.dir === 'long';
+    if (t.status === 'working' && (long ? price <= t.limit : price >= t.limit)) return true;
+    if (t.status === 'open' && (long ? price <= t.stopNow || price >= t.target : price >= t.stopNow || price <= t.target)) return true;
+  }
+  return false;
+}
+
+// ── the trade chart (the /ar-auto review page) ────────────────────────────
+
+export interface TradeChartData {
+  /** 5-minute candles of the trade's session and the one before it. */
+  bars: Bar[];
+  /** Index-aligned footprints: recorded ticks where they covered the candle, else the 1-minute estimate. */
+  footprints: (FootprintCandle | null)[];
+  /** Candles whose footprint came from recorded ticks. */
+  tickCandles: number;
+  step: number;
+}
+
+/**
+ * The candles and footprints of a recorded session for its review chart: the same footprint code and inputs as the
+ * strategy run (`buildRun`), for the session day and the day before it only.
+ */
+export function sessionChart(data: SessionData): TradeChartData {
+  const open = sessionOpen(data.day);
+  const minutes = data.minutes.filter((m) => m.time >= open).sort((a, b) => a.time - b.time);
+  const before = data.bars5.filter((b) => b.time < open);
+  const prevDay = before.length ? istDay(before[before.length - 1]!.time) : null;
+  const prev5 = prevDay ? before.filter((b) => istDay(b.time) === prevDay) : [];
+  const prevOpen = prev5[0]?.time ?? open;
+  const bars = [...prev5, ...fiveMinute(minutes)];
+  const sub = [...data.bars1.filter((b) => b.time >= prevOpen && b.time < open), ...minutes];
+  const estimated = buildFootprints(bars, sub, CANDLE_SECS, data.step, false);
+  const tickFps = data.ticks.length ? buildTickFootprints(bars, volumeSteps(data.ticks), CANDLE_SECS, data.step) : [];
+  return {
+    bars,
+    footprints: mergeFootprints(estimated, tickFps),
+    tickCandles: tickFps.filter((f) => f != null).length,
+    step: data.step,
+  };
+}

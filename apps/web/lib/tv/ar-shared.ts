@@ -1,0 +1,91 @@
+import type { ArStrategyCfg } from './ar-strategy.ts';
+
+/**
+ * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
+ * the others follow. The settings that differ by market on purpose stay with each chart, so NIFTY's session window
+ * never lands on NQ: the trade window, the flat time, legs starting in the day's session, and breakeven (points on
+ * NQ, R on NSE). See `arStrategyDefaults`.
+ */
+export const AR_PER_MARKET = ['windowStart', 'windowEnd', 'flatAt', 'sessionLegs', 'breakeven', 'breakevenUnit'] as const;
+
+type Cfg = Partial<ArStrategyCfg>;
+const perMarket = new Set<string>(AR_PER_MARKET);
+
+/**
+ * Gamma is fixed since 2026-11-29 ('levels', "as he trades it"; the switch was removed): a `gamma` saved before then,
+ * in a chart's settings or the service's, is ignored so it cannot override the default.
+ */
+export function dropGamma(cfg: Cfg | null | undefined): Cfg {
+  const out: Record<string, unknown> = { ...(cfg ?? {}) };
+  delete out.gamma;
+  return out as Cfg;
+}
+
+/** The shared part of a chart's settings (everything but the per-market ones, and never `gamma`). */
+export function sharedPart(cfg: Cfg | undefined): Cfg {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && k !== 'gamma' && v !== undefined) out[k] = v;
+  return out as Cfg;
+}
+
+/** A chart's settings with the shared ones replaced: its own per-market settings kept, every other one from `shared`. */
+export function withShared(own: Cfg | undefined, shared: Cfg): Cfg {
+  const out: Record<string, unknown> = { ...sharedPart(shared) };
+  for (const [k, v] of Object.entries(own ?? {})) if (perMarket.has(k) && v !== undefined) out[k] = v;
+  return out as Cfg;
+}
+
+/** Same settings, whatever the key order. */
+export function sameCfg(a: Cfg | undefined, b: Cfg | undefined): boolean {
+  const norm = (c: Cfg | undefined) =>
+    JSON.stringify(
+      Object.entries(c ?? {})
+        .filter(([, v]) => v !== undefined)
+        .sort(([x], [y]) => (x < y ? -1 : 1)),
+    );
+  return norm(a) === norm(b);
+}
+
+// ── the store: localStorage (survives a refresh), listeners in this page, a BroadcastChannel to other tabs ──
+
+const KEY = 'tv:arStratShared';
+const listeners = new Set<(cfg: Cfg) => void>();
+let channel: BroadcastChannel | null = null;
+
+function chan(): BroadcastChannel | null {
+  if (channel || typeof BroadcastChannel === 'undefined') return channel;
+  channel = new BroadcastChannel('tv-arstrat');
+  channel.onmessage = (e: MessageEvent<Cfg>) => {
+    for (const fn of listeners) fn(e.data);
+  };
+  return channel;
+}
+
+/** The shared settings, or null when no chart has saved any yet. */
+export function readShared(): Cfg | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? (JSON.parse(raw) as Cfg) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save the shared part of `cfg` and tell every chart (this page and other tabs). */
+export function writeShared(cfg: Cfg): void {
+  const part = sharedPart(cfg);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(part));
+  } catch {
+    // storage blocked: the charts in this page still follow
+  }
+  for (const fn of listeners) fn(part);
+  chan()?.postMessage(part);
+}
+
+/** Call `fn` whenever any chart changes the shared settings. Returns the unsubscribe. */
+export function onShared(fn: (cfg: Cfg) => void): () => void {
+  chan();
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}

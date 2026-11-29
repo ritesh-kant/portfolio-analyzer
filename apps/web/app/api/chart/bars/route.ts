@@ -57,7 +57,41 @@ interface Window {
 }
 const MAX_WINDOW_SECS = 8 * 86400;
 
+/**
+ * Yahoo, shared: identical requests in flight at once share one call (two charts on the same symbol poll together),
+ * and a window that ended over an hour ago is kept for 6 h (its candles are final). Live requests (a range, or a
+ * window reaching the last hour) are never served from memory, so real-time updates are unchanged.
+ */
+const yahooCache = new Map<string, { at: number; result?: YahooResult; inflight?: Promise<YahooResult> }>();
+const YAHOO_DONE_TTL = 6 * 3600_000;
 async function fetchYahoo(
+  symbol: string,
+  interval: string,
+  range: string,
+  prepost: boolean,
+  window?: Window,
+): Promise<YahooResult> {
+  const key = `${symbol}|${interval}|${window ? `${window.from}-${window.to}` : range}|${prepost}`;
+  const done = !!window && window.to < Date.now() / 1000 - 3600;
+  const hit = yahooCache.get(key);
+  if (hit?.result && done && Date.now() - hit.at < YAHOO_DONE_TTL) return hit.result;
+  if (hit?.inflight) return hit.inflight;
+  const flight = fetchYahooNow(symbol, interval, range, prepost, window);
+  yahooCache.set(key, { at: hit?.at ?? 0, result: hit?.result, inflight: flight });
+  try {
+    const result = await flight;
+    if (done) {
+      if (yahooCache.size > 500) yahooCache.delete(yahooCache.keys().next().value!);
+      yahooCache.set(key, { at: Date.now(), result });
+    } else yahooCache.delete(key);
+    return result;
+  } catch (e) {
+    yahooCache.delete(key);
+    throw e;
+  }
+}
+
+async function fetchYahooNow(
   symbol: string,
   interval: string,
   range: string,
@@ -110,15 +144,29 @@ interface CachedBars {
   meta?: Record<string, unknown>;
 }
 
+/** Parsed month files, kept until the file changes on disk (`pnpm bt:nq` rewrites them); live polls re-read none. */
+const monthFiles = new Map<string, { stamp: string; bars: Bar[] }>();
+async function readCachedMonth(file: string): Promise<Bar[]> {
+  try {
+    const st = await fs.stat(file);
+    const stamp = `${st.mtimeMs}|${st.size}`;
+    const hit = monthFiles.get(file);
+    if (hit?.stamp === stamp) return hit.bars;
+    const bars = parseCacheCsv(await fs.readFile(file, 'utf8'));
+    monthFiles.set(file, { stamp, bars });
+    return bars;
+  } catch {
+    return [];
+  }
+}
+
 async function readFuturesCache(symbol: string, interval: string, from: number, to: number): Promise<CachedBars> {
   const dir = cacheSymbolDir(symbol);
   const iv = cacheInterval(interval);
   if (!dir || !iv) return { bars: [] };
   const base = path.join(FUTURES_CACHE, dir);
-  const files = await Promise.all(
-    monthsBetween(from, to).map((m) => fs.readFile(path.join(base, iv, `${m}.csv`), 'utf8').catch(() => '')),
-  );
-  const bars = files.flatMap((text) => (text ? parseCacheCsv(text) : [])).filter((b) => b.time >= from && b.time <= to);
+  const files = await Promise.all(monthsBetween(from, to).map((m) => readCachedMonth(path.join(base, iv, `${m}.csv`))));
+  const bars = files.flat().filter((b) => b.time >= from && b.time <= to);
   if (!bars.length) return { bars };
   const manifest = (await readManifest(dir)) as { meta?: Record<string, unknown> } | null;
   return { bars, meta: manifest?.meta };
@@ -209,6 +257,7 @@ async function upstoxJson<T>(path: string, ttlMs: number): Promise<T | null> {
       }
       if (!res.ok) return hit?.body ?? null;
       const body = await res.json();
+      if (upstoxCache.size > 3000) upstoxCache.delete(upstoxCache.keys().next().value!);
       upstoxCache.set(path, { at: Date.now(), body });
       return body;
     } catch {
@@ -261,7 +310,8 @@ async function futuresBars(symbol: string, interval: string, range: string, wind
   const byTime = new Map<number, Bar>();
   let ok = 0;
   const responses = await Promise.all(
-    paths.map((path) => upstoxJson<{ data?: { candles?: Raw } }>(path, path.includes('/intraday/') ? intradayTtl : 300_000)),
+    // historical chunks end yesterday or earlier: final candles, kept a day (only the intraday path is live)
+    paths.map((path) => upstoxJson<{ data?: { candles?: Raw } }>(path, path.includes('/intraday/') ? intradayTtl : 86_400_000)),
   );
   for (const body of responses) {
     if (!body) continue;

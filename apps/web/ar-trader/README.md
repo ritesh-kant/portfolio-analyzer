@@ -1,0 +1,147 @@
+# AR auto paper trader (NIFTY futures)
+
+An always-on process that runs the chart's **AR Strategy** (`lib/tv/ar-strategy.ts`, Christopher Creamer's
+Auction Resolution model) on the **NIFTY front-month future** for the whole NSE session and paper-trades it.
+Nothing is ever sent to a broker. The chart shows its account as **AR auto** in the Paper Trading panel, its
+status and on/off switch in the AR model panel, and its open position as purple **AR** lines on the chart. Every
+trade, with its recorded chart, is on the **/ar-auto** page (nav: "AR auto").
+
+## What it does
+
+| When | What |
+| --- | --- |
+| Start (09:05 IST) | Exit at once on an NSE holiday. Resolve `NIFTY1!.NFO` → the front-month contract, as the chart does. Load the history: 60 days of 5-minute candles, the contract's 1-minute candles back to its listing (fetched ≤ 8 days at a time), and 2 years of daily candles for the AVR levels. Then open **one** Upstox feed connection (full mode). |
+| Every feed update | Store the exchange's 1-minute candle (`I1`) and, for each new last trade, one tick in the tick recorder's format. A trade through a level the book is waiting on (an order's limit, the stop, the target) triggers a run straight away. |
+| Every ~1.5 s | Run `runArStrategy` on the candles so far, with the newest candle still forming. This keeps the 4-step checklist current, and fills, stops, targets, the breakeven move and the trail follow the forming candle as trades arrive. |
+| Each 5-minute close (+3 s for the last minute's final candle) | The same run with that candle complete. Only now can a new trade be **confirmed**, because confirmation is on the candle close only. |
+| Every 15 min (09:05–15:30) | A NIFTY gamma snapshot from the option chain, with the chart's Gamma Levels code (every expiry within 45 days), saved to `ar_auto_gamma` and used by the strategy from the next candle that closes after it. |
+| Every 4 s / 60 s | Heartbeat to Mongo / session snapshot to Mongo (and a gzipped local copy). |
+| 15:31 IST | Final run, save, exit. The strategy itself flattens at its `flatAt` (the candle closing at 15:15). |
+
+The strategy's inputs are built **exactly as the chart builds them** for `NIFTY1!.NFO` on 5 minutes:
+- **Footprints.** Recorded ticks are used where they cover the whole candle, and the estimate from 1-minute candles is used elsewhere.
+- **Stacked-imbalance zones** at 3× / 3 rows.
+- **AVR** from the 20-day daily ATR.
+- **`volumeSince`** = the previous monthly expiry.
+
+Checks that this matches: today's 5-minute candles built from the 1-minute ones equal Upstox's own 5-minute candles (3,019 of 3,019 over the contract's life), and the cached history footprints equal a full rebuild.
+
+**Settings.** The service uses your AR Strategy settings. The chart posts them to `/api/chart/ar-auto/settings` whenever they change. The shared settings can come from any chart. The per-market ones (trade window, flat time, session legs, breakeven) come only from a chart on an NSE symbol. Everything you have not changed stays at the chart's NSE defaults. Each trade stores the full settings it was taken with.
+
+**The switch** (AR model panel → "Auto paper") governs **new orders only**. With it off, a confirmed setup is logged as "not booked: auto paper trading was off". A trade that is already open is still managed to its exit. It is **off** until you turn it on.
+
+**Size**: 1 lot (65 contracts on the December contract) per trade; ₹5,00,000 starting capital (both stored in
+`ar_auto_control`, changeable through `/api/chart/ar-auto/control`).
+
+## Run it
+
+From the repo root (do not put `--` after a pnpm script):
+
+```bash
+pnpm ar:trader
+```
+Live. It needs `UPSTOX_ANALYTICS_TOKEN` and `MONGODB_URI` (read from `apps/web/.env.local` / the root `.env`). It exits at once on a weekend or holiday; `--any-day` overrides that to test the feed.
+
+```bash
+pnpm ar:trader --replay 2026-11-26
+```
+Replays a past session of the **current** front-month contract through the same code on a virtual clock, written to the separate `replay` account. Add `--speed 120` to watch it, `--pause-at 14:08 --pause-secs 300` to hold it, or `--no-mongo` to keep it local.
+
+A replay uses the chart's **auto paper switch and AR settings** (gamma, low volume, every shared setting) as stored in `ar_auto_control` when it starts, and keeps them for the whole day: with the switch off it books nothing. On `/ar-auto` → **Replay (test)**, the bar at the top shows the settings the replays were run with and the ones this browser's chart has now, and **Re-run with my chart's settings** saves this browser's chart settings as the service's settings and replays every session of the replay account again (`POST /api/chart/ar-auto/replay`, local dev server only, about 40 s a session).
+
+```bash
+pnpm ar:check --day 2026-12-01
+```
+The replay check, against the live account's session in Mongo. Use `--account replay`, or `--file <session.json.gz>` for a local copy.
+
+The chart shows the `replay` account (badge **AR AUTO · REPLAY**) only while a replay is running and the live service is not.
+
+### Replay check
+
+`replay-check.ts` re-runs the strategy **once** on everything the session recorded: the history it started with, the session's 1-minute candles and its ticks. That is what the chart or a backtest would do after the close. It then compares the result with the trades the service booked live, candle by candle, field by field: direction, confirmation candle, entry, initial stop, target, every stop move, exit and outcome. Run on 7 replayed sessions (2026-11-04, -09, -18, -23, -25, -26, -27, plus -25 again at the live 1.5 s cadence), all identical (7 trades and 2 cancelled orders).
+
+## Where things are
+
+| | |
+| --- | --- |
+| `main.ts` | CLI: live loop (feed + 0.5 s clock, holiday / stale-feed / auth handling) and `--replay` |
+| `trader.ts` | One session: feed → candles + ticks, when to run, book, heartbeat, saves |
+| `core.ts` | Pure: `buildRun` (the chart's inputs → `runArStrategy`), `Book` (the paper account), `accountView` |
+| `feed.ts`, `proto.ts` | Upstox V3 feed: authorize, ONE socket, reconnect with backoff; protobuf decoder (no dependency) |
+| `history.ts` | Public candle API: 5m / 1m since listing / daily |
+| `store.ts` | Mongo: `ar_auto_control`, `ar_auto_heartbeat`, `ar_auto_trades`, `ar_auto_sessions`, `ar_auto_gamma` |
+| `../app/ar-auto/page.tsx`, `../components/ar-trade-chart.tsx` | The trade review page and its chart |
+| `../app/api/chart/ar-auto/trades`, `…/trade-chart` | Every trade of an account; one trade's chart rebuilt from its recorded session (`sessionChart` in `core.ts`) |
+| `replay-check.ts`, `replay-feed.ts` | The replay check; the replayed feed |
+| `Dockerfile`, `container-package.json` | The Fargate image (Node 24 runs the TypeScript directly) |
+| `../app/api/chart/ar-auto/` | `GET` state · `POST settings` · `POST control` |
+| `../components/tv/ar-auto-account.tsx`, `use-ar-auto.ts` | The AR auto account, polling, settings sync |
+| `../../../infrastructure/ecs-ar-trader.yml` | Fargate + EventBridge Scheduler (separate stack, **not deployed**) |
+
+Tests: `lib/tv/ar-trader.test.mjs` (the feed decoder, the candles, the book, the replay check, the calendar, the status line).
+
+## Verified before building
+
+1. **Can the read-only token open the feed?** Yes. `UPSTOX_ANALYTICS_TOKEN` authorized the V3 market-data feed from this Mac (`wsfeeder-api.upstox.com`), and the socket opened and returned the segment status. **From AWS:** the momentum scanner's Fargate task opens the same V3 feed with the same SSM parameter (`/portfolio-analyzer/<stage>/UPSTOX_ANALYTICS_TOKEN`), and this task reads that parameter. Not yet proven from this task itself: that is the first thing the smoke run below shows.
+2. **The 2-connection limit.** The service opens exactly one socket. A reconnect closes the old socket first, and retries wait from 5 s up to 60 s. An auth refusal is not retried: the service exits with code 3 and the heartbeat reads "token needs refreshing". As of 2026-11-28 the momentum scanner's NSE start rule (`mt-scanner-start-prod`) is **DISABLED**, so the AR trader plus your Mac recorder use exactly the 2 connections. **If the scanner is re-enabled, three things want the feed during market hours and one will be refused.**
+3. **Holidays.** The NSE holiday list is the one the scanner uses (`calendar.ts`, hand-maintained and incomplete). There is also a no-data bailout: if nothing has traded by 09:25 and the feed reports NSE_FO not open, the service treats the market as closed today. The strategy flattens at `flatAt` (15:15), and a session break of over an hour flattens too.
+
+## Limits (read before trusting the numbers)
+
+- **P&L is gross.** Brokerage, STT and exchange charges are not deducted, and the strategy's own results are "before costs".
+- **Fill rules are the strategy's**, so the account equals the replay:
+  - The pull-back limit fills at the limit, or at the candle's open if the candle opens beyond it.
+  - The stop fills at the stop, or at the open when price gaps through it.
+  - The target is never hit on the fill candle.
+  
+  Each trade also records `liveFillAt` / `liveExitAt`: when the service first saw the trade print through that level.
+- **What the forming candle can change.** Fills, stops and targets on the forming candle are acted on immediately, but the candle's close is final. If a target printed and then the stop on the same candle, the strategy calls it a stop. The trade is then revised, and the revision is logged as an event. A stop move proposed by the forming candle only counts once that candle closes.
+- **Tick footprints start with the service.** Only candles that the service's own feed covered end to end use recorded ticks. The first candle (09:15) and everything before the service started use the 1-minute estimate. The feed is a ~1 s snapshot, so the same ~25–30 % "seen" share as the tick recorder applies (see `lib/tv/tick-footprint.ts`).
+- **The footprint row size is fixed per session.** It is the chart's auto step, computed from the history at start. The chart's own auto step drifts with each candle, so a footprint can differ slightly from the chart's.
+- **Gamma is the service's own.** It records a snapshot every 15 minutes, so a trade's gamma regime and the review chart's levels come from those, not from your Mac recorder. Since 2026-11-29 the strategy's default is `gamma: 'off'`, **context only** (the operator's call: the volume footprint decides, gamma doesn't): trades carry the regime and whether the snapshot was 60 minutes old or less, and the checklist names the gamma levels near price, but no level is a location, a target or a reason to tighten the stop. The chart's Gamma switch turns on `gamma: 'levels'` (the gamma flip, the first call and put wall and stacked strikes as locations and targets, from a snapshot at most 60 minutes old; see "Gamma" in `research/backtests/README-ar-backtest.md`). With it on, the chart only has the Mac recorder's snapshots, so the chart and the service can take different gamma-level trades. A snapshot is stamped one second after the step that asked for it, so the replay check never gives a candle a snapshot the live run decided it without. Replays use the Mac's `research/backtests/gamma_snapshots/` files.
+- **Replays use the 1-minute estimate.** A replay without `--ticks` has no recorded ticks for that day, so every footprint is estimated from 1-minute candles, the same as the chart shows for a day nobody recorded; its trades should match the chart's. `--synthetic-ticks` restores the old plumbing test (4 made-up ticks per minute, footprints not real order flow). The Upstox candle API does not serve expired contracts, so recordings of older contracts cannot be replayed with their history.
+- **Restarts mid-session.** The service resumes the session's recorded candles and ticks from Mongo and keeps what was already booked. Trades confirmed while it was down are **not** booked; they are listed as "confirmed before the service started".
+- One lot, one trade at a time: the strategy's own rule.
+
+## Deploying
+
+Deployed 2026-11-28 (`ar-trader-prod`, schedule ENABLED, 09:05 IST Mon–Fri); the image was updated 2026-11-29 with
+gamma recording every 15 minutes, gamma fixed to "as he trades it" (the chart's switch was removed; a stored `gamma`
+setting is ignored) and replays that use the chart's settings. To update: build and push `:latest` (step 1, with `--provenance=false
+--sbom=false`), then run the smoke test (step 3). The task definition pulls `:latest` at each start.
+
+**Cost** (ap-south-1, ARM64 Fargate, ~6.5 h × ~21 sessions ≈ 140 h/month):
+
+| Item | Cost per month |
+| --- | --- |
+| 0.5 vCPU / 1 GB | ≈ $2.8 |
+| Public IPv4 | ≈ $0.7 |
+| Logs + ECR | < $0.2 |
+| **Total** | **≈ $3.5–4** |
+
+0.25 vCPU / 0.5 GB would halve the compute, but parsing Upstox's NSE instrument master at start takes the process to ~300 MB resident (~600 MB peak), so 512 MB risks an out-of-memory kill. Keep 1 GB.
+
+Steps, each one yours to approve:
+1. **Start Docker**, then build and push the image from the repo root:
+   ```bash
+   docker buildx build --platform linux/arm64 -f apps/web/ar-trader/Dockerfile -t <ecr-uri>:latest --push .
+   ```
+   The repository `portfolio-analyzer-ar-trader` is created by the stack. Deploy the stack first, then push.
+2. **Deploy the stack.** The schedule is created **DISABLED**:
+   ```bash
+   aws cloudformation deploy --region ap-south-1 --stack-name ar-trader-prod --template-file infrastructure/ecs-ar-trader.yml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Stage=prod ImageUri=<ecr-uri>:latest SubnetIds=<public subnets> SecurityGroupId=<sg>
+   ```
+   Use the same subnets and security group as the scanner. The SSM parameters `MONGODB_URI` and `UPSTOX_ANALYTICS_TOKEN` already exist for the scanner.
+3. **Smoke test** (a green deploy does not mean the task starts): `aws ecs run-task …` (the stack's `RunNow` output, with the scanner's network configuration), then read its exit code and the log group `/ecs/portfolio-analyzer/ar-trader-prod`. On a market day it should log `feed open` and `segments: NSE_FO NORMAL_OPEN`. This is also the proof that the token works from AWS.
+4. **Enable the schedule**: redeploy with `ScheduleState=ENABLED`. It runs at 09:05 IST, Mon–Fri.
+5. **Turn on "Auto paper"** in the AR model panel when you want it to place orders.
+
+## The review page (/ar-auto)
+
+Like the Momentum review: trades grouped by session with totals (closed trades, win rate, points, median R, gross ₹), a day-wise P&L table, and filters by outcome and session. **Live account** is the real paper account; **Replay (test)** holds replayed past sessions.
+
+Each trade shows:
+- **Its chart, rebuilt from the session the service recorded:** the 5-minute candles of that day and the day before; the footprint of every candle (bid × ask at each price, with delta and volume underneath; "recorded ticks" or "estimated from 1m" per candle); a volume pane; entry, initial stop, moved stop, target and exit as lines; markers for the confirmation, the fill, each stop move and the exit; and the gamma flip and walls as known when it was confirmed, with a γ mark at each snapshot read. Footprint and Gamma can be switched off.
+- **The checklist at the confirmation candle, the event log, and the settings it was taken with.**
+
+The chart is built from `ar_auto_sessions`, the same data the replay check uses. It needs that session's record, so do not prune sessions you want to look back at.

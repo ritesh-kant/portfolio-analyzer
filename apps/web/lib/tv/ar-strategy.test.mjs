@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, runArStrategy } from './ar-strategy.ts';
+import { wallZoneEdge } from './gamma-history.ts';
 
 const TZ = 'America/New_York';
 const H = 3600;
@@ -51,9 +52,22 @@ const UP = [
 // the other rules (the sideways block has its own test).
 // They confirm from candles (the default is order flow since 2026-11-26; order flow has its own tests with footprints).
 // These scenarios are built around swing legs, so they run the older `range: 'swing'` rule (the week range has its own tests).
-const ALL_DAY = { windowStart: 0, windowEnd: 1440, flatAt: 99999, confirm: 'candles', envRule: 'efficiency', envWindow: 6, envWindow4h: 3, sideways: 'warn', range: 'swing' };
+/**
+ * Confirmation always reads the footprint. Test paths have none, so by default each candle gets a one-row footprint
+ * whose delta follows its colour (red: sellers, 40% of its volume; green: buyers), the way an estimate from 1-minute
+ * bars mostly does. A test that passes `footprints` uses its own.
+ */
+const colourFootprints = (bars) =>
+  bars.map((b) => {
+    const v = b.volume ?? 100;
+    const d = (b.close >= b.open ? 1 : -1) * 0.4 * v;
+    return { poc: 0, levels: [{ price: b.close, bid: (v - d) / 2, ask: (v + d) / 2 }], delta: d, total: v, step: 1 };
+  });
+const runAr = (bars, opts) => runArStrategy(bars, { footprints: colourFootprints(bars), ...opts });
 
-const run = (bars, cfg = {}) => runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { ...ALL_DAY, ...cfg } });
+const ALL_DAY = { windowStart: 0, windowEnd: 1440, flatAt: 99999, envRule: 'efficiency', envWindow: 6, envWindow4h: 3, sideways: 'warn', range: 'swing' };
+
+const run = (bars, cfg = {}) => runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...ALL_DAY, ...cfg } });
 
 test('long: trend up, pull-back into the discount zone, pressure flips → entry at the close, target hit', () => {
   const bars = segments(50, UP);
@@ -92,7 +106,8 @@ test('environment: an unclear 1h trend or a sideways market takes no trade', () 
   // since 2026-11-26 the default read is 4h structure, where sideways only warns (his "fade the extremes")
   assert.equal(AR_STRATEGY_DEFAULTS.envRule, 'structure');
   // and since the same day confirmation is his order flow, read by his words only
-  assert.equal(AR_STRATEGY_DEFAULTS.confirm, 'orderflow');
+  assert.equal('confirm' in AR_STRATEGY_DEFAULTS, false, 'confirmation is always the footprint');
+  assert.equal('candleRule' in AR_STRATEGY_DEFAULTS, false);
   assert.equal(AR_STRATEGY_DEFAULTS.flowRule, 'tree');
   assert.equal(AR_STRATEGY_DEFAULTS.sideways, 'warn');
   assert.equal(AR_STRATEGY_DEFAULTS.sidewaysWhen, 'both');
@@ -104,12 +119,12 @@ test('environment: an unclear 1h trend or a sideways market takes no trade', () 
 test('checklist times are written on the chart\'s clock (displayTimeZone); the rules stay on the market\'s', () => {
   const bars = segments(50, UP);
   const ny = run(bars, { entry: 'close' });
-  const ist = runArStrategy(bars, { timeZone: TZ, displayTimeZone: 'Asia/Kolkata', chartSecs: H, cfg: { ...ALL_DAY, entry: 'close' } });
+  const ist = runAr(bars, { timeZone: TZ, displayTimeZone: 'Asia/Kolkata', chartSecs: H, cfg: { ...ALL_DAY, entry: 'close' } });
   // same trades: the clock only changes what is written (warnings quote the checklist, so leave them out)
   const strip = (ts) => ts.map(({ warnings, ...t }) => t);
   assert.deepEqual(strip(ist.trades), strip(ny.trades));
   const i = ny.trades[0].confirmIndex;
-  const at = (r) => r.reads[i].checks.confirmation.text.match(/flipped at (\d\d):(\d\d)/);
+  const at = (r) => r.reads[i].checks.confirmation.text.match(/flipped [+−][\d,]+ at (\d\d):(\d\d)/);
   const [, h1, m1] = at(ny);
   const [, h2, m2] = at(ist);
   // November: New York is UTC−5, India UTC+5:30 → 10 h 30 min ahead
@@ -195,7 +210,7 @@ test('no look-ahead: any prefix gives the same checklist and the same finished t
 test('a still-forming last candle never confirms', () => {
   const bars = segments(50, UP);
   const confirm = run(bars, { entry: 'close' }).trades[0].confirmIndex;
-  const live = runArStrategy(bars.slice(0, confirm + 1), {
+  const live = runAr(bars.slice(0, confirm + 1), {
     timeZone: TZ,
     chartSecs: H,
     formingLast: true,
@@ -217,10 +232,10 @@ test('NSE: the window is the whole session, 09:15–15:15 India time and the Asi
   };
   const bars = segments(50, UP);
   // only the window is the default here: every hour is otherwise allowed and nothing is closed at a time of day
-  const { trades, skips, reads } = runArStrategy(bars, {
+  const { trades, skips, reads } = runAr(bars, {
     timeZone: IST,
     chartSecs: H,
-    cfg: { flatAt: 99999, confirm: 'candles', envRule: 'efficiency', envWindow: 6, entry: 'close', range: 'swing' },
+    cfg: { flatAt: 99999, envRule: 'efficiency', envWindow: 6, entry: 'close', range: 'swing' },
   });
   const confirmations = [...trades.map((t) => t.confirmIndex), ...skips.filter((k) => k.step === 'confirmation').map((k) => k.index)];
   assert.ok(confirmations.length > 0, 'the scenario must reach confirmation');
@@ -242,7 +257,7 @@ test('stacked imbalances: each trade records a zone at the fill; "require" skips
   const zone = (index) => ({ index, side: 'buy', lo: base.entry - 1, hi: base.entry + 1, rows: 3, usedAt: null, estimated: true });
   const covered = bars.map(() => true);
   const withStacks = (zones, cov = covered, cfg = {}) =>
-    runArStrategy(bars, { timeZone: TZ, chartSecs: H, stacks: { zones, covered: cov }, cfg: { ...ALL_DAY, entry: 'close', ...cfg } });
+    runAr(bars, { timeZone: TZ, chartSecs: H, stacks: { zones, covered: cov }, cfg: { ...ALL_DAY, entry: 'close', ...cfg } });
 
   const inZone = withStacks([zone(base.confirmIndex)]);
   assert.equal(inZone.trades[0].stack, 'zone');
@@ -305,7 +320,7 @@ function flowScenario({ absorbVol = 300, flipBid = 30, flipAsk = 70, source } = 
   return { bars, footprints };
 }
 const runFlow = (bars, footprints, cfg = {}) =>
-  runArStrategy(bars, { timeZone: TZ, chartSecs: H, footprints, cfg: { ...ALL_DAY, confirm: 'orderflow', flowRule: 'ours', ...cfg } });
+  runAr(bars, { timeZone: TZ, chartSecs: H, footprints, cfg: { ...ALL_DAY, flowRule: 'ours', ...cfg } });
 
 test('order flow: absorption at the low, then a delta flip → a trade that says where its footprint came from', () => {
   const { bars, footprints } = flowScenario();
@@ -321,8 +336,8 @@ test('order flow: absorption at the low, then a delta flip → a trade that says
   assert.ok(Math.abs(t.flow.flipShare - 40 / 104) < 1e-9); // the two thin rows add 4 contracts, no delta
   assert.match(reads[W + 39].checks.confirmation.text, /absorption at .*3\.0× volume.*waiting for the delta to flip/);
   assert.match(reads[W + 40].checks.confirmation.text, /delta flipped \+\d+ .*estimated footprint/);
-  // the candle rule's trades carry no order-flow record
-  assert.equal(run(bars, { entry: 'close' }).trades[0].flow, null);
+  // every trade carries its order-flow record (his decision tree by default)
+  assert.ok(run(bars, { entry: 'close' }).trades.every((t) => t.flow != null));
   // recorded ticks on both candles
   const ticks = flowScenario({ source: 'ticks' });
   assert.equal(runFlow(ticks.bars, ticks.footprints, { entry: 'close' }).trades[0].flow.source, 'ticks');
@@ -439,8 +454,10 @@ const snapOf = (asOf, { flip = 100, callWalls = [160, 220], putWalls = [90], net
   all: { flip, callWalls, putWalls, gammaWall: null, netGex },
   nearest: null,
 });
+// These older tests read every expiry and let a snapshot serve for days (the defaults since 2026-11-28 are the
+// nearest expiry, at most 60 minutes old, with levels as locations: those have their own tests further down).
 const runG = (bars, gamma, cfg = {}) =>
-  runArStrategy(bars, { timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', ...cfg } });
+  runAr(bars, { timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', gamma: 'off', gammaScope: 'all', gammaFresh: 1e7, ...cfg } });
 
 test('gamma off: trades and reads carry the regime but keep the leg’s target', () => {
   const bars = segments(50, UP);
@@ -460,21 +477,40 @@ test('gamma off: trades and reads carry the regime but keep the leg’s target',
   assert.equal(plain.trades[0].gamma, null);
 });
 
-test('gamma targets: positive gamma takes profit at the first level before the leg’s end; negative keeps it', () => {
+test('gamma targets: positive gamma takes profit at the first level before the leg’s end; negative holds to the first major one', () => {
   const bars = segments(50, UP);
   const pos = runG(bars, [snapOf(T0 - H)], { gamma: 'targets' }).trades[0];
   assert.equal(pos.target, 160);
   assert.equal(pos.gamma.level, 'C1');
   assert.equal(pos.outcome, 'target');
   assert.equal(pos.exit, 160);
-  // flip above the entry: negative gamma, hold toward the leg's end
-  const neg = runG(bars, [snapOf(T0 - H, { flip: 150 })], { gamma: 'targets' }).trades[0];
+  // flip above the entry: negative gamma. He exits at the next major level (here the flip itself, the HVL)
+  // (that target is too near for the default reward ÷ risk, so the setup is skipped with the reason unless it is lowered)
+  const neg = runG(bars, [snapOf(T0 - H, { flip: 150 })], { gamma: 'targets', minRR: 0 }).trades[0];
   assert.equal(neg.gamma.regime, 'negative');
-  assert.equal(neg.target, 200);
-  assert.equal(neg.gamma.level, null);
+  assert.equal(neg.target, 150);
+  assert.equal(neg.gamma.level, 'HVL');
+  const near = runG(bars, [snapOf(T0 - H, { flip: 150 })], { gamma: 'targets' });
+  assert.equal(near.trades.length, 0);
+  assert.ok(near.skips.some((x) => /target HVL 150\.00: negative gamma/.test(x.reason)), JSON.stringify(near.skips));
+  // negative gamma holds through the minor levels: P2 at 140 is passed, P1 at 190 is the target (below the flip the
+  // levels are put walls; price is under both, as when he shorted from "where the put wall used to be")
+  const through = runG(bars, [snapOf(T0 - H, { flip: 250, putWalls: [190, 140] })], { gamma: 'targets' }).trades[0];
+  assert.deepEqual([through.gamma.regime, through.target, through.gamma.level], ['negative', 190, 'P1']);
+  // an older snapshot's call wall below the flip (or put wall above it) is not a level: his screen never has one
+  const wrongSide = runG(bars, [snapOf(T0 - H, { flip: 250, callWalls: [190, 140], putWalls: [] })], { gamma: 'targets' }).trades[0];
+  assert.deepEqual([wrongSide.target, wrongSide.gamma.level], [200, null]);
+  // …while positive gamma takes the first level of any kind
+  const first = runG(bars, [snapOf(T0 - H, { flip: 60, callWalls: [190, 140] })], { gamma: 'targets', minRR: 0 }).trades[0];
+  assert.deepEqual([first.gamma.regime, first.target, first.gamma.level], ['positive', 140, 'C2']);
+  // no major level before the leg's end: the leg's end stays
+  const none = runG(bars, [snapOf(T0 - H, { flip: 250, callWalls: [220] })], { gamma: 'targets' }).trades[0];
+  assert.deepEqual([none.target, none.gamma.level], [200, null]);
   // no flip in range: the net GEX sign decides
-  const net = runG(bars, [snapOf(T0 - H, { flip: null, netGex: -5 })], { gamma: 'targets' }).trades[0];
+  const net = runG(bars, [snapOf(T0 - H, { flip: null, netGex: -5, callWalls: [220] })], { gamma: 'targets' }).trades[0];
   assert.deepEqual([net.gamma.basis, net.gamma.regime, net.target], ['net', 'negative', 200]);
+  // gamma off never moves a target, whatever the regime
+  assert.equal(runG(bars, [snapOf(T0 - H, { flip: 150 })]).trades[0].target, 200);
 });
 
 test('gamma targets: the reward ÷ risk check uses the moved target, and says so', () => {
@@ -486,7 +522,7 @@ test('gamma targets: the reward ÷ risk check uses the moved target, and says so
   assert.equal(off.trades.length, 1);
   const on = runG(bars, [snapOf(T0 - H)], { gamma: 'targets', minRR });
   assert.equal(on.trades.length, 0);
-  assert.ok(on.skips.some((s) => /target moved to C1 160\.00: positive gamma/.test(s.reason)));
+  assert.ok(on.skips.some((s) => /target C1 160\.00: positive gamma/.test(s.reason)));
 });
 
 test('gamma, no look-ahead: a snapshot read after the confirmation candle closed is not used; stale ones expire', () => {
@@ -501,7 +537,7 @@ test('gamma, no look-ahead: a snapshot read after the confirmation candle closed
   const stale = runG(bars, [snapOf(closeOf(t.confirmIndex) - 5 * 86400)], { gamma: 'targets' }).trades[0];
   assert.equal(stale.gamma, null);
   // the newest snapshot read in time wins: a later one moves the flip above the price
-  const two = runG(bars, [snapOf(T0 - H), snapOf(closeOf(t.confirmIndex) - 60, { flip: 150 })], { gamma: 'targets' }).trades[0];
+  const two = runG(bars, [snapOf(T0 - H), snapOf(closeOf(t.confirmIndex) - 60, { flip: 150 })], { gamma: 'targets', minRR: 0 }).trades[0];
   assert.equal(two.gamma.regime, 'negative');
 });
 
@@ -512,6 +548,147 @@ test('gamma targets, no look-ahead: any prefix gives the same checklist and fini
   assert.ok(full.trades.length >= 1);
   for (let cut = 10; cut <= bars.length; cut += 1) {
     const part = runG(bars.slice(0, cut), snaps, { gamma: 'targets' });
+    assert.deepEqual(part.reads, full.reads.slice(0, cut), `reads differ at cut ${cut}`);
+    const done = (ts) => ts.filter((x) => x.exitIndex != null && x.exitIndex < cut);
+    assert.deepEqual(done(part.trades), done(full.trades), `trades differ at cut ${cut}`);
+  }
+});
+
+// ── gamma as he uses it in the live trades (2026-11-28): nearest expiry, four zones, levels as locations ──
+/** A snapshot whose levels are TanukiTrade's (tw walls, cT / pT, stacked strikes), on the nearest expiry too. */
+const tanuki = (asOf, { flip = 180, calls = [230], puts = [120], cT = null, pT = null, stacks = [], nearest } = {}) => {
+  const set = { flip, callWalls: [], putWalls: [], gammaWall: null, netGex: -1e9, tw: { calls, puts }, cT, pT, stacks };
+  return { asOf, symbol: 'NQ=F', spot: 150, scale: 1, convention: 'dealer_long_calls', days: 45, expiries: [], all: set, nearest: nearest === undefined ? set : nearest };
+};
+// Falls 200 → 150, rallies to 179 (just under the HVL at 180, buyers fail there), then drops to 115 through P1 at 120.
+const HVL_FAIL = [[150, 10], [179, 6], [115, 11]];
+// gamma levels as locations is no longer the default (gamma is context only since 2026-11-29): these tests opt in
+const runL = (bars, gamma, cfg = {}) =>
+  runAr(bars, { timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', ...cfg } });
+
+test('gamma "as he trades it" (levels) is the fixed default, read from the nearest expiry', () => {
+  assert.deepEqual(
+    [AR_STRATEGY_DEFAULTS.gamma, AR_STRATEGY_DEFAULTS.gammaScope, AR_STRATEGY_DEFAULTS.gammaFresh, AR_STRATEGY_DEFAULTS.gammaStack],
+    ['levels', 'nearest', 60, 4],
+  );
+});
+
+test('gamma level as location: buyers fail under the HVL → short, stop above the high, target the put wall', () => {
+  const bars = segments(200, HVL_FAIL);
+  const snaps = [tanuki(T0 + 8 * H)];
+  const { trades, reads, skips } = runL(bars, snaps);
+  assert.equal(trades.length, 1, JSON.stringify(skips));
+  const t = trades[0];
+  assert.equal(t.dir, 'short');
+  assert.deepEqual([t.gamma.at, t.gamma.level, t.target, t.gamma.regime, t.gamma.fresh], ['HVL', 'P1', 120, 'negative', true]);
+  assert.ok(t.stop > 179, `stop ${t.stop} sits above the rejection high`);
+  assert.ok(t.entry < 179 && t.entry > 165, `entry ${t.entry}`);
+  assert.deepEqual([t.outcome, t.exit], ['target', 120]);
+  const loc = reads[t.confirmIndex].checks.location;
+  assert.equal(loc.state, 'pass');
+  assert.match(loc.text, /^price reached HVL 180\.00 \(gamma flip\) from below \(short if buyers fail there\)/);
+  assert.match(reads[t.confirmIndex].checks.environment.text, /^gamma level short/);
+  // before price gets there, the Fib zone's location line names the level being watched
+  assert.match(reads[W + 12].checks.location.text, /gamma level HVL 180\.00 \(gamma flip\): short if buyers fail there/);
+  // 'targets' and 'off' never trade at a level
+  assert.equal(runL(bars, snaps, { gamma: 'targets' }).trades.length, 0);
+  assert.equal(runL(bars, snaps, { gamma: 'off' }).trades.length, 0);
+  // without snapshots nothing changes
+  assert.equal(runL(bars, undefined).trades.length, 0);
+});
+
+test('gamma level as location: sellers fail at the put wall → long, target the HVL above', () => {
+  // mirror: rises 100 → 150, drops to 121 (just above P1 at 120), then rallies to 185 through the HVL at 180
+  const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const { trades, skips } = runL(bars, [tanuki(T0 + 8 * H, { flip: 180, puts: [120], calls: [230] })]);
+  assert.equal(trades.length, 1, JSON.stringify(skips));
+  const t = trades[0];
+  assert.deepEqual([t.dir, t.gamma.at, t.gamma.level, t.target, t.outcome], ['long', 'P1', 'HVL', 180, 'target']);
+  assert.ok(t.stop < 121);
+});
+
+test('gamma level: a close through the band is acceptance, so the idea is cancelled; no level beyond = no trade', () => {
+  // rallies straight through the HVL to 195: the short idea under it is cancelled, never traded
+  const through = segments(200, [[150, 10], [195, 9], [185, 2]]);
+  const r = runL(through, [tanuki(T0 + 8 * H, { calls: [] })]);
+  assert.equal(r.trades.length, 0);
+  assert.ok(r.reads.some((x) => /price closed through HVL 180\.00 \(gamma flip\).*accepted above it.*short idea cancelled/.test(x.checks.location.text)));
+  // buyers fail under the HVL, but there is no put wall or stacked strike below to hold toward
+  const none = runL(segments(200, HVL_FAIL), [tanuki(T0 + 8 * H, { puts: [] })]);
+  assert.equal(none.trades.length, 0);
+  assert.ok(none.skips.some((x) => x.step === 'path' && /no major gamma level beyond HVL/.test(x.reason)), JSON.stringify(none.skips));
+});
+
+test('gamma level: a stacked strike is a location only with gammaStack labels; a stale snapshot is not used', () => {
+  const bars = segments(200, HVL_FAIL);
+  // the flip is far away; 180 carries four labels (his 27,265: Ab1 · P2 · nCV · CV)
+  const stacks = [{ strike: 180, labels: ['Ab1', 'P2', 'nCV', 'CV'] }];
+  const snaps = [tanuki(T0 + 8 * H, { flip: 400, stacks })];
+  const four = runL(bars, snaps).trades;
+  assert.equal(four.length, 1);
+  assert.deepEqual([four[0].gamma.at, four[0].target], ['Ab1·P2·nCV·CV', 120]);
+  assert.equal(runL(bars, snaps, { gammaStack: 5 }).trades.length, 0, 'four labels are not enough when five are asked for');
+  // the same snapshot, but levels may be at most 60 minutes old: read 8 hours before the test of the level
+  const stale = runL(bars, [tanuki(T0 + 8 * H)], { gammaFresh: 60 });
+  assert.equal(stale.trades.length, 0);
+  assert.equal(stale.reads[W + 16].gamma.regime, 'negative', 'the regime label still shows (up to 4 days)');
+});
+
+test('gamma scope: the regime comes from the nearest expiry, as on his screen, unless set to every expiry', () => {
+  const bars = segments(50, UP);
+  const near = { flip: 150, callWalls: [], putWalls: [], gammaWall: null, netGex: -1 };
+  const snap = { ...snapOf(T0 - H), nearest: near };
+  const one = runG(bars, [snap], { gammaScope: 'nearest' }).trades[0];
+  assert.deepEqual([one.gamma.regime, one.gamma.scope, one.gamma.flip], ['negative', 'nearest', 150]);
+  const all = runG(bars, [snap], { gammaScope: 'all' }).trades[0];
+  assert.deepEqual([all.gamma.regime, all.gamma.scope, all.gamma.flip], ['positive', 'all', 100]);
+  // a snapshot without a nearest set falls back to every expiry, and says so
+  assert.equal(runG(bars, [snapOf(T0 - H)], { gammaScope: 'nearest' }).trades[0].gamma.scope, 'all');
+});
+
+test('gamma zones: between the flip and cT / pT is a transition zone', () => {
+  const bars = segments(50, UP);
+  const snap = tanuki(T0 - H, { flip: 100, cT: 140, pT: 70, calls: [300], puts: [20] });
+  const { reads, trades } = runG(bars, [snap]);
+  const zones = new Set(reads.filter((r) => r.gamma).map((r) => r.gamma.zone));
+  assert.deepEqual([...zones].sort(), ['negative', 'negative transition', 'positive', 'positive transition']);
+  assert.equal(trades[0].gamma.zone, 'positive transition');
+});
+
+test('gamma, Fib zone: a major level inside the zone is named (his "location within location")', () => {
+  const bars = segments(50, UP);
+  const t = runG(bars, [tanuki(T0 - H, { flip: 60, puts: [100], calls: [300] })], { gamma: 'targets' });
+  const loc = t.reads[t.trades[0].confirmIndex].checks.location;
+  assert.match(loc.text, /P1 100\.00 \(put wall\) inside the zone/);
+  assert.ok(loc.lines.some((l) => /inside the zone/.test(l.text)));
+});
+
+test('positive gamma: breakeven comes at half the usual distance (our number), negative keeps it', () => {
+  const { bars, e, entryIndex } = afterLong((e) => [
+    [e, e + 16, e + 1, e + 14], // +16: enough for breakeven 30 only at half the distance
+    [e + 14, e + 15, e - 1, e + 2], // back through the entry
+  ]);
+  const cfg = { gamma: 'targets', breakeven: 30, trail: 'off' };
+  const pos = runG(bars, [snapOf(T0 - H, { callWalls: [300] })], cfg).trades[0];
+  assert.deepEqual([pos.gamma.regime, pos.outcome, pos.breakevenAt], ['positive', 'breakeven', entryIndex + 1]);
+  assert.ok(Math.abs(pos.exit - e) < 1e-9);
+  const neg = runG(bars, [snapOf(T0 - H, { flip: 400, callWalls: [300] })], cfg).trades[0];
+  assert.deepEqual([neg.gamma.regime, neg.breakevenAt], ['negative', null]);
+  // gamma off: the regime is only a label
+  assert.equal(runG(bars, [snapOf(T0 - H, { callWalls: [300] })], { ...cfg, gamma: 'off' }).trades[0].breakevenAt, null);
+});
+
+test('gamma levels, no look-ahead: any prefix gives the same checklist and finished trades', () => {
+  const bars = segments(200, [...HVL_FAIL, [150, 6], [100, 8], [125, 5], [90, 6]]);
+  const snaps = [
+    tanuki(T0 + 8 * H),
+    tanuki(T0 + 20 * H, { flip: 160, puts: [100, 120], stacks: [{ strike: 140, labels: ['Ab1', 'POI', 'PV', 'D−'] }] }),
+  ];
+  const cfg = { breakeven: 0.6, breakevenUnit: 'R', trail: 'candle' };
+  const full = runL(bars, snaps, cfg);
+  assert.ok(full.trades.length >= 1);
+  for (let cut = 10; cut <= bars.length; cut += 1) {
+    const part = runL(bars.slice(0, cut), snaps, cfg);
     assert.deepEqual(part.reads, full.reads.slice(0, cut), `reads differ at cut ${cut}`);
     const done = (ts) => ts.filter((x) => x.exitIndex != null && x.exitIndex < cut);
     assert.deepEqual(done(part.trades), done(full.trades), `trades differ at cut ${cut}`);
@@ -538,8 +715,8 @@ function weekScenario(start, legs) {
   }
   return out;
 }
-const WEEK = { windowStart: 0, windowEnd: 1440, flatAt: 99999, confirm: 'candles', envWindow: 6, envWindow4h: 3, sideways: 'warn', range: 'week', entry: 'close' };
-const runWeek = (bars, cfg = {}) => runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { ...WEEK, ...cfg } });
+const WEEK = { windowStart: 0, windowEnd: 1440, flatAt: 99999, envWindow: 6, envWindow4h: 3, sideways: 'warn', range: 'week', entry: 'close' };
+const runWeek = (bars, cfg = {}) => runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...WEEK, ...cfg } });
 // up to a 200 high, down to a 100 low (high first: a down range, premium 170.5–188.6), back up into premium, then down
 const DROP = [
   [200, 30],
@@ -607,8 +784,10 @@ test('week range: at most legTrades trades per range', () => {
     [95, 20],
   ];
   const bars = weekScenario(150, legs);
-  const two = runWeek(bars, { minRR: 0.1 });
-  const one = runWeek(bars, { minRR: 0.1, legTrades: 1 });
+  // (the efficiency read: under the 4h structure read, the 182 bounce closes above the 175 swing high and turns the
+  // 4h up before the second short confirms, which is a different rule doing its job)
+  const two = runWeek(bars, { minRR: 0.1, envRule: 'efficiency' });
+  const one = runWeek(bars, { minRR: 0.1, envRule: 'efficiency', legTrades: 1 });
   assert.ok(two.trades.length >= 2, `expected a re-entry, got ${two.trades.length}`);
   assert.equal(one.trades.length, 1);
 });
@@ -728,7 +907,7 @@ function path(start, legs) {
 }
 const STRUCT = { ...ALL_DAY, envRule: 'structure' };
 const envAt = (bars, k = bars.length - 1, cfg = {}) =>
-  runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, ...cfg } }).reads[k].checks.environment;
+  runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, ...cfg } }).reads[k].checks.environment;
 // a staircase: up 60 over a day, back 30 over half a day, six times
 const STAIRS = Array.from({ length: 6 }, (_, k) => [
   [100 + 30 * k + 60, 24],
@@ -741,7 +920,7 @@ test('structure environment: a staircase reads trending on 4h, its mirror trendi
   const down = envAt(path(400, STAIRS.map(([p, n]) => [500 - p, n])));
   assert.match(down.text, /4h trending down: lower highs and lower lows/);
   // the efficiency read on the same staircase: the pull-backs make it look much less like a trend
-  const eff = runArStrategy(path(100, STAIRS), { timeZone: TZ, chartSecs: H, cfg: { ...ALL_DAY, envWindow: 12, envWindow4h: 6 } });
+  const eff = runAr(path(100, STAIRS), { timeZone: TZ, chartSecs: H, cfg: { ...ALL_DAY, envWindow: 12, envWindow4h: 6 } });
   assert.ok(eff.reads.at(-1).checks.environment.text.includes('1h'), 'the older rule still runs with envRule: efficiency');
 });
 
@@ -761,21 +940,64 @@ test('structure environment: overlapping swings are sideways (warn, or no trade 
   assert.match(block.text, /4h sideways: .*no trade/);
 });
 
-test('structure environment: a quiet last day is choppy, no trade', () => {
+test('structure environment, chopRule day (older): a quiet last day is choppy, no trade', () => {
   const bars = path(100, [...STAIRS, [281, 24]]);
   const quiet = path(bars.at(-1).close, [[bars.at(-1).close + 0.2, 24]]).map((b, k) => ({ ...b, time: bars.at(-1).time + (k + 1) * H }));
-  const env = envAt([...bars, ...quiet]);
+  const env = envAt([...bars, ...quiet], undefined, { chopRule: 'day' });
   assert.equal(env.state, 'fail');
   assert.match(env.text, /choppy: the last day's range is 0\.\d\d× a normal day's/);
 });
 
+test('structure environment, chopRule hour (default): a tight AND thin last hour is choppy, no trade', () => {
+  assert.equal(AR_STRATEGY_DEFAULTS.chopRule, 'hour');
+  assert.equal(AR_STRATEGY_DEFAULTS.chopVolume, 0.8);
+  assert.equal(AR_STRATEGY_DEFAULTS.breakHolds, true);
+  assert.equal(AR_STRATEGY_DEFAULTS.equalSwings, 0.25);
+  const bars = path(100, STAIRS);
+  const k = bars.length - 1;
+  const last = bars[k];
+  const mid = (last.open + last.close) / 2;
+  const withLast = (b) => [...bars.slice(0, k), b];
+  // the same hour, a tenth as wide and on a tenth of the volume
+  const dead = envAt(withLast(bar(last.time, mid, mid + 0.05, mid - 0.05, mid, 10)));
+  assert.equal(dead.state, 'fail');
+  assert.match(dead.text, /choppy: \d\d:\d\d–\d\d:\d\d ranged 0\.\d\d× and traded 0\.10× the usual for that hour, no room for the reward, no trade/);
+  // tight on ordinary volume is not choppy, unless volume is not asked for
+  const tight = withLast(bar(last.time, mid, mid + 0.05, mid - 0.05, mid, 100));
+  assert.doesNotMatch(envAt(tight).text, /choppy/);
+  assert.match(envAt(tight, k, { chopVolume: 0 }).text, /choppy: \d\d:\d\d–\d\d:\d\d ranged 0\.\d\d× the usual for that hour/);
+  // thin but as wide as usual is not choppy either
+  assert.doesNotMatch(envAt(withLast({ ...last, volume: 10 })).text, /choppy/);
+  // too few earlier days to compare volume with: a tight range alone
+  const young = runAr(withLast(bar(last.time, mid, mid + 0.05, mid - 0.05, mid, 10)), { timeZone: TZ, chartSecs: H, volumeSince: last.time - 86400, cfg: STRUCT });
+  assert.match(young.reads[k].checks.environment.text, /choppy: .* \(volume not compared: too few earlier days\) the usual for that hour/);
+});
+
 test('structure environment, no look-ahead: any prefix gives the same checklist', () => {
   const bars = path(100, [...STAIRS, [200, 30], [260, 20]]);
-  const full = runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: STRUCT });
+  const full = runAr(bars, { timeZone: TZ, chartSecs: H, cfg: STRUCT });
   for (let k = 40; k <= bars.length; k += 13) {
-    const part = runArStrategy(bars.slice(0, k), { timeZone: TZ, chartSecs: H, cfg: STRUCT });
+    const part = runAr(bars.slice(0, k), { timeZone: TZ, chartSecs: H, cfg: STRUCT });
     assert.deepEqual(part.reads[k - 1].checks.environment, full.reads[k - 1].checks.environment, `k=${k}`);
   }
+});
+
+test('minVolume: off by default; below the usual volume for the time of day fails the environment', () => {
+  const bars = path(100, STAIRS);
+  const k = bars.length - 1;
+  const off = envAt(bars);
+  assert.equal(AR_STRATEGY_DEFAULTS.minVolume, 0);
+  assert.doesNotMatch(off.text, /volume/);
+  const thin = envAt(bars, k, { minVolume: 1.5 });
+  assert.equal(thin.state, 'fail');
+  assert.match(thin.text, /volume 1\.00× usual for \d\d:\d\d–\d\d:\d\d: low participation \(below 1\.5×, our threshold\), no trade/);
+  const ok = envAt(bars, k, { minVolume: 0.8 });
+  assert.equal(ok.state, off.state);
+  assert.equal(ok.text, `${off.text} · volume 1.00× usual for ${ok.text.match(/for (\S+)$/)[1]}`);
+  // nothing earlier to compare with: a warning, not a block
+  const since = runAr(bars, { timeZone: TZ, chartSecs: H, volumeSince: bars[k].time - 86400, cfg: { ...STRUCT, minVolume: 0.8 } });
+  assert.equal(since.reads[k].checks.environment.state, 'warn');
+  assert.match(since.reads[k].checks.environment.text, /volume not checked: fewer than 5 earlier days to compare/);
 });
 
 // ── location: week range + latest intraday swing (range: 'both', the default since 2026-11-26) ──
@@ -785,8 +1007,8 @@ test('structure environment, no look-ahead: any prefix gives the same checklist'
 const LEG_PULLBACK = path(100, [...STAIRS, [340, 24], [292, 12], [345, 10]]);
 
 test('range both: trades the latest intraday swing zone the week range alone never reaches', () => {
-  const both = runArStrategy(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, range: 'both', entry: 'close' } });
-  const week = runArStrategy(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, range: 'week', entry: 'close' } });
+  const both = runAr(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, range: 'both', entry: 'close' } });
+  const week = runAr(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, range: 'week', entry: 'close' } });
   const onLeg = (x) => x.target > 340 && x.target < 341; // the rally's high, 340.30 with its wick
   const t = both.trades.find(onLeg);
   assert.ok(t, JSON.stringify(both.skips.slice(-5)));
@@ -800,26 +1022,13 @@ test('range both: trades the latest intraday swing zone the week range alone nev
 
 test('range both, no look-ahead: any prefix gives the same checklist and finished trades', () => {
   const cfg = { ...STRUCT, range: 'both', entry: 'close' };
-  const full = runArStrategy(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg });
+  const full = runAr(LEG_PULLBACK, { timeZone: TZ, chartSecs: H, cfg });
   for (let k = 60; k <= LEG_PULLBACK.length; k += 11) {
-    const part = runArStrategy(LEG_PULLBACK.slice(0, k), { timeZone: TZ, chartSecs: H, cfg });
+    const part = runAr(LEG_PULLBACK.slice(0, k), { timeZone: TZ, chartSecs: H, cfg });
     assert.deepEqual(part.reads[k - 1].checks, full.reads[k - 1].checks, `k=${k}`);
     const done = (r) => r.trades.filter((t) => t.exitIndex != null && t.exitIndex < k - 1).map((t) => JSON.stringify(t));
     assert.deepEqual(done(part), done(full));
   }
-});
-
-test('candleRule midpoint: confirms on a close past the high/low candle’s middle, never later than the strict rule', () => {
-  const strict = run(segments(50, UP), { entry: 'close' });
-  const mid = run(segments(50, UP), { entry: 'close', candleRule: 'midpoint' });
-  assert.equal(strict.trades.length, 1);
-  assert.equal(mid.trades.length, 1);
-  assert.ok(mid.trades[0].confirmIndex <= strict.trades[0].confirmIndex);
-  const t = mid.trades[0];
-  const ext = segments(50, UP)[t.touchIndex];
-  assert.ok(t.confirmIndex > t.touchIndex, 'never on the touch candle itself');
-  assert.ok(ext, 'touch candle exists');
-  assert.equal(AR_STRATEGY_DEFAULTS.candleRule, 'beyond');
 });
 
 test('absorbAt zone + video rule, no look-ahead: any prefix gives the same checklist and finished trades', () => {
@@ -839,7 +1048,7 @@ test('legRule structure: an inner pull-back swing does not replace the day’s l
   // into the 280 → 340 leg's zone (297.7–286.8), straight through the 310 → 330 swing's zone
   const bars = path(100, [...STAIRS, [340, 24], [310, 8], [330, 8], [296, 12]]);
   const loc = (legRule) =>
-    runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, legRule, entry: 'close' } }).reads.at(-1).checks.location.text;
+    runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, legRule, entry: 'close' } }).reads.at(-1).checks.location.text;
   assert.match(loc('structure'), /price reached the discount zone \(long\).* swing 279\.70 .*→ 340\.30/, loc('structure'));
   assert.match(loc('latest'), /long zone cancelled · swing 309\.70 .*→ 330\.30/, loc('latest'));
 });
@@ -855,4 +1064,62 @@ test("flowRule tree, no look-ahead: any prefix gives the same checklist and fini
       assert.deepEqual(done(part.trades), done(full.trades), `trades differ at cut ${cut}`);
     }
   }
+});
+
+
+test('gamma off (context only) decides nothing: same trades as without snapshots, the location line names the levels', () => {
+  const bars = segments(200, [...HVL_FAIL, [150, 6], [100, 8], [125, 5], [90, 6]]);
+  const snaps = [tanuki(T0 + 8 * H), tanuki(T0 + 20 * H, { flip: 160, puts: [100, 120] })];
+  const opts = (gamma) => ({ timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', gamma: 'off', gammaFresh: 1e7 } });
+  const withSnaps = runAr(bars, opts(snaps));
+  const without = runAr(bars, opts(undefined));
+  const strip = (ts) => ts.map(({ gamma, ...t }) => t);
+  assert.deepEqual(strip(withSnaps.trades), strip(without.trades));
+  assert.deepEqual(withSnaps.skips, without.skips);
+  assert.deepEqual(withSnaps.reads.map((r) => r.checks.location.state), without.reads.map((r) => r.checks.location.state));
+  assert.ok(withSnaps.reads.some((r) => /gamma context: /.test(r.checks.location.text)));
+  for (const t of withSnaps.trades) if (t.gamma) assert.equal(t.gamma.fresh, true);
+});
+
+// ── gamma "as he trades it" (2026-11-29): wall zones to the next labelled strike; the location is where price is now ──
+test('wallZoneEdge: the labelled strike next to a wall on its far side (his P1 "zone"), else none', () => {
+  const s = tanuki(T0, { puts: [120], calls: [230], stacks: [{ strike: 110, labels: ['nPV', 'PV', 'Ab2'] }, { strike: 240, labels: ['CV'] }] });
+  assert.equal(wallZoneEdge(s, 'nearest', 120, 'up'), 110, 'a long at the put wall: the strike below it');
+  assert.equal(wallZoneEdge(s, 'nearest', 230, 'down'), null, 'one label is not a zone (two or more: our number)');
+  assert.equal(wallZoneEdge(tanuki(T0, { puts: [120], calls: [230] }), 'nearest', 120, 'up'), null, 'no labelled strike next to it');
+});
+
+test('gamma level, his P1 zone (22 Jul): a dip below the band but above the next labelled strike is not acceptance', () => {
+  // rises 100 → 150, drops to 112 (8 under P1 120, past its ±0.5 ATR band), then rallies to 185 through the HVL at 180
+  const bars = segments(100, [[150, 10], [112, 6], [185, 11]]);
+  const zone = tanuki(T0 + 8 * H, { flip: 180, puts: [120], calls: [230], stacks: [{ strike: 110, labels: ['nPV', 'PV', 'Ab2'] }] });
+  const { trades, skips, reads } = runL(bars, [zone]);
+  assert.equal(trades.length, 1, JSON.stringify(skips));
+  const t = trades[0];
+  assert.deepEqual([t.dir, t.gamma.at, t.gamma.level, t.target], ['long', 'P1', 'HVL', 180]);
+  assert.ok(t.stop < 112, `stop ${t.stop} below the low of the failed push`);
+  assert.ok(reads.some((r) => /P1 120\.00/.test(r.checks.location.text)));
+  // the same day without the labelled strike: the close under P1's band is acceptance, the long idea is cancelled
+  const band = runL(bars, [tanuki(T0 + 8 * H, { flip: 180, puts: [120], calls: [230] })]);
+  assert.ok(!band.trades.some((x) => x.gamma?.at === 'P1'), JSON.stringify(band.trades.map((x) => x.gamma?.at)));
+});
+
+test('gamma levels: a location price has left gives way to the zone price is in now (the 26 Nov fix)', () => {
+  // under the HVL at 180 the buyers push to 179 (the short idea becomes the location), then price falls away without
+  // the short confirming (the fall is bought: positive delta), wicks into P1 at 120 where sellers hit it and fail (a
+  // hammer with negative delta), and rallies. The short stays alive (no flip, not expired) while price is at P1.
+  const bars = segments(200, [[150, 10], [179, 6], [140, 2], [131, 1], [185, 11]]);
+  const fps = colourFootprints(bars);
+  const at = (k, delta) => (fps[W + k] = { ...fps[W + k], delta });
+  at(16, 30);
+  at(17, 30);
+  bars[W + 18] = { ...bars[W + 18], low: 121 };
+  at(18, -40);
+  const snaps = [tanuki(T0 + 8 * H, { flip: 180, puts: [120], calls: [230] })];
+  const r = runArStrategy(bars, { footprints: fps, timeZone: TZ, chartSecs: H, gamma: snaps, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off' } });
+  assert.ok(!r.trades.some((x) => x.dir === 'short'), 'the short under the HVL never confirmed');
+  const long = r.trades.find((x) => x.dir === 'long');
+  assert.ok(long, JSON.stringify(r.skips));
+  assert.deepEqual([long.gamma.at, long.gamma.level, long.target, long.confirmIndex], ['P1', 'HVL', 180, W + 19]);
+  assert.match(r.reads[W + 18].checks.location.text, /^price reached P1 120\.00 \(put wall\) from above/);
 });

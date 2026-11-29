@@ -1,0 +1,308 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { type GammaSnap, parseSnapshots, snapFromResponse, snapshotFileName } from '../lib/tv/gamma-history.ts';
+import { nseLevels } from '../lib/tv/gex-nse.ts';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { futureBySymbol } from '../lib/broker/upstox-instruments.ts';
+import { CLOSE_MIN, OPEN_MIN, isNseTradingDay, previousTradingDay } from './calendar.ts';
+import { type Contract, istDay, istMinute, sessionOpen } from './core.ts';
+import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
+import { UpstoxFeed } from './feed.ts';
+import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
+import { recordedFeed, synthesizeFeed } from './replay-feed.ts';
+import { ArStore, closeMongo } from './store.ts';
+import { Trader } from './trader.ts';
+
+/**
+ * The AR auto paper trader for NIFTY futures (front month).
+ *
+ *   live (default)   one Upstox feed connection, the whole NSE session; exits after 15:30 IST (or on a holiday)
+ *   --replay DAY     a past session of the CURRENT front-month contract, replayed through the same code on a virtual
+ *                    clock, from that day's 1-minute candles (4 price updates per minute, no ticks: every footprint is
+ *                    the 1-minute estimate, as the chart shows a day nobody recorded), or, with --ticks FILE, a
+ *                    tick-recorder JSONL of the same contract and day (--synthetic-ticks: the old plumbing test with
+ *                    made-up ticks). Writes to the 'replay' account, never the live one.
+ *
+ *   node --experimental-strip-types --no-warnings ar-trader/main.ts [--replay 2026-11-26 [--speed 120]] [--no-mongo]
+ *
+ * Exit codes: 0 done / holiday, 2 setup failed (Mongo, contract, history), 3 Upstox refused the token.
+ */
+
+const { values: args } = parseArgs({
+  options: {
+    replay: { type: 'string' },
+    speed: { type: 'string', default: '0' },
+    ticks: { type: 'string' },
+    account: { type: 'string' },
+    'no-mongo': { type: 'boolean', default: false },
+    'local-dir': { type: 'string' },
+    'any-day': { type: 'boolean', default: false },
+    until: { type: 'string' },
+    'eval-ms': { type: 'string' },
+    symbol: { type: 'string', default: 'NIFTY1!.NFO' },
+    'pause-at': { type: 'string' },
+    'synthetic-ticks': { type: 'boolean', default: false },
+    'pause-secs': { type: 'string', default: '120' },
+  },
+});
+
+const GAMMA_DAYS = 45;
+
+/** The Mac recorder's snapshots (`pnpm bt:gex:nifty`, research/backtests/gamma_snapshots/), for replays. */
+function localGamma(symbol: string): GammaSnap[] {
+  const name = snapshotFileName(symbol);
+  const file = name ? path.join(REPO_ROOT, 'research/backtests/gamma_snapshots', name) : null;
+  return file && existsSync(file) ? parseSnapshots(readFileSync(file, 'utf8')) : [];
+}
+
+const log = (line: string) => console.log(`${new Date().toISOString().slice(11, 19)}Z ${line}`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function toContract(f: { symbol: string; key: string; expiry: number; lotSize: number; tickSize: number }): Contract {
+  return { symbol: f.symbol, key: f.key, expiry: istDay(f.expiry / 1000), lotSize: f.lotSize, tickSize: f.tickSize };
+}
+
+async function main(): Promise<number> {
+  loadEnv();
+  const replayDay = args.replay ?? null;
+  const account = args.account ?? (replayDay ? 'replay' : 'live');
+  // a gzipped copy of each session next to the Mongo one (git-ignored folder); AR_LOCAL_DIR=off disables it
+  const dirOpt = args['local-dir'] ?? process.env.AR_LOCAL_DIR ?? path.join(REPO_ROOT, 'apps/signal-engine/data/ticks/ar-trader');
+  const localDir = dirOpt === 'off' ? null : dirOpt;
+  let store: ArStore | null = null;
+  if (!args['no-mongo']) {
+    try {
+      store = await ArStore.open();
+    } catch (e) {
+      log(`Mongo unavailable: ${e instanceof Error ? e.message : String(e)} (use --no-mongo to run without it)`);
+      return 2;
+    }
+  }
+  try {
+    return replayDay ? await replay(replayDay, account, store, localDir) : await live(account, store, localDir);
+  } finally {
+    await closeMongo();
+  }
+}
+
+async function resolveContract(): Promise<Contract | null> {
+  const f = await futureBySymbol(args.symbol!);
+  return f ? toContract(f) : null;
+}
+
+// ── live ───────────────────────────────────────────────────────────────────
+
+async function live(account: string, store: ArStore | null, localDir: string | null): Promise<number> {
+  const nowMs = Date.now();
+  const day = istDay(nowMs / 1000);
+  const minimalHb = async (status: 'holiday' | 'error', detail: string) => {
+    if (!store) return;
+    await store
+      .writeHeartbeat({
+        _id: account, mode: 'live', status, detail, at: Date.now(), clockMs: Date.now(), startedAt: nowMs, pid: process.pid,
+        contract: null, feed: '—', feedConnects: 0, lastTickMs: null, lastPrice: null, ticks: 0, checklist: null,
+        checklistFor: null, enabled: false, openTrades: 0, working: 0, cfg: null, step: null, tickCandles: 0, notes: [],
+      })
+      .catch(() => undefined);
+  };
+  if (!isNseTradingDay(day) && !args['any-day']) {
+    log(`${day} is not an NSE trading day: exiting`);
+    await minimalHb('holiday', `${day} is not an NSE trading day`);
+    return 0;
+  }
+  const token = marketDataToken();
+  if (!token) {
+    log('no UPSTOX_ANALYTICS_TOKEN / UPSTOX_ACCESS_TOKEN: exiting');
+    await minimalHb('error', 'no Upstox market-data token configured');
+    return 3;
+  }
+  const contract = await resolveContract();
+  if (!contract) {
+    log(`no NSE future for ${args.symbol}`);
+    await minimalHb('error', `no NSE future for ${args.symbol}`);
+    return 2;
+  }
+  let history: History;
+  try {
+    history = await loadHistory(contract.key, Math.floor(nowMs / 1000));
+  } catch (e) {
+    log(`history failed: ${String(e)}`);
+    await minimalHb('error', `history failed: ${String(e)}`);
+    return 2;
+  }
+  // a restart during the session continues the minutes and ticks recorded before it
+  const resumed = store ? await store.loadSession(account, day).catch(() => null) : null;
+  const trader = new Trader({
+    account,
+    mode: 'live',
+    store,
+    localDir,
+    log,
+    evalEveryMs: Number(args['eval-ms'] ?? 1500),
+    settleMs: 3000,
+    heartbeatEveryMs: 4000,
+    saveEveryMs: 60_000,
+    tickSource: 'feed',
+    backfillMinutes: (key) => candles(key, 'minutes', 1, sessionOpen(day), Math.floor(Date.now() / 1000), 1, upstoxPublic),
+    // the chart's Gamma Levels code (every NIFTY expiry within 45 days, its default), as `pnpm bt:gex:nifty` records
+    gammaSnapshot: async () => snapFromResponse(await nseLevels(args.symbol!, GAMMA_DAYS, 'dealer_long_calls', token), GAMMA_DAYS, args.symbol!),
+    gammaEveryMs: 15 * 60_000,
+  });
+  const recentGamma = store ? await store.gammaSince(args.symbol!, Math.floor(nowMs / 1000) - 4 * 86_400).catch(() => []) : [];
+  await trader.init({ contract, history, day, nowMs, resume: resumed?.data ?? null, gamma: recentGamma });
+  if (resumed) log(`resumed today's session: ${resumed.data.minutes.length} minutes, ${resumed.data.ticks.length} ticks`);
+
+  const feed = new UpstoxFeed(token, [contract.key], {
+    onMarket: (key, m, recv) => {
+      if (key === contract.key) trader.onMarket(m, recv);
+    },
+    onStatus: (s, detail) => {
+      log(`feed ${s}${detail ? `: ${detail}` : ''}`);
+      trader.setFeed(detail ? `${s} (${detail})` : s, feed.connects);
+    },
+    onSegments: (seg) => {
+      trader.segments = seg;
+      log(`segments: NSE_FO ${seg.NSE_FO ?? '?'}`);
+    },
+  });
+  feed.start();
+
+  const until = args.until ? Number(args.until.slice(0, 2)) * 60 + Number(args.until.slice(3, 5)) : CLOSE_MIN + 1;
+  let stop: { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string } | null = null;
+  const onSignal = () => {
+    stop = { code: 0, status: 'stopped', detail: 'stopped by a signal' };
+  };
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  while (!stop) {
+    const now = Date.now();
+    await trader.step(now);
+    const minute = istMinute(now / 1000);
+    if (feed.status === 'auth-failed') stop = { code: 3, status: 'error', detail: 'Upstox refused the market-data token: it needs refreshing' };
+    else if (minute >= until) stop = { code: 0, status: 'stopped', detail: 'session over' };
+    else if (minute >= OPEN_MIN + 10 && minute < CLOSE_MIN && trader.lastTickMs == null && !args['any-day']) {
+      // NSE holidays the list misses: nothing printed by 09:25 and the feed says the F&O segment is not open
+      if ((trader.segments.NSE_FO ?? '') !== 'NORMAL_OPEN') stop = { code: 0, status: 'holiday', detail: `no trade by 09:25 and NSE_FO is ${trader.segments.NSE_FO ?? 'unknown'}: market closed today` };
+    }
+    if (!stop && minute >= OPEN_MIN && minute < CLOSE_MIN && feed.status === 'open' && feed.lastMessageMs && now - feed.lastMessageMs > 60_000) {
+      feed.reconnect('no message for 60 s');
+    }
+    await sleep(500);
+  }
+  const s = stop as { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string };
+  log(`stopping: ${s.detail}`);
+  feed.stop();
+  await trader.finish(Date.now(), s.status, s.detail);
+  return s.code;
+}
+
+// ── replay ─────────────────────────────────────────────────────────────────
+
+async function replay(day: string, account: string, store: ArStore | null, localDir: string | null): Promise<number> {
+  if (account === 'live') {
+    log('a replay may not write to the live account');
+    return 2;
+  }
+  const contract = await resolveContract();
+  if (!contract) {
+    log(`no NSE future for ${args.symbol}`);
+    return 2;
+  }
+  const nowS = Math.floor(Date.now() / 1000);
+  const history = await loadHistory(contract.key, nowS);
+  const open = sessionOpen(day);
+  const minutes = history.bars1.filter((b) => b.time >= open && istDay(b.time) === day);
+  if (!minutes.length) {
+    log(`${contract.symbol} has no 1-minute candles on ${day} (try ${previousTradingDay(istDay(nowS))})`);
+    return 2;
+  }
+  if (args.ticks && !existsSync(args.ticks)) {
+    log(`no such tick file: ${args.ticks}`);
+    return 2;
+  }
+  // the replay's own history must not contain the day itself
+  const before: History = {
+    bars5: history.bars5.filter((b) => b.time < open),
+    bars1: history.bars1.filter((b) => b.time < open),
+    daily: history.daily.filter((b) => istDay(b.time) < day),
+    from5: open - 60 * 86400,
+  };
+  if (store) {
+    await store.trades.deleteMany({ account, day });
+    await store.sessions.deleteOne({ _id: `${account}:${day}` });
+  }
+  const events = args.ticks ? recordedFeed(args.ticks, minutes, day) : synthesizeFeed(minutes, { ticks: args['synthetic-ticks'] });
+  const speed = Number(args.speed ?? 0);
+  const startMs = open * 1000 - 5 * 60_000;
+  const endMs = (open + (CLOSE_MIN - OPEN_MIN) * 60) * 1000 + 60_000;
+  const trader = new Trader({
+    account,
+    mode: 'replay',
+    store,
+    localDir,
+    log,
+    evalEveryMs: Number(args['eval-ms'] ?? 15_000),
+    settleMs: 3000,
+    heartbeatEveryMs: speed > 0 ? 2000 : 1000,
+    saveEveryMs: 30_000,
+    tickSource: args.ticks ? 'recorded' : args['synthetic-ticks'] ? 'synthetic' : 'none',
+  });
+  // gamma as it was known then: the Mac recorder's snapshots plus any the service stored (as-of each candle, no look-ahead)
+  const stored = store ? await store.gammaSince(args.symbol!, open - 4 * 86_400).catch(() => []) : [];
+  const gamma = [...localGamma(args.symbol!), ...stored].filter((g) => g.asOf >= open - 4 * 86_400 && g.asOf < open + 86_400);
+  await trader.init({ contract, history: before, day, nowMs: startMs, gamma });
+  // the chart's switch and settings as they are now (ar_auto_control), kept for the whole replay
+  const used = `auto switch ${trader.enabled() ? 'on' : 'OFF (nothing will be booked)'} · gamma ${trader.cfg.gamma} · low volume ${trader.cfg.minVolume ? `${trader.cfg.minVolume}×` : 'off'}`;
+  log(`settings from the chart: ${used}`);
+  trader.notes.add(`replay settings from the chart: ${used}`);
+  trader.setFeed(`replay ${args.ticks ? 'recorded ticks' : 'synthetic ticks'}${speed > 0 ? ` · ${speed}×` : ''}`, 0);
+  trader.notes.add(
+    args.ticks
+      ? `replay of ${day} from recorded ticks`
+      : args['synthetic-ticks']
+        ? `replay of ${day}: ticks SYNTHESIZED from 1-minute candles (4 per minute), so the footprints are not real order flow`
+        : `replay of ${day}: no ticks, footprints estimated from 1-minute candles (as the chart shows that day)`,
+  );
+  log(`replaying ${day}: ${minutes.length} minutes, ${events.length} feed updates${speed > 0 ? ` at ${speed}×` : ' as fast as possible'}`);
+  const real0 = Date.now();
+  let e = 0;
+  // --pause-at HH:MM: hold the virtual clock there for --pause-secs (heartbeats continue) to look at the chart
+  const pauseAt = args['pause-at'] ? (open + (Number(args['pause-at'].slice(0, 2)) * 60 + Number(args['pause-at'].slice(3, 5)) - OPEN_MIN) * 60) * 1000 : null;
+  let paused = 0;
+  for (let t = startMs; t <= endMs; t += 500) {
+    if (pauseAt != null && t === pauseAt) {
+      log(`paused at ${args['pause-at']} for ${args['pause-secs']} s`);
+      const p0 = Date.now();
+      const until = p0 + Number(args['pause-secs']) * 1000;
+      while (Date.now() < until) {
+        await trader.step(t);
+        await sleep(1000);
+      }
+      paused += Date.now() - p0;
+    }
+    while (e < events.length && events[e]!.at <= t) {
+      trader.onMarket(events[e]!.m, events[e]!.at);
+      e += 1;
+    }
+    await trader.step(t);
+    if (speed > 0) {
+      const ahead = (t - startMs) / speed - (Date.now() - real0 - paused);
+      if (ahead > 5) await sleep(ahead);
+    }
+  }
+  await trader.finish(endMs, 'stopped', `replay of ${day} finished`);
+  const trades = trader.book.list();
+  log(`done in ${((Date.now() - real0) / 1000).toFixed(1)} s: ${trades.length} trade(s) booked, ${trader.declined.length} declined`);
+  for (const t of trades) {
+    log(`  ${t.dir} ${t.key} ${t.status} entry ${t.entry?.toFixed(2) ?? '—'} stop ${t.stop.toFixed(2)} target ${t.target.toFixed(2)} exit ${t.exit?.toFixed(2) ?? '—'} ${t.outcome ?? ''} ₹${t.pnl?.toFixed(0) ?? '—'}`);
+  }
+  return 0;
+}
+
+main().then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error(e);
+    process.exit(1);
+  },
+);

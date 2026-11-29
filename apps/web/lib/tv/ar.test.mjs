@@ -7,6 +7,7 @@ import {
   avrUnits,
   biasLadder,
   candlesPerDay,
+  chopReads,
   dayRangeRatio,
   dailyAtrByDay,
   environment,
@@ -505,6 +506,96 @@ test('structureReads: a prefix of the candles gives the same reads (no look-ahea
   }
 });
 
+test('structureReads hold: a close past a swing stands until a later swing is confirmed or the other side breaks', () => {
+  // lower high + lower low, then candle 6 closes above the last swing high (110), and candle 7 closes back under it
+  const closes = [105, 105, 105, 105, 105, 105, 120, 108, 108, 108, 108, 95];
+  const bars = pivotScene(closes);
+  const down = [P(0, 112, 'H'), P(1, 102, 'L'), P(2, 110, 'H'), P(3, 100, 'L')];
+  const old = structureReads(bars, down);
+  assert.equal(old[6].dir, 'bull');
+  assert.deepEqual(old[7], { dir: 'bear', why: 'lower highs and lower lows' }, 'the older rule: up → down with no break downwards');
+  const held = structureReads(bars, down, 0.25, 14, { hold: true });
+  assert.deepEqual(held[6], { dir: 'bull', why: 'closed above the last swing high 110.00' });
+  assert.deepEqual(held[7], { dir: 'bull', why: 'closed above the swing high 110.00, no new swing since' });
+  assert.equal(held[10].dir, 'bull');
+  // a close below the last swing low (100) is a break the other way
+  assert.deepEqual(held[11], { dir: 'bear', why: 'closed below the last swing low 100.00' });
+  // a swing confirmed after the break ends the hold: the high it made (121 > 110) with the old lower low = sideways
+  const after = structureReads(bars, [...down, P(6, 121, 'H', 9)], 0.25, 14, { hold: true });
+  assert.equal(after[8].dir, 'bull');
+  assert.deepEqual(after[9], { dir: 'neutral', why: 'the swings overlap (higher high, lower low)' });
+});
+
+test('structureReads equalMult: highs or lows inside the tolerance are equal, which reads sideways', () => {
+  const bars = pivotScene(new Array(30).fill(105)); // every candle 1 wide, so ATR = 1
+  const nearly = [P(0, 100, 'L'), P(1, 110, 'H'), P(2, 102, 'L'), P(3, 110.2, 'H')];
+  assert.equal(structureReads(bars, nearly)[20].dir, 'bull', 'without a tolerance a 0.2 higher high is a step');
+  assert.deepEqual(structureReads(bars, nearly, 0.25, 14, { equalMult: 0.25 })[20], {
+    dir: 'neutral',
+    why: 'the swings overlap (equal high, higher low)',
+  });
+  const clear = [P(0, 100, 'L'), P(1, 110, 'H'), P(2, 102, 'L'), P(3, 112, 'H')];
+  assert.equal(structureReads(bars, clear, 0.25, 14, { equalMult: 0.25 })[20].dir, 'bull');
+});
+
+test('structureReads with hold and equalMult: a prefix of the candles gives the same reads (no look-ahead)', () => {
+  let px = 100;
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const bars = [];
+  for (let i = 0; i < 400; i++) {
+    const o = px;
+    px += rnd() * 4 + Math.sin(i / 25) * 1.5;
+    bars.push(bar(1_800_000_000 + i * 3600, o, Math.max(o, px) + Math.abs(rnd()), Math.min(o, px) - Math.abs(rnd()), px));
+  }
+  const o = { hold: true, equalMult: 0.25 };
+  const full = structureReads(bars, swings(bars, 2).pivots, 0.25, 14, o);
+  assert.ok(full.some((r) => r?.why.endsWith('no new swing since')), 'the hold is exercised');
+  assert.ok(full.some((r) => r?.why.includes('equal')), 'equal swings are exercised');
+  for (const k of [60, 150, 233, 399]) {
+    const part = bars.slice(0, k);
+    assert.deepEqual(structureReads(part, swings(part, 2).pivots, 0.25, 14, o), full.slice(0, k));
+  }
+});
+
+test('chopReads: the last hour against the same clock hour on earlier days; needs 5 days and half an hour', () => {
+  // 8 New York days of 5-minute candles 09:30–16:00, each 2 wide on volume 100, with a wide first hour (6 wide)
+  const day0 = Date.parse('2026-11-02T09:30:00-05:00') / 1000;
+  const bars = [];
+  for (let d = 0; d < 8; d++)
+    for (let k = 0; k < 78; k++) {
+      const w = k < 12 ? 3 : 1;
+      bars.push(bar(day0 + d * 86400 + k * 300, 100, 100 + w, 100 - w, 100, k < 12 ? 300 : 100));
+    }
+  const at = (d, k) => d * 78 + k;
+  const got = chopReads(bars, TZ, 300);
+  assert.equal(got[at(4, 40)], null, 'only 4 earlier days');
+  assert.equal(got[at(7, 4)], null, 'under half an hour of today');
+  assert.deepEqual(got[at(7, 5)], { range: 1, volume: 1, days: 7, fromMin: 9 * 60 + 30, toMin: 10 * 60 });
+  // an ordinary midday hour is 1× the usual midday hour, although it is a third of the opening hour
+  assert.deepEqual(got[at(7, 40)], { range: 1, volume: 1, days: 7, fromMin: 11 * 60 + 55, toMin: 12 * 60 + 55 });
+  // a tight, thin hour on the last day: 0.5 wide instead of 2, on a quarter of the volume
+  const quiet = bars.map((b, i) => (i >= at(7, 29) && i <= at(7, 40) ? bar(b.time, 100, 100.25, 99.75, 100, 25) : b));
+  const q = chopReads(quiet, TZ, 300)[at(7, 40)];
+  assert.equal(q.range, 0.25);
+  assert.equal(q.volume, 0.25);
+  // no look-ahead: a prefix gives the same reads
+  assert.deepEqual(chopReads(quiet.slice(0, at(7, 41)), TZ, 300), chopReads(quiet, TZ, 300).slice(0, at(7, 41)));
+  // a brute-force check of the range on uneven candles
+  let seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rough = bars.map((b) => bar(b.time, 100, 100 + rnd() * 3, 100 - rnd() * 3, 100, 50 + rnd() * 100));
+  const rr = chopReads(rough, TZ, 300);
+  const span = (d, k) => {
+    const w = rough.slice(at(d, Math.max(0, k - 11)), at(d, k) + 1);
+    return Math.max(...w.map((b) => b.high)) - Math.min(...w.map((b) => b.low));
+  };
+  for (const k of [5, 11, 30, 77]) {
+    const past = [0, 1, 2, 3, 4, 5, 6].map((d) => span(d, k)).sort((a, b) => a - b);
+    assert.ok(Math.abs(rr[at(7, k)].range - span(7, k) / past[3]) < 1e-12, `k=${k}`);
+  }
+});
+
 test('dayRangeRatio: matches a brute-force count, and a quiet last day reads small', () => {
   let seed = 3;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -567,4 +658,49 @@ test('withSessionOpen: a session that runs straight from the open gets its openi
   assert.deepEqual(withSessionOpen(bars, 1, []), [], 'no swing yet: unchanged');
   const low = { index: 1, price: 129, kind: 'L', confirmedAt: 2 };
   assert.deepEqual(withSessionOpen(bars, 1, [low, high]), [low, high], 'the extreme is the swing itself: unchanged');
+});
+
+test('relativeVolume: the last 30 minutes against the median of the same clock window on earlier days', async () => {
+  const { relativeVolume } = await import('./ar.ts');
+  // 5-minute candles 09:30–11:00 New York on 8 weekdays; day d trades (d + 1) × 100 a candle, the last day 50
+  const t0 = Date.parse('2026-11-02T09:30:00-05:00') / 1000;
+  const bars = [];
+  for (let d = 0; d < 8; d++)
+    for (let c = 0; c < 18; c++) bars.push(bar(t0 + d * 86400 + c * 300, 1, 1, 1, 1, d === 7 ? 50 : (d + 1) * 100));
+  const rv = relativeVolume(bars, TZ, 300);
+  const last = rv.at(-1);
+  // window: the last 6 candles; earlier days' sums 600, 1200 … 4200 → median of 7 = 2400
+  assert.equal(last.now, 300);
+  assert.equal(last.usual, 2400);
+  assert.equal(last.days, 7);
+  assert.equal(last.ratio, 300 / 2400);
+  assert.equal(last.toMin - last.fromMin, 30);
+  // a brute-force check at every candle
+  for (let i = 0; i < bars.length; i++) {
+    const d = Math.floor(i / 18);
+    const c = i % 18;
+    const lo = Math.max(0, c - 5);
+    if (d < 5) {
+      assert.equal(rv[i], null, `i=${i}: fewer than 5 earlier days`);
+      continue;
+    }
+    const sums = Array.from({ length: d }, (_, e) => (c - lo + 1) * (e + 1) * 100).slice(-20);
+    sums.sort((x, y) => x - y);
+    const m = sums.length >> 1;
+    const med = sums.length % 2 ? sums[m] : (sums[m - 1] + sums[m]) / 2;
+    assert.equal(rv[i].usual, med, `i=${i}`);
+    assert.equal(rv[i].now, (c - lo + 1) * (d === 7 ? 50 : (d + 1) * 100), `i=${i}`);
+  }
+  // since: the earlier days before it are not compared with
+  assert.equal(relativeVolume(bars, TZ, 300, 1800, 20, 5, t0 + 4 * 86400).at(-1), null);
+  assert.equal(relativeVolume(bars, TZ, 300, 1800, 20, 3, t0 + 4 * 86400).at(-1).days, 3);
+  // no look-ahead: a prefix gives the same reads
+  assert.deepEqual(relativeVolume(bars.slice(0, 100), TZ, 300), rv.slice(0, 100));
+});
+
+test('nseFrontMonthSince: the day after the last Tuesday of the previous month, 00:00 IST', async () => {
+  const { nseFrontMonthSince } = await import('./ar.ts');
+  assert.equal(nseFrontMonthSince('2026-12-29'), Date.parse('2026-11-25T00:00:00+05:30') / 1000);
+  assert.equal(nseFrontMonthSince('2027-01-26'), Date.parse('2026-12-30T00:00:00+05:30') / 1000);
+  assert.equal(nseFrontMonthSince('bad'), null);
 });

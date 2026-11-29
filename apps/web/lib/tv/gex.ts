@@ -79,6 +79,9 @@ export interface GexLevels {
    * Several labels on one strike = "confluence": 2 moderate, 3 strong, 4+ exceptional.
    */
   tags?: StrikeTags[];
+  /** TanukiTrade's transition band around the HVL, cT above it and pT below (`transitionEdges`); absent in older responses. */
+  cTrans?: number | null;
+  pTrans?: number | null;
   /** One-day range from the nearest expiry's ATM IV: [1D min, 1D max]. */
   range: [number, number] | null;
   /** Strike with the largest |net| GEX, either side of spot (MenthorQ's "Gamma Wall"). */
@@ -424,6 +427,36 @@ export function strikeTags(
     .sort((a, b) => a.strike - b.strike);
 }
 
+/**
+ * The transition band around the HVL, TanukiTrade's cT / pT. Its docs give only the words: "You reach cT by walking
+ * down from the Call Wall toward HVL, and pT by walking up from the Put Wall toward HVL", with P1 ≤ pT ≤ HVL ≤ cT ≤ C1.
+ * OUR reading of the walk: from C1 step down strike by strike while net GEX stays positive, and cT is the last
+ * positive strike before one that is not (pT the same from P1 upward on negative strikes), never past the HVL. It
+ * reproduces his 13 Apr screen in the 4-hour course strike by strike (C1 25,655 → cT 25,570: the next strike down,
+ * 25,530, is negative; P1 25,035 = pT: the next one up is positive). His 18 May screen (cT = C1 29,475; pT 29,190,
+ * well above P1 28,860) fits it, but its bars are too small to read strike by strike.
+ * Null edges when there is no HVL or no wall on that side.
+ */
+export function transitionEdges(
+  strikes: StrikeGex[],
+  walls: { calls: number[]; puts: number[] },
+  flip: number | null,
+): { cTrans: number | null; pTrans: number | null } {
+  if (flip == null || !strikes.length) return { cTrans: null, pTrans: null };
+  const ks = [...strikes].sort((a, b) => a.strike - b.strike);
+  const walk = (wall: number | undefined, step: 1 | -1, keep: (net: number) => boolean): number | null => {
+    if (wall == null) return null;
+    let i = ks.findIndex((s) => s.strike === wall);
+    if (i < 0) return null;
+    for (let next = ks[i + step]; next && keep(next.net) && (step < 0 ? next.strike >= flip : next.strike <= flip); next = ks[i + step]) i += step;
+    return ks[i]!.strike;
+  };
+  return {
+    cTrans: walk(walls.calls[0], -1, (n) => n > 0),
+    pTrans: walk(walls.puts[0], 1, (n) => n < 0),
+  };
+}
+
 /** TanukiTrade's words for a confluence count. */
 export function confluenceWord(n: number): string | null {
   if (n >= 4) return 'Exceptional';
@@ -486,6 +519,7 @@ export function computeLevels(
     putWalls,
     walls,
     tags: strikeTags(rows, strikes, spot, now, walls, flip),
+    ...transitionEdges(strikes, walls, flip),
     range: expectedMove(spot, atmIv(live, spot, now)),
     activity: chainActivity(rows, spot, now),
     strikes,

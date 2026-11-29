@@ -71,30 +71,53 @@ function partsFormatter(timeZone: string): Intl.DateTimeFormat {
  * exchange's wall-clock time (as if UTC) makes the axis read 09:15 for an NSE
  * open on any viewer's machine.
  */
-const wallCache = new Map<string, number>();
+/**
+ * The zone's UTC offset (seconds) per 15-minute block of time. Every modern zone's offset is a whole number of
+ * minutes and only changes on a 15-minute boundary (DST and the like), so one Intl call per block is exact for every
+ * second in it. Every poll re-derives the clock for thousands of unchanged bars, and Intl is the slow part.
+ */
+const OFFSET_BLOCK = 900;
+const offsetCache = new Map<string, Map<number, number>>();
 
-export function wallClock(sec: number, timeZone: string): number {
-  // Every poll re-derives the clock for thousands of unchanged bars; Intl is the slow part.
-  const cacheKey = `${timeZone}|${sec}`;
-  const hit = wallCache.get(cacheKey);
-  if (hit !== undefined) return hit;
-  if (wallCache.size > 200_000) wallCache.clear();
+function intlWall(sec: number, timeZone: string): number {
   const parts: Record<string, number> = {};
   for (const p of partsFormatter(timeZone).formatToParts(new Date(sec * 1000))) {
     if (p.type !== 'literal') parts[p.type] = Number(p.value);
   }
-  const wall = Math.floor(
-    Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!) /
-      1000,
+  return Math.floor(
+    Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!) / 1000,
   );
-  wallCache.set(cacheKey, wall);
-  return wall;
 }
 
+export function wallClock(sec: number, timeZone: string): number {
+  let byBlock = offsetCache.get(timeZone);
+  if (!byBlock) {
+    byBlock = new Map();
+    offsetCache.set(timeZone, byBlock);
+  }
+  const s = Math.floor(sec);
+  const block = Math.floor(s / OFFSET_BLOCK);
+  let offset = byBlock.get(block);
+  if (offset === undefined) {
+    if (byBlock.size > 200_000) byBlock.clear();
+    const start = block * OFFSET_BLOCK;
+    offset = intlWall(start, timeZone) - start;
+    byBlock.set(block, offset);
+  }
+  return s + offset;
+}
+
+const dayText = new Map<number, string>();
 /** YYYY-MM-DD of an instant in the exchange's zone. */
 export function sessionDay(sec: number, timeZone: string): string {
-  const d = new Date(wallClock(sec, timeZone) * 1000);
-  return d.toISOString().slice(0, 10);
+  const day = Math.floor(wallClock(sec, timeZone) / 86400);
+  let text = dayText.get(day);
+  if (text === undefined) {
+    if (dayText.size > 100_000) dayText.clear();
+    text = new Date(day * 86_400_000).toISOString().slice(0, 10);
+    dayText.set(day, text);
+  }
+  return text;
 }
 
 /**

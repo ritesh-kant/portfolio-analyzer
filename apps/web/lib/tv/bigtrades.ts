@@ -157,11 +157,15 @@ const ESTIMATE_MIN_HISTORY = 10;
 export function estimateFromBars(bars: MinuteBar[], spikeX: number): Bubble[] {
   const out: Bubble[] = [];
   const window: number[] = [];
+  // the same window kept sorted as it slides (binary insert / remove), so each minute's median needs no sort: the
+  // chart re-runs this over ~40,000 minutes on every live update
+  const sorted: number[] = [];
   let prevClose: number | null = null;
   for (const b of bars) {
     const v = b.volume ?? 0;
     if (v > 0 && window.length >= ESTIMATE_MIN_HISTORY) {
-      const med = median(window);
+      const m = sorted.length >> 1;
+      const med = sorted.length % 2 ? sorted[m]! : (sorted[m - 1]! + sorted[m]!) / 2;
       if (med > 0 && v >= spikeX * med) {
         const ref = b.close !== b.open ? b.open : prevClose;
         const side: Side | null =
@@ -171,15 +175,23 @@ export function estimateFromBars(bars: MinuteBar[], spikeX: number): Bubble[] {
     }
     if (v > 0) {
       window.push(v);
-      if (window.length > ESTIMATE_LOOKBACK) window.shift();
+      sorted.splice(lowerBound(sorted, v), 0, v);
+      if (window.length > ESTIMATE_LOOKBACK) sorted.splice(lowerBound(sorted, window.shift()!), 1);
     }
     prevClose = b.close;
   }
   return out;
 }
 
-function median(xs: number[]): number {
-  const s = [...xs].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+/** First index in ascending `xs` whose value is ≥ `x`. */
+function lowerBound(xs: number[], x: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid]! < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
+

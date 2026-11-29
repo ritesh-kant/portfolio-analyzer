@@ -751,3 +751,120 @@ function OrderType({
     </span>
   );
 }
+
+const AR_PURPLE = '#9c27b0';
+
+/**
+ * The AR auto trader's open position and working order (ar-trader/), drawn like a paper position but read-only: the
+ * service owns them, so nothing here can be dragged or closed. Purple "AR" tags tell them from the manual account.
+ */
+export function ArAutoLevels({
+  chartRef,
+  getSeries,
+  decimals,
+  last,
+  trades,
+}: {
+  chartRef: Props['chartRef'];
+  getSeries: Props['getSeries'];
+  decimals: number;
+  last: number | null;
+  /** Open and working AR trades for the contract on this chart. */
+  trades: {
+    key: string;
+    dir: 'long' | 'short';
+    qty: number;
+    status: string;
+    limit: number;
+    entry: number | null;
+    stopNow: number;
+    target: number;
+    stopMoves: { why: string }[];
+  }[];
+}) {
+  const lv = { chartRef, getSeries, decimals };
+  const fmt = (n: number) => n.toFixed(decimals);
+  if (!trades.length) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[14] overflow-hidden">
+      {trades.map((t) => {
+        const dir = t.dir === 'long' ? 1 : -1;
+        const side = t.dir === 'long' ? GREEN : RED;
+        if (t.status === 'working') {
+          return (
+            <span key={t.key}>
+              <Level price={t.limit} color={AR_PURPLE} dashed fillAxis={false} axisText={fmt(t.limit)} {...lv}>
+                {() => (
+                  <>
+                    <Chip color={AR_PURPLE} filled title="AR auto trader: working order (read-only)">
+                      AR
+                    </Chip>
+                    <Chip color={side}>{t.dir === 'long' ? 'Buy' : 'Sell'} limit</Chip>
+                    <Chip color={side}>{t.qty}</Chip>
+                  </>
+                )}
+              </Level>
+              <Level price={t.stopNow} color={ORANGE} dashed {...lv}>
+                {() => (
+                  <>
+                    <Chip color={AR_PURPLE} filled>AR</Chip>
+                    <Chip color={ORANGE} filled>SL</Chip>
+                    <Chip color={ORANGE}>{signed(t.qty * (t.stopNow - t.limit) * dir)}</Chip>
+                  </>
+                )}
+              </Level>
+              <Level price={t.target} color={GREEN} dashed {...lv}>
+                {() => (
+                  <>
+                    <Chip color={AR_PURPLE} filled>AR</Chip>
+                    <Chip color={GREEN} filled>TP</Chip>
+                    <Chip color={GREEN}>{signed(t.qty * (t.target - t.limit) * dir)}</Chip>
+                  </>
+                )}
+              </Level>
+            </span>
+          );
+        }
+        const entry = t.entry ?? t.limit;
+        const pnl = last != null ? t.qty * (last - entry) * dir : 0;
+        return (
+          <span key={t.key}>
+            <Level price={entry} color={pnl >= 0 ? GREEN : RED} axisText={fmt(entry)} {...lv}>
+              {() => (
+                <>
+                  <Chip color={AR_PURPLE} filled title="AR auto trader: open position (read-only)">
+                    AR
+                  </Chip>
+                  <Chip color={pnl >= 0 ? GREEN : RED} filled>
+                    {signed(pnl)}
+                  </Chip>
+                  <Chip color={side}>{dir * t.qty}</Chip>
+                </>
+              )}
+            </Level>
+            <Level price={t.stopNow} color={ORANGE} dashed {...lv}>
+              {() => (
+                <>
+                  <Chip color={AR_PURPLE} filled>AR</Chip>
+                  <Chip color={ORANGE} filled>
+                    {t.stopMoves.length ? `SL · ${t.stopMoves[t.stopMoves.length - 1]!.why}` : 'SL'}
+                  </Chip>
+                  <Chip color={ORANGE}>{signed(t.qty * (t.stopNow - entry) * dir)}</Chip>
+                </>
+              )}
+            </Level>
+            <Level price={t.target} color={GREEN} dashed {...lv}>
+              {() => (
+                <>
+                  <Chip color={AR_PURPLE} filled>AR</Chip>
+                  <Chip color={GREEN} filled>TP</Chip>
+                  <Chip color={GREEN}>{signed(t.qty * (t.target - entry) * dir)}</Chip>
+                </>
+              )}
+            </Level>
+          </span>
+        );
+      })}
+    </div>
+  );
+}

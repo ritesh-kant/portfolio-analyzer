@@ -31,7 +31,9 @@
     "bt:gex": "node research/backtests/gex_snapshot.mjs",
     "bt:gex:nifty": "node research/backtests/gex_snapshot.mjs --symbol NIFTY1!.NFO",
     "gex": "cd apps/signal-engine && .venv/bin/python scripts/nifty_gex.py",
-    "bt:import":"apps/signal-engine/.venv/bin/python research/backtests/import_trades_to_mongo.py"
+    "bt:import":"apps/signal-engine/.venv/bin/python research/backtests/import_trades_to_mongo.py",
+    "ar:trader": "node --experimental-strip-types --no-warnings apps/web/ar-trader/main.ts",
+    "ar:check": "node --experimental-strip-types --no-warnings apps/web/ar-trader/replay-check.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

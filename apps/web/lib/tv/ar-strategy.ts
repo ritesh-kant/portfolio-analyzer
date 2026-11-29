@@ -7,9 +7,13 @@ import {
   FIB_LEVELS,
   type Pivot,
   type StructureRead,
+  type RelVolume,
+  type ChopRead,
   arMarket,
   candlesPerDay,
+  chopReads,
   dayRangeRatio,
+  relativeVolume,
   environment,
   sessionAnchoredFrom,
   structureLeg,
@@ -22,7 +26,20 @@ import {
   weekRanges,
 } from './ar.ts';
 import { type FlowRule, type FlowSide, absorption, deltaFlip, failedAggression, lvnPrice, usualVolume } from './ar-orderflow.ts';
-import { type GammaRegime, type GammaSnap, firstLevelBefore, gammaRegime, snapAt } from './gamma-history.ts';
+import {
+  type GammaLevelInfo,
+  type GammaRegime,
+  type GammaScope,
+  type GammaSnap,
+  type GammaZone,
+  GAMMA_MAX_AGE,
+  firstLevelBefore,
+  gammaLevelInfo,
+  gammaRegime,
+  wallZoneEdge,
+  isMajor,
+  snapAt,
+} from './gamma-history.ts';
 import { atr } from './indicators.ts';
 import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
@@ -38,8 +55,13 @@ import { buildProfile } from './volume-profile.ts';
  *
  *   1 Environment  `envRule: 'structure'` (default since 2026-11-26, his step 1a/1b): market structure on 4-hour
  *                  candles (`structureReads`): higher highs + higher lows (or a close above the last swing high) =
- *                  trending up, the mirror = trending down, overlapping swings = sideways. Choppy = the last trading
- *                  day's 1-hour range under `compress` × a normal day's (`dayRangeRatio`): no trade. Trending against
+ *                  trending up, the mirror = trending down, overlapping swings = sideways. A close past a swing
+ *                  keeps its read until a later swing is confirmed (`breakHolds`), and highs or lows within
+ *                  `equalSwings` × ATR of each other are equal, not a step (both OURS, 2026-11-28). Choppy
+ *                  (`chopRule: 'hour'`, default since 2026-11-28) = the last hour's range under `compress` × the
+ *                  usual for that hour of the day AND its volume under `chopVolume` × the usual (`chopReads`): no
+ *                  trade. `chopRule: 'day'` (older) = the last trading day's 1-hour range under `compress` × a
+ *                  normal day's (`dayRangeRatio`). Trending against
  *                  the zone's direction fails; sideways warns (his "fade the extremes", `sideways: 'block'` to refuse
  *                  it). The 1h structure is shown, never decides (during a pull-back it points the other way).
  *                  `envRule: 'efficiency'` (the older rule): trend on 1-hour candles (the chart's own when it is 1h+): by default up / down / unclear from the
@@ -67,27 +89,51 @@ import { buildProfile } from './volume-profile.ts';
  *                  "dark pool decoder" stand-in instead (0.62–0.81, fitted to his screen; `DECODER_LEVELS`).
  *   3 Path         from the day's Asia-range levels: an AVR+ / Max band between entry and target warns (the move
  *                  tends to tire there), price already past Max in the trade's direction fails.
- *   4 Confirmation `confirm: 'orderflow'` (default since 2026-11-26, his step 4) with `flowRule: 'video'` (his words
- *                  only, see lib/tv/ar-orderflow.ts): needs a footprint, recorded ticks where there are any, else
- *                  estimated from 1-minute bars (about the last 4 weeks), so older setups skip as "no footprint data".
- *                  `confirm: 'candles'`: ESTIMATED from candles (no bid/ask data): after the touch, a candle that closes in the trade's
- *                  direction AND beyond the extreme candle's other end (aggression failed, pressure flipped), inside
- *                  the window (New York 09:30–16:00; NSE 09:15–15:15: the whole session up to the flat time, see `arMarket`). Entry: a pull-back to the middle of that candle within a few candles (his
- *                  "entry candle pulls back into the confirmation candle"), or its close.
- *                  `confirm: 'orderflow'` (phase 4) uses the footprint instead: absorption on the candle holding the
- *                  extreme, then a delta flip (lib/tv/ar-orderflow.ts), and `entry: 'lvn'` rests the order at the
- *                  confirmation candle's low-volume node. Each trade says whether its footprint was recorded ticks
- *                  or estimated from 1-minute bars (`flow.source`).
+ *   4 Confirmation always from the footprint, as in every example of his (candle patterns were removed
+ *                  2026-11-27 at the user's request: he never confirms from candles alone). `flowRule: 'tree'` (default:
+ *                  his decision tree, aggression at the level failed, then the delta flipped), 'video' or 'ours' (see
+ *                  lib/tv/ar-orderflow.ts). Needs a footprint: recorded ticks where there are any, else estimated from
+ *                  1-minute bars, so setups without one skip as "no footprint data". Inside the window (New York
+ *                  09:30–16:00; NSE 09:15–15:15, see `arMarket`). Entry: a pull-back to the middle of the confirmation
+ *                  candle within a few candles (his "entry candle pulls back into the confirmation candle"), its
+ *                  close, or `entry: 'lvn'`, its low-volume node. Each trade says whether its footprint was recorded
+ *                  ticks or estimated from 1-minute bars (`flow.source`).
  *
  * Optional (off by default, his "stacked imbalances at that spot make it better"): the fill must sit in a stacked-
  * imbalance zone on the trade's side (lib/tv/stacked-imbalance.ts) that stood when the order was placed. Every trade
  * records whether it did (`stack`), so the two groups can be compared.
  *
  * Gamma (phase 5, lib/tv/gamma-history.ts): given recorded snapshots, every trade and every candle's read carries the
- * regime as known at that candle's close (price vs the gamma flip of the newest snapshot read before it). With
- * `gamma: 'targets'`, his "positive gamma: take profit quickly" becomes OUR rule: in positive gamma the target moves to
- * the first gamma level (flip, call/put wall, gamma wall) between entry and the leg's end; negative gamma keeps the
- * leg's end ("hold winners toward the targets"). The reward ÷ risk check uses the target the trade will have.
+ * regime as known at that candle's close (price vs the gamma flip of the newest snapshot read before it), read from
+ * the nearest expiry as on his screen (`gammaScope`), with TanukiTrade's four zones when the snapshot has cT / pT.
+ * What he does with it in the 4-hour course (2:08–2:46 and the live trades 3:30–3:50; notes: "Gamma in his
+ * decisions" in research/specs/orderflow-course-ar-model.md), and how each part is codified:
+ *   - `gamma: 'targets'`: the target is the next gamma level, in BOTH regimes (all five of his live targets were a
+ *     put wall or P-level, on negative-gamma days, and he exited at the wall "because there is a chance we bounce off
+ *     of it"). Positive gamma ("take profit quickly"): the first level of any kind between entry and the leg's end.
+ *     Negative gamma ("hold toward the targets"): the first MAJOR level (HVL, C1, P1, a stacked strike), so it holds
+ *     through C2/P2…. Which levels count in which regime is OUR split.
+ *   - positive gamma also tightens the management ("more inclined to be prepared to trail my stop"): breakeven, and
+ *     with it the trail, starts at `POSITIVE_GAMMA_BREAKEVEN` × the usual distance. OUR number; he gives none.
+ *   - `gamma: 'levels'` adds his "location map": the HVL, C1, P1 and stacked strikes are locations of their
+ *     own, as on 18 May (short under the HVL after buyers failed to reclaim it, target the put wall) and 28 Apr
+ *     (longs off the put wall; short from a 4-label strike back to the put wall). The side price comes from sets the
+ *     idea (from below = short if buyers fail, from above = long if sellers fail), the footprint confirms as for any
+ *     zone, a close through the level's band cancels it ("acceptance"), and the target is the next major level
+ *     beyond. The band (`gammaBand` × ATR) and the freshness limit (`gammaFresh` minutes: his levels move during the
+ *     day, so a stale snapshot is not a location) are OUR numbers. A level inside the Fib zone is named there
+ *     (his "location within location"). He took these against the higher timeframe (18 May), so a 4h trend the other
+ *     way only warns. Since 2026-11-29 ("as he trades it"): a wall's zone reaches the strike beside it on the far side
+ *     when that strike carries two or more labels (`wallZoneEdge`, his P1 "zone" of 22 Jul), and the location is the
+ *     zone price is in now: a reached location price has left gives way to another live zone this candle trades in
+ *     (a Fib zone first). Before, a touched HVL stayed the location until it expired (26 Nov).
+ *   - Since 2026-11-29 `'levels'` ("as he trades it") is fixed: the chart's Gamma switch was removed at the operator's
+ *     request and saved `gamma` settings are ignored (`dropGamma`). The footprint still confirms every entry.
+ *   - `gamma: 'off'` (the default for part of 2026-11-29, now only for comparisons such as "What gamma changed"):
+ *     gamma decides nothing. Trades and candles still carry the regime
+ *     and the snapshot's freshness, and the location line names a major level inside the Fib zone and the nearest
+ *     major level, as context only.
+ * Without snapshots none of this does anything. The reward ÷ risk check uses the target the trade will have.
  *
  * Stop: beyond the extreme since the touch, plus a small buffer. Target: the leg's end. One trade at a time, flat by
  * the end of the session. Results are in points, before costs.
@@ -132,11 +178,6 @@ export interface ArStrategyCfg {
   entryWait: number;
   /** Candles after the first touch that a confirmation may still come in. */
   confirmWithin: number;
-  /**
-   * Candle confirmation: a candle in the trade's direction closing past the extreme candle's other end ('beyond'),
-   * or past its middle ('midpoint', looser).
-   */
-  candleRule: 'beyond' | 'midpoint';
   /** Stop buffer beyond the extreme, × ATR 14. */
   stopBuffer: number;
   /** A zone inside the value area fails instead of warning. */
@@ -145,8 +186,6 @@ export interface ArStrategyCfg {
   allowWarnings: boolean;
   /** Only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
   requireStack: boolean;
-  /** Confirmation from the footprint (his: absorption, then a delta flip; default) or from candles (our stand-in). */
-  confirm: 'candles' | 'orderflow';
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -167,10 +206,21 @@ export interface ArStrategyCfg {
    */
   zone: 'fib' | 'decoder';
   /**
-   * Gamma regime (needs recorded snapshots, `opts.gamma`): 'off' only labels trades with the regime; 'targets' takes
-   * profit at the first gamma level before the leg's end when gamma is positive.
+   * Gamma (needs recorded snapshots, `opts.gamma`): 'levels' (default, fixed on the chart and the service since
+   * 2026-11-29) trades as he does (see the header); 'off' is context only: it labels trades and the
+   * checklist with the regime and the levels nearby and decides nothing; 'targets' takes profit at the next gamma
+   * level (any level in positive gamma, a major one in negative) and manages tighter in positive gamma; 'levels' also
+   * trades at the HVL, C1, P1 and stacked strikes. See the header.
    */
-  gamma: 'off' | 'targets';
+  gamma: 'off' | 'targets' | 'levels';
+  /** Which options the regime and levels are read from: the nearest expiry (his screen: 0 DTE) or every expiry recorded. */
+  gammaScope: GammaScope;
+  /** `gamma: 'levels'`: a level's zone is this × ATR 14 either side of it; a close beyond the far side cancels it. OUR number. */
+  gammaBand: number;
+  /** Levels and targets only use a snapshot at most this many minutes old (his levels move during the day). OUR number. */
+  gammaFresh: number;
+  /** A strike is "stacked" (a location and a major target) with this many TanukiTrade labels; his examples have 4 and 5. */
+  gammaStack: number;
   /**
    * Legs may not cross an overnight gap: a leg starts at the extreme of its end swing's own session
    * (`sessionAnchoredFrom`). OUR adaptation, on by default where the market closes overnight (NSE).
@@ -186,8 +236,36 @@ export interface ArStrategyCfg {
    * his step 1a/1b; 'efficiency' = the older net-move ÷ path-length read on `envWindow` 1h and `envWindow4h` 4h candles.
    */
   envRule: 'structure' | 'efficiency';
-  /** Structure rule: choppy (no trade) when the last day's range is below this × a normal day's. */
+  /**
+   * Structure rule, how choppy is read: 'hour' = the last hour's range AND volume against the usual for that hour of
+   * the day (`chopReads`; his "tight … slow tape", read on the session being traded); 'day' = the older rule, the
+   * last trading day's range against a normal day's (`dayRangeRatio`), which describes yesterday.
+   */
+  chopRule: 'hour' | 'day';
+  /** Structure rule: choppy (no trade) when the range is below this × the usual (the hour's, or a normal day's). */
   compress: number;
+  /**
+   * `chopRule: 'hour'`: choppy also needs the last hour's volume below this × the usual for that hour. OUR number
+   * (0.8, the lower of the two `minVolume` levels tried on 2026-11-27). 0 = a tight range alone is choppy; so is a
+   * day with too few earlier days to compare volume with.
+   */
+  chopVolume: number;
+  /**
+   * Structure rule: a close past the last 4h swing keeps its read until a later swing is confirmed or a candle
+   * closes past the opposite swing. Off = the read lapses on the next candle that closes back inside (the older rule).
+   */
+  breakHolds: boolean;
+  /**
+   * Structure rule: swing highs (lows) within this × ATR of each other are equal, not higher or lower, so they read
+   * sideways. OUR number, the same 0.25 a close must clear a swing by. 0 = a one-tick difference counts (older rule).
+   */
+  equalSwings: number;
+  /**
+   * His "low participation … slow tape, thin liquidity": no trade when the last 30 minutes traded less than this ×
+   * the usual volume for that time of day (`relativeVolume`, median of up to 20 earlier days). OUR number; he gives
+   * none. 0 = off (default).
+   */
+  minVolume: number;
   /** A sideways (rotation) environment: no trade ('block'), or only a warning ('warn': fade the range's edge). */
   sideways: 'block' | 'warn';
   /** Sideways means 1h AND 4h both read rotation ('both'), or either of them does ('either', stricter). */
@@ -216,6 +294,9 @@ export interface ArStrategyCfg {
   trail: 'candle' | 'poc15' | 'off';
 }
 
+/** Positive gamma: breakeven (and so the trail) starts at this share of the usual distance. OUR number. */
+export const POSITIVE_GAMMA_BREAKEVEN = 0.5;
+
 /** His defaults (US: New York clock). For a chart, use `arStrategyDefaults(timeZone)`. */
 export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   swingMult: 2,
@@ -229,22 +310,29 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   entry: 'pullback',
   entryWait: 3,
   confirmWithin: 6,
-  candleRule: 'beyond',
   stopBuffer: 0.1,
   requireOutsideValue: false,
   allowWarnings: true,
   requireStack: false,
-  confirm: 'orderflow',
   absorbVol: 1.5,
   flipShare: 0.1,
   flowRule: 'tree',
   absorbAt: 'extreme',
   zone: 'fib',
-  gamma: 'off',
+  gamma: 'levels',
+  gammaScope: 'nearest',
+  gammaBand: 0.5,
+  gammaFresh: 60,
+  gammaStack: 4,
   sessionLegs: false,
   trendRule: 'swings',
   envRule: 'structure',
+  chopRule: 'hour',
   compress: 0.6,
+  chopVolume: 0.8,
+  breakHolds: true,
+  equalSwings: 0.25,
+  minVolume: 0,
   sideways: 'warn',
   sidewaysWhen: 'both',
   range: 'both',
@@ -299,6 +387,10 @@ export interface ArRead {
 
 export interface GammaRead {
   regime: GammaRegime;
+  /** TanukiTrade's four zones (the transition band around the flip); the regime itself when the snapshot has no cT / pT. */
+  zone: GammaZone;
+  /** The options it was read from: the nearest expiry or every expiry ('all' also when the snapshot has no nearest set). */
+  scope: GammaScope;
   /** 'flip': price vs the gamma flip; 'net': no flip in range, the sign of the net GEX. */
   basis: 'flip' | 'net';
   /** The flip in chart prices, when there is one. */
@@ -310,8 +402,12 @@ export interface GammaRead {
 export interface TradeGamma extends GammaRead {
   /** The leg's end: the target without the gamma rule. */
   legTarget: number;
-  /** The gamma level the target moved to (`gamma: 'targets'`, positive gamma), else null. */
+  /** The gamma level the target moved to (`gamma: 'targets'` / 'levels'), else null. */
   level: string | null;
+  /** The gamma level the trade was taken at (`gamma: 'levels'`), else null: the location was a Fib zone. */
+  at: string | null;
+  /** The snapshot was at most `gammaFresh` minutes old: only then are its levels used and the management tightened. */
+  fresh: boolean;
 }
 
 export interface ArTrade {
@@ -346,7 +442,7 @@ export interface ArTrade {
   stack: StackFlag | null;
   /** Where the order rested: mid-candle, the close, or the confirmation candle's LVN ('mid' when it had none). */
   entryRule: 'mid' | 'close' | 'lvn';
-  /** Order-flow confirmation (`confirm: 'orderflow'`); null for the candle rule. */
+  /** The order-flow confirmation that took the trade. */
   flow: TradeFlow | null;
   /** Gamma regime when it was confirmed; null when no snapshot covers it (or the run had none). */
   gamma: TradeGamma | null;
@@ -386,6 +482,23 @@ export interface ArStrategyResult {
   reads: ArRead[];
   trades: ArTrade[];
   skips: ArSkip[];
+  /**
+   * The pull-back / LVN order still resting after the last candle (confirmed, not filled yet), or null. Output only:
+   * the live paper trader shows it as a working order.
+   */
+  pending?: ArPendingOrder | null;
+}
+
+export interface ArPendingOrder {
+  dir: 'long' | 'short';
+  limit: number;
+  stop: number;
+  target: number;
+  confirmIndex: number;
+  /** Last candle the order may fill on; it is cancelled after that one. */
+  until: number;
+  rule: ArTrade['entryRule'];
+  warnings: string[];
 }
 
 interface Leg {
@@ -397,13 +510,17 @@ interface Leg {
   zoneFar: number; // 0.886 (decoder: 0.81): the cancel level
   /** Name of the far edge in the checklist: "0.886" or "the decoder's far edge". */
   farName: string;
-  /** What the checklist calls it: a swing leg or the week range. */
-  noun: 'swing' | 'week range';
+  /** What the checklist calls it: a swing leg, the week range, or a gamma level (`gamma: 'levels'`). */
+  noun: 'swing' | 'week range' | 'gamma level';
+  /** The gamma level this zone is built on (noun 'gamma level'): its name, chart price, strike and labels. */
+  level?: { name: string; price: number; strike: number; kind: GammaLevelInfo['kind']; labels: string[] };
   /** Trades taken on it (the week range allows `legTrades`). */
   trades: number;
   /** Last candle its state was advanced to (`bring`), so a leg picked again later catches up first. */
   seen: number;
   target: number;
+  /** Gamma-level zones: the name of the level the target sits on. */
+  targetName?: string;
   insideValue: boolean | null;
   touchIndex: number | null;
   /** Candle with the extreme since the touch (the "absorption" candle). */
@@ -430,11 +547,53 @@ interface LegCtx {
   tz: string;
   /** Index of the first candle of candle i's session (a gap over an hour starts one). */
   sessionStart: number;
+  /** A major gamma level inside this Fib zone, in words (shown once price is in the zone). */
+  stacked?: string;
+  /** The nearest gamma level being watched as a location of its own, in words. */
+  watching?: string;
 }
 
-/** "swing 25730.00 (11-25 09:15) → 26114.10 (11-25 11:45)" */
-const legName = (leg: Leg, c: LegCtx) =>
-  `${leg.noun} ${leg.from.price.toFixed(2)} (${fmtWhen(c.bars[leg.from.index]!.time, c.tz)}) → ${leg.to.price.toFixed(2)} (${fmtWhen(c.bars[leg.to.index]!.time, c.tz)})`;
+const KIND_WORD: Record<GammaLevelInfo['kind'], string> = { flip: 'gamma flip', wall: 'wall', wall2: 'wall', stack: 'stacked strike', 'gamma wall': 'gamma wall' };
+/** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
+const levelName = (l: { name: string; price: number; kind: GammaLevelInfo['kind']; labels: string[] }) => {
+  const what = l.kind === 'wall' ? (l.name.startsWith('C') ? 'call wall' : 'put wall') : KIND_WORD[l.kind];
+  const extra = l.kind !== 'stack' ? l.labels.filter((x) => x !== l.name && x !== 'HVL') : [];
+  return `${l.name} ${l.price.toFixed(2)} (${what}${extra.length ? `, also ${extra.join('·')}` : ''})`;
+};
+
+/** "swing 25730.00 (11-25 09:15) → 26114.10 (11-25 11:45)": written once per leg and clock, read every candle. */
+const legNames = new WeakMap<Leg, { tz: string; text: string }>();
+const legName = (leg: Leg, c: LegCtx) => {
+  const hit = legNames.get(leg);
+  if (hit && hit.tz === c.tz) return hit.text;
+  if (leg.level) return levelName(leg.level);
+  const text = `${leg.noun} ${leg.from.price.toFixed(2)} (${fmtWhen(c.bars[leg.from.index]!.time, c.tz)}) → ${leg.to.price.toFixed(2)} (${fmtWhen(c.bars[leg.to.index]!.time, c.tz)})`;
+  legNames.set(leg, { tz: c.tz, text });
+  return text;
+};
+
+/**
+ * The value-area edges of a leg's own candles. A leg's candles are all finished before the leg exists, so the edges
+ * never change: kept across runs (the chart re-runs the strategy on every live update) under the candles' times and
+ * a checksum of their prices and volume, so a corrected candle is recomputed.
+ */
+const valueAreas = new Map<string, { val: number; vah: number } | null>();
+function legValueArea(bars: Bar[], from: number, to: number, rows: number): { val: number; vah: number } | null {
+  const a = Math.max(0, Math.min(from, to));
+  const b = Math.min(bars.length - 1, Math.max(from, to));
+  let sum = 0;
+  for (let j = a; j <= b; j++) {
+    const x = bars[j]!;
+    sum += x.open + x.high * 3 + x.low * 7 + x.close * 11 + x.volume * 13;
+  }
+  const key = `${bars[a]?.time}|${bars[b]?.time}|${b - a}|${rows}|${sum}`;
+  if (valueAreas.has(key)) return valueAreas.get(key)!;
+  const profile = buildProfile(bars, from, to, rows);
+  const area = profile ? { val: profile.val, vah: profile.vah } : null;
+  if (valueAreas.size > 2000) valueAreas.clear();
+  valueAreas.set(key, area);
+  return area;
+}
 
 function makeLeg(bars: Bar[], from: Pivot, to: Pivot, rows: number, zone: ArStrategyCfg['zone'], noun: Leg['noun'] = 'swing'): Leg {
   const span = to.price - from.price;
@@ -444,7 +603,7 @@ function makeLeg(bars: Bar[], from: Pivot, to: Pivot, rows: number, zone: ArStra
   const zoneFar = at(decoder ? DECODER_LEVELS.far : FIB_LEVELS[4]);
   const dir = to.kind === 'H' ? 'up' : 'down';
   // value area of the leg's own candles (all before the leg ended: no look-ahead)
-  const profile = buildProfile(bars, from.index, to.index, rows);
+  const profile = legValueArea(bars, from.index, to.index, rows);
   const insideValue = profile
     ? dir === 'up'
       ? zoneNear > profile.val
@@ -552,7 +711,7 @@ export function runArStrategy(
     formingLast?: boolean;
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
     stacks?: { zones: StackZone[]; covered: boolean[] };
-    /** Footprint per candle (index-aligned with `bars`, null where none): needed by `confirm: 'orderflow'` / `entry: 'lvn'`. */
+    /** Footprint per candle (index-aligned with `bars`, null where none): needed for every confirmation and `entry: 'lvn'`. */
     footprints?: (FootprintCandle | null)[];
     /** Recorded gamma snapshots for this symbol, oldest first (`parseSnapshots`); levels are scaled to the chart. */
     gamma?: GammaSnap[];
@@ -561,6 +720,11 @@ export function runArStrategy(
      * chart's time axis. The rules themselves (trade window, flat time) stay on the market's clock. Default: market's.
      */
     displayTimeZone?: string;
+    /**
+     * `minVolume`: earlier days before this (unix s) are not compared with. For an NSE future, the previous monthly
+     * expiry: before it the contract was the quiet next-month one.
+     */
+    volumeSince?: number;
     cfg?: Partial<ArStrategyCfg>;
   },
 ): ArStrategyResult {
@@ -585,13 +749,20 @@ export function runArStrategy(
   const structural = cfg.envRule === 'structure';
   const envs1h = structural ? null : envAsOf(bars, chartSecs, timeZone, 3600, cfg.envWindow);
   const envs4h = structural ? null : envAsOf(bars, chartSecs, timeZone, 14400, cfg.envWindow4h);
-  const structOn = (tf: Bar[]) => structureReads(tf, swings(tf, cfg.swingMult).pivots);
+  const structOn = (tf: Bar[]) =>
+    structureReads(tf, swings(tf, cfg.swingMult).pivots, 0.25, 14, { hold: cfg.breakHolds, equalMult: cfg.equalSwings });
   const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, 14400, structOn) : null;
   const struct1h = structural ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn) : null;
-  const dayRange = structural
-    ? tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone)))
-    : null;
+  const dayRange =
+    structural && cfg.chopRule === 'day'
+      ? tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone)))
+      : null;
+  const chop = structural && cfg.chopRule === 'hour' ? chopReads(bars, tz, chartSecs, 3600, 20, 5, opts.volumeSince ?? 0) : null;
+  /** Structure rule: why candle i is choppy (no trade), or null. */
+  const chopNote = (i: number): string | null =>
+    chop ? hourChop(chop[i] ?? null, cfg, bars[i]!.time, chartSecs, shownTz) : dayChop(dayRange?.[i] ?? null, cfg);
   const a14 = atr(bars, 14);
+  const rvol = cfg.minVolume > 0 ? relativeVolume(bars, tz, chartSecs, 1800, 20, 5, opts.volumeSince ?? 0) : null;
   const legs = new Map<string, Leg>();
   let known = 0; // pivots confirmed so far
   let active: Leg | null = null;
@@ -615,8 +786,32 @@ export function runArStrategy(
   const snaps = opts.gamma;
   /** The newest snapshot read by candle i's close, and the regime it gives at that close. */
   const snapFor = (i: number) => (snaps ? snapAt(snaps, bars[i]!.time + chartSecs) : null);
+  const scopeOf = (snap: GammaSnap): GammaScope => (cfg.gammaScope === 'nearest' && snap.nearest ? 'nearest' : 'all');
   const readOf = (snap: GammaSnap | null, price: number): GammaRead | null =>
-    snap ? { ...gammaRegime(snap, price), asOf: snap.asOf } : null;
+    snap ? { ...gammaRegime(snap, price, cfg.gammaScope), scope: scopeOf(snap), asOf: snap.asOf } : null;
+  /** The snapshot for levels and targets: read by candle i's close and at most `gammaFresh` minutes old. */
+  const freshSnap = (i: number) => (snaps ? snapAt(snaps, bars[i]!.time + chartSecs, Math.min(cfg.gammaFresh * 60, GAMMA_MAX_AGE)) : null);
+  /** A snapshot's levels, worked out once per snapshot. */
+  const infoMemo: { snap: GammaSnap | null; all: GammaLevelInfo[] } = { snap: null, all: [] };
+  const levelsOf = (snap: GammaSnap) => {
+    if (infoMemo.snap !== snap) {
+      infoMemo.snap = snap;
+      infoMemo.all = gammaLevelInfo(snap, cfg.gammaScope, cfg.gammaStack);
+    }
+    return infoMemo.all;
+  };
+  /** The next major level past `from` in the trade's direction (not the level at `skip`); null when there is none. */
+  const majorBeyond = (snap: GammaSnap, dir: 'long' | 'short', from: number, skip?: number): GammaLevelInfo | null => {
+    let best: GammaLevelInfo | null = null;
+    for (const l of levelsOf(snap)) {
+      if (!isMajor(l) || (skip != null && Math.abs(l.price - skip) < 1e-9)) continue;
+      if (dir === 'long' ? l.price <= from : l.price >= from) continue;
+      if (!best || (dir === 'long' ? l.price < best.price : l.price > best.price)) best = l;
+    }
+    return best;
+  };
+  /** Gamma-level zones (`gamma: 'levels'`), by session, strike and side. */
+  const gLegs = new Map<string, Leg>();
   let nextId = 1;
   /** Trades whose breakeven distance has been reached (applied once the entry is a placeable stop). */
   const beArmed = new Set<number>();
@@ -642,6 +837,7 @@ export function runArStrategy(
 
   let sessionStart = 0;
   let prevSessionStart = 0;
+  const structMemo: { key: string; pair: [Pivot, Pivot] | null } = { key: '', pair: null };
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]!;
     if (i > 0 && b.time - bars[i - 1]!.time > 3600) {
@@ -750,9 +946,15 @@ export function runArStrategy(
           const ps = pivots.slice(0, known).filter((p) => p.index >= from && p.index < to);
           return cfg.sessionLegs ? withSessionOpen(bars, from, ps) : ps;
         };
-        pair =
-          structureLeg(inRange(sessionStart, Infinity), dir) ??
-          (sessionStart > 0 ? structureLeg(inRange(prevSessionStart, sessionStart), dir) : null);
+        // the same until a swing is confirmed or a session starts: worked out once, not every candle
+        const memoKey = `${dir}|${sessionStart}|${prevSessionStart}|${known}`;
+        if (memoKey !== structMemo.key) {
+          structMemo.key = memoKey;
+          structMemo.pair =
+            structureLeg(inRange(sessionStart, Infinity), dir) ??
+            (sessionStart > 0 ? structureLeg(inRange(prevSessionStart, sessionStart), dir) : null);
+        }
+        pair = structMemo.pair;
       } else {
         for (let k = known - 1; k >= 1; k--) {
           const to = pivots[k]!;
@@ -777,7 +979,46 @@ export function runArStrategy(
         swingLeg = l;
       }
     }
-    for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg])) if (l) bring(l);
+    // ── gamma levels as locations (`gamma: 'levels'`): the HVL, C1, P1 and stacked strikes of a fresh snapshot ──
+    const gSnap = cfg.gamma !== 'off' ? freshSnap(i) : null;
+    const gammaLegs: Leg[] = [];
+    const band = (a14[i] ?? 0) * cfg.gammaBand;
+    if (cfg.gamma === 'levels' && gSnap && band > 0) {
+      for (const l of levelsOf(gSnap)) {
+        if (!isMajor(l)) continue;
+        const strike = Math.round((l.price / gSnap.scale) * 100) / 100;
+        // the side price is on decides the idea: above the level = a long if sellers fail there, below = a short
+        const side = b.close > l.price + band ? 'up' : b.close < l.price - band ? 'down' : null;
+        for (const dir of ['up', 'down'] as const) {
+          const key = `g${sessionStart}|${strike}|${dir}`;
+          let g = gLegs.get(key) ?? null;
+          // a wall's zone reaches to the labelled strike next to it on the far side (his P1 "zone"), else the band
+          const edge = l.kind === 'wall' ? wallZoneEdge(gSnap, cfg.gammaScope, strike, dir) : null;
+          const far = dir === 'up' ? Math.min(l.price - band, edge ?? Infinity) : Math.max(l.price + band, edge ?? -Infinity);
+          // decided or cancelled earlier, and price is back outside the band on this side: a new test may come
+          const again = g?.dead && g.deadAt != null && g.deadAt < i && g.trades < cfg.legTrades;
+          if ((!g || again) && side === dir) {
+            const made = makeGammaLeg(l, strike, dir, band, i, far);
+            made.trades = g?.trades ?? 0;
+            g = made;
+            gLegs.set(key, g);
+          }
+          if (!g || g.dead) continue;
+          const next = majorBeyond(gSnap, dir === 'up' ? 'long' : 'short', l.price, l.price);
+          if (next) [g.target, g.targetName] = [next.price, next.name];
+          if (g.touchIndex == null) {
+            // not reached yet: follow the level as the snapshots refresh (touched, it stays where it was reached)
+            g.level = { name: l.name, price: l.price, strike, kind: l.kind, labels: l.labels };
+            g.zoneNear = dir === 'up' ? l.price + band : l.price - band;
+            g.zoneFar = far;
+            // back on the list after a gap in the snapshots: do not replay the candles in between
+            if (g.seen < i - 1) g.seen = i - 1;
+          }
+          gammaLegs.push(g);
+        }
+      }
+    }
+    for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg, ...gammaLegs])) if (l) bring(l);
     if (!keepActive) {
       const live = (l: Leg | null) => (l && !l.dead ? l : null);
       const touched = (l: Leg | null) => (l && !l.dead && l.touchIndex != null ? l : null);
@@ -792,6 +1033,25 @@ export function runArStrategy(
           touched(weekLeg) ?? touched(swingLeg) ?? (w && s ? (dist(s) < dist(w) ? s : w) : (w ?? s ?? weekLeg ?? swingLeg));
       }
     }
+    // a gamma level price has reached is the location, unless a Fib zone already is; with no live Fib zone, the nearest
+    if (!keepActive && gammaLegs.length && !(active && !active.dead && active.touchIndex != null)) {
+      const near = (l: Leg) => Math.abs(b.close - l.zoneNear);
+      const byNear = gammaLegs.filter((l) => !l.dead).sort((x, y) => near(x) - near(y));
+      const hit = byNear.find((l) => l.touchIndex != null);
+      if (hit) active = hit;
+      else if ((!active || active.dead) && byNear[0]) active = byNear[0];
+    }
+    // `gamma: 'levels'`, "the place to trade is the one price is in now": a location price reached and has since left,
+    // while this candle trades in another live zone that price has reached, gives way to that one (26 Nov: the HVL
+    // short stayed the location for an hour after price had dropped into the Fib zone and the put wall)
+    if (cfg.gamma === 'levels' && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
+      const others = [weekLeg, swingLeg, ...gammaLegs].filter(
+        (l): l is Leg => l != null && l !== active && !l.dead && l.touchIndex != null && inZone(l, b),
+      );
+      // a Fib zone first (a gamma level inside it is named there), then the gamma level nearest the close
+      const pick = others.find((l) => !l.level) ?? others.sort((x, y) => Math.abs(b.close - x.zoneNear) - Math.abs(b.close - y.zoneNear))[0];
+      if (pick) active = pick;
+    }
     const leg = active;
     // the week range sets its own trend: its direction, unclear once a candle closed past its 0.886
     const weekTrend: Bias = !weekLeg || weekLeg.dead === 'invalidated' ? 'neutral' : weekLeg.dir === 'up' ? 'bull' : 'bear';
@@ -800,11 +1060,45 @@ export function runArStrategy(
     else if (structural) trend = legTrend;
 
     // ── the four steps at this candle ──
+    // gamma notes for a Fib zone's location line: a major level inside the zone, and the nearest level being watched
+    let stacked: string | undefined;
+    let watching: string | undefined;
+    // gamma 'off' is context only: the same fresh snapshot names levels in the location line, and decides nothing
+    const ctxSnap = gSnap ?? (cfg.gamma === 'off' ? freshSnap(i) : null);
+    if (ctxSnap && leg && !leg.level && !leg.dead) {
+      const [lo, hi] = [Math.min(leg.zoneNear, leg.zoneFar), Math.max(leg.zoneNear, leg.zoneFar)];
+      const inside = levelsOf(ctxSnap).filter((l) => isMajor(l) && l.price >= lo && l.price <= hi);
+      if (inside.length) stacked = `${inside.map(levelName).join(', ')} inside the zone: his "location within location"`;
+    }
+    if (cfg.gamma === 'off' && ctxSnap) {
+      const near = levelsOf(ctxSnap)
+        .filter(isMajor)
+        .sort((x, y) => Math.abs(b.close - x.price) - Math.abs(b.close - y.price))[0];
+      if (near)
+        watching = `gamma context: ${levelName(near)} ${Math.abs(b.close - near.price).toFixed(2)} ${near.price >= b.close ? 'above' : 'below'}`;
+    }
+    if (gammaLegs.length && !leg?.level) {
+      const g = gammaLegs.filter((l) => !l.dead).sort((x, y) => Math.abs(b.close - x.zoneNear) - Math.abs(b.close - y.zoneNear))[0];
+      if (g?.level)
+        watching = `gamma level ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
+    }
+    const gammaEnv = (l: Leg): Check => {
+      if (structural) {
+        const s4 = struct4h![i];
+        const choppy = chopNote(i);
+        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `4h ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg);
+      }
+      const [e1, e4] = [envs1h![i], envs4h![i]];
+      const choppy = e1?.env === 'compression' || e4?.env === 'compression' ? 'choppy on the 1h/4h, no trade' : null;
+      return gammaEnvCheck(l, e1 && e4 ? trend : null, `1h trend ${trendWord[trend]}`, choppy, cfg);
+    };
     const checks: Record<StepKey, Check> = {
-      environment: structural
-        ? structureCheck(struct4h![i]!, struct1h![i]!, dayRange![i]!, trend, leg, cfg)
-        : envCheck(envs1h![i]!, envs4h![i]!, trend, leg, cfg),
-      location: alsoWatching(locationCheck(leg, b, cfg, { bars, tz: shownTz, sessionStart }), leg, weekLeg, swingLeg),
+      environment: leg?.level
+        ? gammaEnv(leg)
+        : structural
+          ? structureCheck(struct4h![i]!, struct1h![i]!, chopNote(i), trend, leg, cfg)
+          : envCheck(envs1h![i]!, envs4h![i]!, trend, leg, cfg),
+      location: alsoWatching(locationCheck(leg, b, cfg, { bars, tz: shownTz, sessionStart, stacked, watching }), leg, weekLeg, swingLeg),
       path: pathCheck(leg, b.close, avrAt(avr, i), market),
       confirmation: !leg
         ? { state: 'wait', text: 'no zone yet' }
@@ -812,6 +1106,7 @@ export function runArStrategy(
           ? { state: 'wait', text: 'no live zone (see Location)' }
           : { state: 'wait', text: 'waiting for price to reach the zone' },
     };
+    if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
     if (open) {
       checks.confirmation = { state: 'pass', text: `in a ${open.dir} from ${open.entry.toFixed(2)}` };
     } else if (pending) {
@@ -820,33 +1115,16 @@ export function runArStrategy(
       const long = leg.dir === 'up';
       const side: FlowSide = long ? 'long' : 'short';
       const ext = bars[leg.extremeIndex]!;
-      let flips: boolean;
-      let waitText: string;
-      let flow: TradeFlow | null = null;
-      if (cfg.confirm === 'orderflow') {
-        const r = flowRead(i, leg, side);
-        flips = r.flow != null;
-        waitText = r.text;
-        flow = r.flow;
-      } else {
-        // 'beyond': past the extreme candle's other end; 'midpoint': past its middle (his "closes away from the
-        // level"; the candle cannot have made a new extreme, or it would be the extreme candle itself)
-        const lvl = cfg.candleRule === 'midpoint' ? (ext.high + ext.low) / 2 : long ? ext.high : ext.low;
-        flips = i > leg.extremeIndex && (long ? b.close > b.open && b.close > lvl : b.close < b.open && b.close < lvl);
-        const where = cfg.candleRule === 'midpoint' ? ' (the high candle’s middle)' : '';
-        waitText = long
-          ? `in the zone; waiting for a green candle closing above ${lvl.toFixed(2)}${where}`
-          : `in the zone; waiting for a red candle closing below ${lvl.toFixed(2)}${where}`;
-      }
+      const read = flowRead(i, leg, side);
+      const flow = read.flow;
+      const flips = flow != null;
+      const waitText = read.text;
       const inWindow = minute >= cfg.windowStart && minute < cfg.windowEnd;
       if (i - leg.touchIndex > cfg.confirmWithin) {
         const rearmed = retire(leg, 'expired', i);
-        const reason =
-          cfg.confirm !== 'orderflow'
-            ? `no confirmation within ${cfg.confirmWithin} candles of the touch`
-            : leg.flowNoData
-              ? 'no footprint data for the order-flow check'
-              : `no absorption + delta flip within ${cfg.confirmWithin} candles of the touch`;
+        const reason = leg.flowNoData
+          ? 'no footprint data for the order-flow check'
+          : `no absorption + delta flip within ${cfg.confirmWithin} candles of the touch`;
         if (rearmed) {
           // the week range: price may still be in the zone, so watch again (not a decision, so no skip mark)
           checks.confirmation = { state: 'wait', text: `no confirmation within ${cfg.confirmWithin} candles; watching the zone again` };
@@ -861,10 +1139,7 @@ export function runArStrategy(
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmation outside ${windowText(cfg)} ${market.clock} time` });
         retire(leg, 'used', i);
       } else {
-        checks.confirmation = {
-          state: 'pass',
-          text: flow ? waitText : `pressure flipped at ${fmtTime(b.time, shownTz)} (estimated from candles)`,
-        };
+        checks.confirmation = { state: 'pass', text: waitText };
         const decision = decide(checks, cfg);
         const dir = long ? 'long' : 'short';
         const buffer = (a14[i] ?? Math.abs(ext.high - ext.low)) * cfg.stopBuffer;
@@ -872,23 +1147,32 @@ export function runArStrategy(
         const lvn = cfg.entry === 'lvn' ? lvnPrice(b, fps?.[i], side) : null;
         const rule: ArTrade['entryRule'] = cfg.entry === 'close' ? 'close' : lvn != null ? 'lvn' : 'mid';
         const entryPx = rule === 'close' ? b.close : (lvn ?? (b.high + b.low) / 2);
-        // gamma: the regime at this close; in positive gamma, 'targets' takes profit at the first level on the way
+        // gamma: the regime at this close, and the target (levels only from a fresh snapshot)
         const snap = snapFor(i);
         const g = readOf(snap, b.close);
         let target = leg.target;
         let gamma: TradeGamma | null = null;
-        if (snap && g) {
-          const lvl = cfg.gamma === 'targets' && g.regime === 'positive' ? firstLevelBefore(snap, dir, entryPx, leg.target) : null;
-          if (lvl) target = lvl.price;
-          gamma = { ...g, legTarget: leg.target, level: lvl?.name ?? null };
+        let lvl: string | null = null;
+        if (leg.level) {
+          // a gamma-level zone: the next major level past the entry
+          const next = gSnap ? majorBeyond(gSnap, dir, entryPx, leg.level.price) : null;
+          if (next) target = next.price;
+          lvl = next?.name ?? leg.targetName ?? null;
+        } else if (gSnap && g) {
+          // a Fib zone: positive gamma takes profit at the first level on the way, negative holds to the first major one
+          const hit = firstLevelBefore(gSnap, dir, entryPx, leg.target, cfg.gammaScope, g.regime === 'positive' ? 'any' : 'major', cfg.gammaStack);
+          if (hit) target = hit.price;
+          lvl = hit?.name ?? null;
         }
+        // fresh: within `gammaFresh` at this close, whatever the mode (gamma 'off' still says whether it was current)
+        if (snap && g) gamma = { ...g, legTarget: leg.level ? target : leg.target, level: lvl, at: leg.level?.name ?? null, fresh: freshSnap(i) != null };
         const rr = Math.abs(target - entryPx) / Math.max(1e-9, Math.abs(entryPx - stop));
         const touch = leg.touchIndex ?? i;
         retire(leg, 'used', i);
         if (decision.fail) {
           skips.push({ index: i, price: bars[i]!.close, dir, step: decision.fail.step, reason: decision.fail.text });
         } else if (rr < cfg.minRR) {
-          const why = gamma?.level ? ` (target moved to ${gamma.level} ${target.toFixed(2)}: positive gamma)` : '';
+          const why = gamma?.level ? ` (target ${gamma.level} ${target.toFixed(2)}: ${gamma.regime} gamma)` : '';
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'entry', reason: `reward ÷ risk ${rr.toFixed(2)} below ${cfg.minRR}${why}` });
         } else if (cfg.entry === 'close') {
           // market order at this (complete) close: managed from the next candle
@@ -904,14 +1188,18 @@ export function runArStrategy(
 
     reads.push(snaps ? { index: i, checks, tradeId: open?.id ?? null, gamma: readOf(snapFor(i), b.close) } : { index: i, checks, tradeId: open?.id ?? null });
   }
-  return { reads, trades, skips };
+  const resting: ArPendingOrder | null = pending
+    ? { dir: pending.dir, limit: pending.limit, stop: pending.stop, target: pending.target, confirmIndex: pending.confirmIndex, until: pending.until, rule: pending.rule, warnings: pending.warnings }
+    : null;
+  return { reads, trades, skips, pending: resting };
 
   /**
-   * A setup on this leg is over (confirmation expired, decided, or its order never filled). The week range re-arms,
-   * since price may still be in its zone, until it has had `legTrades` trades; a swing leg is done. True = re-armed.
+   * A setup on this leg is over (confirmation expired, decided, or its order never filled). The week range and a
+   * gamma level re-arm, since price may still be in the zone (he re-took the HVL and the put wall the same day),
+   * until they have had `legTrades` trades; a swing leg is done. True = re-armed.
    */
   function retire(leg: Leg, why: 'expired' | 'used', i: number): boolean {
-    if (leg.noun === 'week range' && leg.trades < cfg.legTrades) {
+    if (leg.noun !== 'swing' && leg.trades < cfg.legTrades) {
       leg.touchIndex = null;
       leg.extremeIndex = null;
       leg.flowNoData = false;
@@ -1019,7 +1307,9 @@ export function runArStrategy(
       t.stopMoves.push({ index: i, price: p, why });
     };
     if (cfg.breakeven > 0 && t.breakevenAt == null) {
-      const need = cfg.breakevenUnit === 'R' ? cfg.breakeven * Math.abs(t.entry - t.stop) : cfg.breakeven;
+      // positive gamma (fresh snapshot): he takes profit quicker and trails sooner, so breakeven comes at a shorter distance
+      const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? POSITIVE_GAMMA_BREAKEVEN : 1;
+      const need = (cfg.breakevenUnit === 'R' ? cfg.breakeven * Math.abs(t.entry - t.stop) : cfg.breakeven) * tight;
       // armed by any completed candle since the fill that went far enough; applied once the entry is placeable
       if (!beArmed.has(t.id) && (long ? b.high - t.entry : t.entry - b.low) >= need) beArmed.add(t.id);
       if (beArmed.has(t.id) && placeable(t.entry)) {
@@ -1084,7 +1374,7 @@ export function runArStrategy(
     };
     trades.push(t);
     leg.trades++;
-    if (leg.noun === 'week range' && leg.trades >= cfg.legTrades && !leg.dead) {
+    if (leg.noun !== 'swing' && leg.trades >= cfg.legTrades && !leg.dead) {
       leg.dead = 'used';
       leg.deadAt = entryIndex;
     }
@@ -1134,12 +1424,16 @@ export function runArStrategy(
 }
 
 /** Advance a leg's state by one candle: touch, extreme since touch, cancel, retire. */
+/** The candle traded inside the leg's zone (between its near and far edges). */
+const inZone = (l: Leg, b: Bar) =>
+  b.low <= Math.max(l.zoneNear, l.zoneFar) && b.high >= Math.min(l.zoneNear, l.zoneFar);
+
 function stepLeg(leg: Leg, bars: Bar[], i: number) {
   if (leg.dead) return;
   const b = bars[i]!;
   const up = leg.dir === 'up';
   if (leg.touchIndex == null) {
-    if (up ? b.high > leg.to.price : b.low < leg.to.price) {
+    if (!leg.level && (up ? b.high > leg.to.price : b.low < leg.to.price)) {
       leg.dead = 'extended';
       leg.deadAt = i;
       return;
@@ -1199,11 +1493,31 @@ function envCheck(
 
 const dirWord: Record<Bias, string> = { bull: 'up', bear: 'down', neutral: 'sideways' };
 
-/** Step 1 with `envRule: 'structure'`: 4h structure decides, the 1h is shown, the last day's range catches chop. */
+/** `chopRule: 'day'`: the last trading day's range next to a normal day's. */
+function dayChop(day: number | null, cfg: ArStrategyCfg): string | null {
+  return day != null && day < cfg.compress
+    ? `choppy: the last day's range is ${day.toFixed(2)}× a normal day's, no room for the reward, no trade`
+    : null;
+}
+
+/**
+ * `chopRule: 'hour'`: the last hour is tight (range under `compress` × the usual for that hour) and slow (volume under
+ * `chopVolume` × the usual). Both thresholds are OURS. Without enough earlier days to compare volume, tight alone.
+ */
+function hourChop(c: ChopRead | null, cfg: ArStrategyCfg, t: number, chartSecs: number, tz: string): string | null {
+  if (!c || c.range >= cfg.compress) return null;
+  if (cfg.chopVolume > 0 && c.volume != null && c.volume >= cfg.chopVolume) return null;
+  const span = `${fmtTime(t + chartSecs - (c.toMin - c.fromMin) * 60, tz)}–${fmtTime(t + chartSecs, tz)}`;
+  const vol =
+    cfg.chopVolume <= 0 ? '' : c.volume == null ? ' (volume not compared: too few earlier days)' : ` and traded ${c.volume.toFixed(2)}×`;
+  return `choppy: ${span} ranged ${c.range.toFixed(2)}×${vol} the usual for that hour, no room for the reward, no trade`;
+}
+
+/** Step 1 with `envRule: 'structure'`: 4h structure decides, the 1h is shown, `choppy` (a reason, or null) refuses. */
 function structureCheck(
   s4: StructureRead | null,
   s1: StructureRead | null,
-  day: number | null,
+  choppy: string | null,
   trend: Bias,
   leg: Leg | null,
   cfg: ArStrategyCfg,
@@ -1211,11 +1525,7 @@ function structureCheck(
   const week = leg ? leg.noun === 'week range' : cfg.range !== 'swing';
   const t = week ? `week range ${trendWord[trend]}` : leg ? `intraday swing ${leg.dir}` : 'no intraday swing';
   const one = s1 ? ` · 1h ${dirWord[s1.dir]}` : '';
-  if (day != null && day < cfg.compress)
-    return {
-      state: 'fail',
-      text: `${t}; choppy: the last day's range is ${day.toFixed(2)}× a normal day's, no room for the reward, no trade${one}`,
-    };
+  if (choppy) return { state: 'fail', text: `${t}; ${choppy}${one}` };
   if (!s4) return { state: 'wait', text: `${t}; not enough 4h swings yet to read the market` };
   if (trend === 'neutral')
     return {
@@ -1239,6 +1549,64 @@ function structureCheck(
   return { state: 'pass', text: `${t}; 4h trending ${dirWord[s4.dir]}: ${s4.why}${one}` };
 }
 
+/**
+ * Step 1 for a gamma-level zone. Choppy still means no trade. The 4h trend is shown but only warns when it points
+ * the other way: on 18 May he shorted under the HVL three times with "higher time frame in general still bullish",
+ * and on 28 Apr bought the put wall after a 470-point drop. (For Fib zones the trend still decides.)
+ */
+function gammaEnvCheck(leg: Leg, dir: Bias | null, read: string, choppy: string | null, cfg: ArStrategyCfg): Check {
+  const idea = leg.dir === 'up' ? 'long' : 'short';
+  const t = `gamma level ${idea}`;
+  if (choppy) return { state: 'fail', text: `${t}; ${choppy}` };
+  if (dir == null) return { state: 'wait', text: `${t}; not enough 1h/4h candles to read the market yet` };
+  const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
+  if (dir === 'neutral')
+    return cfg.sideways === 'block'
+      ? { state: 'fail', text: `${t}; ${read}: sideways, no trade` }
+      : { state: 'warn', text: `${t}; ${read}: sideways, so a fade of the level only` };
+  if (dir !== legDir) return { state: 'warn', text: `${t}; ${read}: against the trend, which he does take at a gamma level (18 May, 28 Apr)` };
+  return { state: 'pass', text: `${t}; ${read}` };
+}
+
+/** A zone around a gamma level: `band` either side, reached from above (a long idea) or from below (a short one). */
+function makeGammaLeg(l: GammaLevelInfo, strike: number, dir: 'up' | 'down', band: number, i: number, far?: number): Leg {
+  const at: Pivot = { index: i, price: l.price, kind: dir === 'up' ? 'H' : 'L', confirmedAt: i };
+  return {
+    key: `g${strike}|${dir}|${i}`,
+    from: at,
+    to: at,
+    dir,
+    zoneNear: dir === 'up' ? l.price + band : l.price - band,
+    zoneFar: far ?? (dir === 'up' ? l.price - band : l.price + band),
+    farName: far != null && Math.abs(far - (dir === 'up' ? l.price - band : l.price + band)) > 1e-9 ? `${l.name}'s zone (to the next labelled strike)` : `${l.name}'s band`,
+    noun: 'gamma level',
+    level: { name: l.name, price: l.price, strike, kind: l.kind, labels: l.labels },
+    trades: 0,
+    seen: i,
+    target: NaN,
+    insideValue: null,
+    touchIndex: null,
+    extremeIndex: null,
+    flowNoData: false,
+    dead: null,
+    deadAt: null,
+  };
+}
+
+/**
+ * `minVolume` (OUR threshold for his "low participation"): fails a passing environment when the last 30 minutes
+ * traded less than `min` × the usual for that time of day; warns when there are too few earlier days to compare.
+ */
+function volumeCheck(check: Check, rv: RelVolume | null, min: number, t: number, chartSecs: number, tz: string): Check {
+  if (check.state === 'fail' || check.state === 'wait') return check;
+  if (!rv) return { state: 'warn', text: `${check.text} · volume not checked: fewer than 5 earlier days to compare` };
+  const span = `${fmtTime(t + chartSecs - (rv.toMin - rv.fromMin) * 60, tz)}–${fmtTime(t + chartSecs, tz)}`;
+  const read = `volume ${rv.ratio.toFixed(2)}× usual for ${span}`;
+  if (rv.ratio < min)
+    return { state: 'fail', text: `${check.text} · ${read}: low participation (below ${min}×, our threshold), no trade` };
+  return { ...check, text: `${check.text} · ${read}` };
+}
+
 /** `range: 'both'`: name the other live zone too, so the checklist shows every zone being watched. */
 function alsoWatching(check: Check, leg: Leg | null, weekLeg: Leg | null, swingLeg: Leg | null): Check {
   const other = leg === weekLeg ? swingLeg : leg === swingLeg ? weekLeg : null;
@@ -1248,7 +1616,44 @@ function alsoWatching(check: Check, leg: Leg | null, weekLeg: Leg | null, swingL
   return { ...check, text: `${check.text} · also watching the ${what} ${other.dir === 'up' ? 'discount' : 'premium'} zone ${lo.toFixed(2)}–${hi.toFixed(2)}` };
 }
 
+/** The location line for a gamma-level zone (`gamma: 'levels'`). */
+function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Check {
+  const lv = leg.level!;
+  const long = leg.dir === 'up';
+  const idea = long ? 'long' : 'short';
+  const who = long ? 'sellers' : 'buyers';
+  const name = levelName(lv);
+  const when = leg.deadAt != null ? fmtWhen(c.bars[leg.deadAt]!.time, c.tz) : '';
+  const bandText = `${Math.min(leg.zoneNear, leg.zoneFar).toFixed(2)}–${Math.max(leg.zoneNear, leg.zoneFar).toFixed(2)}`;
+  if (leg.dead === 'invalidated') {
+    const text = `price closed through ${name} at ${when} (accepted ${long ? 'below' : 'above'} it): ${idea} idea cancelled`;
+    return { state: leg.deadAt != null && leg.deadAt >= c.sessionStart ? 'fail' : 'wait', text };
+  }
+  if (leg.dead === 'used') return { state: 'wait', text: `${name} has had its ${cfg.legTrades} trades (last at ${when}): waiting for another level` };
+  if (leg.dead) return { state: 'wait', text: `the setup at ${name} ran out of time at ${when}: waiting for another test` };
+  if (leg.touchIndex == null)
+    return { state: 'wait', text: `gamma level ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - lv.price).toFixed(2)} away (band ${bandText})` };
+  const stack = lv.labels.length >= 2 ? `${lv.labels.length} labels on this strike (${lv.labels.join('·')}): a stacked level` : null;
+  return {
+    state: 'pass',
+    text: `price reached ${name} from ${long ? 'above' : 'below'} (${idea} if ${who} fail there)${stack ? `; ${stack}` : ''}`,
+    lines: [
+      { state: 'pass', text: `price reached ${name} from ${long ? 'above' : 'below'} (${idea} if ${who} fail there)` },
+      ...(stack ? [{ state: 'pass' as CheckState, text: stack }] : []),
+    ],
+    detail: `gamma level as the location (band ${bandText}, ${cfg.gammaBand} × ATR: our number); the footprint decides`,
+  };
+}
+
+/** `gamma: 'levels'`: append the nearest gamma level being watched to a Fib zone's location line. */
+const withWatching = (check: Check, c: LegCtx): Check => (c.watching ? { ...check, text: `${check.text} · ${c.watching}` } : check);
+
 function locationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Check {
+  if (leg?.level) return gammaLocationCheck(leg, b, cfg, c);
+  return withWatching(fibLocationCheck(leg, b, cfg, c), c);
+}
+
+function fibLocationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Check {
   if (!leg)
     return {
       state: 'wait',
@@ -1285,10 +1690,11 @@ function locationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx): 
   }
   return {
     state: value.state,
-    text: `price reached the ${side} zone (${idea}); ${value.note} · ${name}`,
+    text: `price reached the ${side} zone (${idea}); ${value.note}${c.stacked ? `; ${c.stacked}` : ''} · ${name}`,
     lines: [
       { state: 'pass', text: `price reached the ${side} zone (${idea})` },
       { state: value.state, text: value.note },
+      ...(c.stacked ? [{ state: 'pass' as CheckState, text: c.stacked }] : []),
     ],
     detail: `Fib drawn on ${name}`,
   };
@@ -1296,6 +1702,8 @@ function locationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx): 
 
 function pathCheck(leg: Leg | null, price: number, day: AvrDay | null, market: ArMarket): Check {
   if (!leg) return { state: 'wait', text: 'no target yet' };
+  if (leg.level && !Number.isFinite(leg.target))
+    return { state: 'fail', text: `no major gamma level beyond ${leg.level.name} to target (${leg.dir === 'up' ? 'above' : 'below'} it): no trade` };
   if (!market.hasAsia) return { state: 'warn', text: 'not checked: Asia-range levels need an overnight session, which NSE does not have' };
   if (!day) return { state: 'warn', text: 'no Asia-range levels for today (needs daily candles)' };
   const up = leg.dir === 'up';

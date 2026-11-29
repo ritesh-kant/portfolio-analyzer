@@ -1,0 +1,216 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+# AR auto paper trader for NIFTY futures (apps/web/ar-trader). One always-on Fargate task
+# per NSE session: EventBridge Scheduler starts it at 09:05 Asia/Kolkata Mon-Fri, it holds ONE
+# Upstox market-data feed connection for the session, paper-trades the AR strategy into
+# MongoDB (ar_auto_* collections) and exits itself after 15:30 IST (or at once on an NSE
+# holiday). Nothing is ever sent to a broker.
+#
+# Same pattern as infrastructure/ecs-scanner.yml (ARM64 Fargate, public subnet with a public
+# IP instead of a NAT gateway, secrets from SSM /portfolio-analyzer/<stage>/*), but a SEPARATE
+# stack: deploying or deleting it never touches the momentum scanner. It reuses the scanner's
+# ECS cluster by name (a cluster costs nothing).
+#
+# NOT DEPLOYED. Deploy (after the image is pushed, see apps/web/ar-trader/README.md):
+#   aws cloudformation deploy --region ap-south-1 --stack-name ar-trader-prod \
+#     --template-file infrastructure/ecs-ar-trader.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides Stage=prod ImageUri=<ecr>/portfolio-analyzer-ar-trader:latest \
+#       SubnetIds=subnet-a,subnet-b SecurityGroupId=sg-xxx
+Description: AR auto paper trader for NIFTY futures - one Fargate task per NSE session (09:05-15:31 IST), paper only.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+  ImageUri:
+    Type: String
+    Description: ECR image built from apps/web/ar-trader/Dockerfile (linux/arm64)
+  ClusterName:
+    Type: String
+    Default: portfolio-analyzer-mt-prod
+    Description: Existing ECS cluster to run in (the momentum scanner's)
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: PUBLIC subnets (the task needs egress to Upstox and Atlas; no NAT gateway)
+  SecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Egress-only is enough (HTTPS/WSS out to Upstox, 27017 out to Atlas)
+  Cpu:
+    Type: String
+    Default: '512'
+  Memory:
+    # 1 GB: parsing Upstox's NSE instrument master at start takes the process to ~300 MB
+    # resident, ~600 MB at peak with the strategy runs; 512 MB would risk an OOM kill.
+    Type: String
+    Default: '1024'
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Leave DISABLED until a manual run-task has exited 0
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: portfolio-analyzer-ar-trader
+      ImageTagMutability: MUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep only the two most recent images",
+                "selection": { "tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 2 },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /ecs/portfolio-analyzer/ar-trader-${Stage}
+      RetentionInDays: 30
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ar-trader-exec-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ssm-secrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # only the two parameters this task reads
+              - Effect: Allow
+                Action: [ssm:GetParameters, ssm:GetParameter]
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/MONGODB_URI
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/UPSTOX_ANALYTICS_TOKEN
+
+  # The process needs no AWS API at run time (Mongo + Upstox only): an empty task role.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ar-trader-task-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ar-trader-${Stage}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref Cpu
+      Memory: !Ref Memory
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: ar-trader
+          Image: !Ref ImageUri
+          Essential: true
+          # ECS sends SIGTERM and waits this long: the trader saves the session and its last heartbeat
+          StopTimeout: 30
+          Environment:
+            - { Name: STAGE, Value: !Ref Stage }
+            - { Name: MONGODB_DB_NAME, Value: portfolio_analyzer }
+            # the container user cannot write under /app; the session copy goes to the task's scratch disk
+            - { Name: AR_LOCAL_DIR, Value: /tmp/ar-trader }
+          Secrets:
+            - Name: MONGODB_URI
+              ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/MONGODB_URI
+            # the year-long read-only market-data token the scanner already uses on Fargate
+            - Name: UPSTOX_ANALYTICS_TOKEN
+              ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/UPSTOX_ANALYTICS_TOKEN
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ar-trader
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ar-trader-scheduler-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: run-task
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # any revision of the family, so a redeploy cannot race the schedule
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/ar-trader-${Stage}:*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: [!GetAtt ExecutionRole.Arn, !GetAtt TaskRole.Arn]
+
+  # EventBridge Scheduler (not a rule) so the cron reads in IST directly. NSE holidays the
+  # in-process list misses are caught by the trader's 09:25 no-data bailout.
+  MorningStart:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ar-trader-start-${Stage}
+      Description: Start the AR auto paper trader at 09:05 IST Mon-Fri; it exits after 15:30 IST.
+      ScheduleExpression: cron(5 9 ? * MON-FRI *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: !Ref ScheduleState
+      Target:
+        Arn: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 600
+        EcsParameters:
+          TaskDefinitionArn: !Ref TaskDefinition
+          LaunchType: FARGATE
+          TaskCount: 1
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              Subnets: !Ref SubnetIds
+              SecurityGroups: [!Ref SecurityGroupId]
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition
+  RunNow:
+    Description: Manual start (smoke test); add --network-configuration with the same subnets / SG and assignPublicIp=ENABLED
+    Value: !Sub >
+      aws ecs run-task --cluster ${ClusterName} --launch-type FARGATE --task-definition ${TaskDefinition}

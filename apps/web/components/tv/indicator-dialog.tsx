@@ -640,7 +640,7 @@ export function ArStrategyFields({
     <>
       <div className="mb-2 text-[12px] leading-snug text-[#787b86]">
         Each candle is checked against his four steps (environment, location, path, confirmation). Confirmation is
-        estimated from candles, or read from the footprint. Times are {market.clock} time
+        read from the footprint, as in his examples. Times are {market.clock} time
         {market.key === 'nse' ? ' (NSE: entries all session, 09:15–15:15)' : ' (entries 09:30–16:00 New York)'}; his own rule was only the first 90 minutes. Results
         are in points before costs.
       </div>
@@ -659,21 +659,9 @@ export function ArStrategyFields({
       {v.entry !== 'close' ? (
         <NumberField label="Order waits (candles)" value={v.entryWait} min={1} onChange={(n) => set({ entryWait: Math.min(20, n) })} />
       ) : null}
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Confirmation
-        <select
-          value={v.confirm}
-          onChange={(e) => set({ confirm: e.target.value as ArStrategyCfg['confirm'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="orderflow">Order flow: absorption, then delta flip (his)</option>
-          <option value="candles">Candles (close beyond the extreme candle, ours)</option>
-        </select>
-      </label>
-      {v.confirm === 'orderflow' ? (
-        <>
+      <>
           <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-            Order-flow rule
+            Confirmation (footprint)
             <select
               value={v.flowRule}
               onChange={(e) => set({ flowRule: e.target.value as ArStrategyCfg['flowRule'] })}
@@ -702,10 +690,10 @@ export function ArStrategyFields({
           )}
           <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
             Reads the footprint: real volume only where ticks were recorded (NSE futures and stocks, blue box); elsewhere it is
-            estimated from 1-minute bars, where the delta mostly repeats the candle&apos;s colour.
+            estimated from 1-minute bars, where the delta mostly repeats the candle&apos;s colour. Confirmation always
+            comes from the footprint, as in his examples; candles without one cannot confirm.
           </div>
-        </>
-      ) : null}
+      </>
       <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
         Breakeven after
         <span className="flex items-center gap-1">
@@ -826,19 +814,65 @@ export function ArStrategyFields({
           <option value="warn">Warn only</option>
         </select>
       </label>
+      <NumberField
+        label="Low volume below (× usual, 0 = off)"
+        value={v.minVolume}
+        min={0}
+        step={0.1}
+        onChange={(n) => set({ minVolume: Math.min(3, n) })}
+      />
+      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+        His &quot;low participation&quot;: no trade when the last 30 minutes traded less than this × the usual volume
+        for that time of day (median of the previous 20 days). The number is ours; he gives none. NSE futures compare
+        only with days since the previous expiry, so it warns &quot;not checked&quot; for the first 5 days of a contract.
+      </div>
       {v.envRule === 'structure' ? (
         <>
+          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+            Choppy read
+            <select
+              value={v.chopRule}
+              onChange={(e) => set({ chopRule: e.target.value as ArStrategyCfg['chopRule'] })}
+              className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+            >
+              <option value="hour">Last hour vs usual</option>
+              <option value="day">Last day&apos;s range (older)</option>
+            </select>
+          </label>
           <NumberField
-            label="Choppy below (× a normal day's range)"
+            label={v.chopRule === 'hour' ? 'Choppy: range below (× usual for the hour)' : "Choppy below (× a normal day's range)"}
             value={v.compress}
             min={0}
             step={0.05}
             onChange={(n) => set({ compress: Math.min(1.5, n) })}
           />
+          {v.chopRule === 'hour' ? (
+            <NumberField
+              label="Choppy: and volume below (× usual, 0 = range alone)"
+              value={v.chopVolume}
+              min={0}
+              step={0.1}
+              onChange={(n) => set({ chopVolume: Math.min(3, n) })}
+            />
+          ) : null}
+          <Check
+            label="A close past a 4h swing holds until a new swing forms"
+            checked={v.breakHolds}
+            onChange={(on) => set({ breakHolds: on })}
+          />
+          <NumberField
+            label="Equal highs / lows within (× ATR, 0 = off)"
+            value={v.equalSwings}
+            min={0}
+            step={0.05}
+            onChange={(n) => set({ equalSwings: Math.min(2, n) })}
+          />
           <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
             Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
-            down; overlapping swings = sideways (warn: a fade of the range&apos;s edge). Choppy = the last trading
-            day&apos;s range is small next to a normal day&apos;s: no trade. The 1h is shown but does not decide.
+            down; overlapping swings = sideways (warn: a fade of the range&apos;s edge). Highs or lows closer than the
+            &quot;equal&quot; setting are not a step, so they read sideways. Choppy = the last hour&apos;s range and
+            volume are both small next to the usual for that hour of the day (median of the previous 20 days): no
+            trade. These numbers are ours; he gives none. The 1h is shown but does not decide.
           </div>
         </>
       ) : (
@@ -881,21 +915,53 @@ export function ArStrategyFields({
         </div>
       ) : null}
       <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Gamma
+        Gamma read from
         <select
-          value={v.gamma}
-          onChange={(e) => set({ gamma: e.target.value as ArStrategyCfg['gamma'] })}
+          value={v.gammaScope}
+          onChange={(e) => set({ gammaScope: e.target.value as ArStrategyCfg['gammaScope'] })}
           className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
         >
-          <option value="off">Label trades only</option>
-          <option value="targets">Positive gamma: take profit at the first level</option>
+          <option value="nearest">Nearest expiry (his screen: 0 DTE)</option>
+          <option value="all">Every expiry recorded</option>
         </select>
       </label>
+      {v.gammaBand != null ? (
+        <NumberField
+          label="Gamma level band (× ATR 14, ours)"
+          value={v.gammaBand}
+          min={0.1}
+          step={0.1}
+          onChange={(n) => set({ gammaBand: Math.min(3, n) })}
+        />
+      ) : null}
+      {v.gammaFresh != null ? (
+        <>
+          <NumberField
+            label="Gamma snapshot max age (minutes, ours)"
+            value={v.gammaFresh}
+            min={5}
+            step={5}
+            onChange={(n) => set({ gammaFresh: Math.min(600, Math.round(n)) })}
+          />
+          <NumberField
+            label="Stacked strike: labels needed"
+            value={v.gammaStack}
+            min={2}
+            step={1}
+            onChange={(n) => set({ gammaStack: Math.min(8, Math.round(n)) })}
+          />
+        </>
+      ) : null}
       <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        Uses recorded gamma snapshots (<code>pnpm bt:gex</code>, QQQ options scaled to NQ): each candle sees the newest
-        one read before it closed. Above the gamma flip is positive gamma, where he takes profit quickly; this moves the
-        target to the first flip or wall before the leg&apos;s end (our rule). Recording started 2026-11-14, so older
-        candles have no regime.
+        Uses recorded gamma snapshots (<code>pnpm bt:gex</code>; QQQ options scaled to NQ, NIFTY index options scaled to
+        the future): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
+        live trades):</b> gamma never triggers an entry. The target is the next gamma level: in positive gamma the first
+        level on the way (take profit quickly, and breakeven comes at half the usual distance: our number), in negative
+        gamma the first major one (gamma flip, C1, P1, a stacked strike). <b>Levels as locations:</b> the gamma flip,
+        C1, P1 and stacked strikes are places to trade on their own: a short if buyers fail there coming from below, a
+        long if sellers fail coming from above, confirmed by the footprint, cancelled by a close through the band,
+        target the next major level. The band, the snapshot age and which levels count in which regime are ours.
+        Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
       </div>
       {time('Trade window from', v.windowStart, 'windowStart')}
       {time('Trade window to', v.windowEnd, 'windowEnd')}

@@ -99,18 +99,27 @@ export interface TvEmbed {
 }
 
 const paneKey = (key: string, pane: number) => (pane > 0 ? `${key}:p${pane}` : key);
-/** True when a live merge changed nothing (same length, same last bar), so the old array can be kept and nothing rebuilds. */
-function sameTail(cur: Bar[], merged: Bar[]): boolean {
-  const a = merged[merged.length - 1];
-  const b = cur[cur.length - 1];
-  return (
-    merged.length === cur.length &&
-    a?.time === b?.time &&
-    a?.close === b?.close &&
-    a?.high === b?.high &&
-    a?.low === b?.low &&
-    a?.volume === b?.volume
-  );
+/**
+ * True when a live merge changed nothing, so the old array can be kept and nothing downstream rebuilds (footprints,
+ * indicators, the AR strategy). Compares the same length and every bar of the last `n` (the poll's own window, so a
+ * correction to an earlier candle in it is not dropped).
+ */
+function sameTail(cur: Bar[], merged: Bar[], n = 1): boolean {
+  if (merged.length !== cur.length) return false;
+  for (let k = 1; k <= Math.min(n, merged.length); k++) {
+    const a = merged[merged.length - k]!;
+    const b = cur[cur.length - k]!;
+    if (
+      a.time !== b.time ||
+      a.open !== b.open ||
+      a.close !== b.close ||
+      a.high !== b.high ||
+      a.low !== b.low ||
+      a.volume !== b.volume
+    )
+      return false;
+  }
+  return true;
 }
 /** Saved chart window. Pinned = candle times at both edges; live = width and right padding in bars, so the chart keeps following the newest candle. */
 type SavedView = { from: number; to: number } | { live: true; span: number; pad: number };
@@ -203,9 +212,12 @@ import {
   structureLabels,
   swings,
   arMarket,
+  nseFrontMonthSince,
 } from '../../lib/tv/ar';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, runArStrategy } from '../../lib/tv/ar-strategy';
-import type { GammaSnap } from '../../lib/tv/gamma-history';
+import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
+import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
+import { type GammaScope, type GammaSnap, gammaLevelInfo } from '../../lib/tv/gamma-history';
 import { stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
@@ -225,7 +237,9 @@ import {
   type OrderRequest,
   type TradingPrefs,
 } from './paper-panel';
-import { PaperOverlay, type QuickOrder } from './paper-overlay';
+import { ArAutoLevels, PaperOverlay, type QuickOrder } from './paper-overlay';
+import { useArAuto, useArAutoSettingsSync } from './use-ar-auto';
+import { arAutoStatusLine } from '../../lib/tv/ar-auto';
 import { BrokerPanel } from './broker-panel';
 import { TradeDialog } from './trade-dialog';
 import {
@@ -1149,6 +1163,43 @@ export function TvChart({
       });
   }, [ready, symbol, tfId, chartType, indicators, fp, newsOn, sessionsOn]);
 
+  // AR Strategy settings are shared by every chart (lib/tv/ar-shared.ts), except the per-market ones (trade window,
+  // flat time, breakeven…). A chart that gains the strategy (on load or when added) takes the shared settings; after
+  // that, a change on this chart is published and a change on any other chart is followed.
+  const arSeen = useRef(false);
+  useEffect(() => {
+    if (!ready) return;
+    const ind = indicators.find((i) => i.type === 'arstrat');
+    if (!ind) {
+      arSeen.current = false;
+      return;
+    }
+    const shared = readShared();
+    if (!arSeen.current) {
+      arSeen.current = true;
+      if (shared && !sameCfg(sharedPart(ind.arStrat), shared)) {
+        setIndicators((list) => list.map((i) => (i.type === 'arstrat' ? { ...i, arStrat: withShared(i.arStrat, shared) } : i)));
+        return;
+      }
+    }
+    if (!shared || !sameCfg(sharedPart(ind.arStrat), shared)) writeShared(ind.arStrat ?? {});
+  }, [ready, indicators]);
+  useEffect(
+    () =>
+      onShared((shared) =>
+        setIndicators((list) => {
+          let changed = false;
+          const next = list.map((i) => {
+            if (i.type !== 'arstrat' || sameCfg(sharedPart(i.arStrat), shared)) return i;
+            changed = true;
+            return { ...i, arStrat: withShared(i.arStrat, shared) };
+          });
+          return changed ? next : list;
+        }),
+      ),
+    [],
+  );
+
   // Multi-chart layout: panes tell each other about symbol / interval changes (the flags are the layout menu's).
   const chanRef = useRef<BroadcastChannel | null>(null);
   const goToTimeRef = useRef<(t: number, sym: string) => void>(() => {});
@@ -1414,9 +1465,12 @@ export function TvChart({
     const now = Math.floor(Date.now() / 1000);
     const yahoo = () => {
       const week = 7 * 86400;
+      // older windows on whole hours, so reloading asks for the same (finished) windows and the server's cache
+      // answers them; the newest one still runs to now
+      const hour = Math.floor(now / 3600) * 3600;
       const windows = Promise.allSettled(
         [0, 1, 2, 3].map((k) =>
-          fetchWindow(symbol, '1m', now - week * (k + 1), now - week * k, ctl.signal, wantPrepost),
+          fetchWindow(symbol, '1m', hour - week * (k + 1), k === 0 ? now : hour - week * k, ctl.signal, wantPrepost),
         ),
       );
       // 5-minute bars reach 60 days: they carry the delta for candles older than the 1-minute bars (panel only)
@@ -1439,7 +1493,35 @@ export function TvChart({
         });
       });
     };
-    if (!nse) {
+    // NSE futures: Upstox has the contract's 1-minute bars from its listing (~3 months before expiry), but the bars
+    // route takes at most 8 days per request. Walk back a week at a time (4 at once) up to the view's depth, and stop
+    // at the first empty week older than one with bars: the contract had not started trading yet.
+    const futures = async () => {
+      const week = 7 * 86400;
+      const weeks = Math.ceil(deltaDays / 7);
+      const byTime = new Map<number, Bar>();
+      let next = 0;
+      let start = weeks; // the oldest week with bars before an empty one (no older week is asked for)
+      const worker = async () => {
+        while (next < Math.min(weeks, start) && !ctl.signal.aborted) {
+          const k = next++;
+          try {
+            const got = await fetchWindow(symbol, '1m', now - week * (k + 1), now - week * k, ctl.signal);
+            for (const b of got) byTime.set(b.time, b);
+            if (!got.length && k > 0) start = Math.min(start, k);
+          } catch {
+            // a failed week leaves a gap; the footprint is simply missing there
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (ctl.signal.aborted) return;
+      if (!byTime.size) return yahoo();
+      setDeltaSub({ symbol, bars: [...byTime.values()].sort((a, b) => a.time - b.time), bars5: [] });
+    };
+    if (/\.NFO$/i.test(symbol) || /1!$/.test(symbol)) {
+      void futures();
+    } else if (!nse) {
       yahoo();
     } else {
       fetchUpstox(symbol, '1m', now - deltaDays * 86400, now, ctl.signal)
@@ -1517,19 +1599,24 @@ export function TvChart({
             if (!cur.key.startsWith(`${symbol}|`)) return cur;
             const merged = mergeBars(cur.bars, res.bars);
             // Nothing new: keep the same array so no indicator or series is rebuilt.
-            return sameTail(cur.bars, merged) ? cur : { key: cur.key, bars: merged };
+            return sameTail(cur.bars, merged, res.bars.length + 1) ? cur : { key: cur.key, bars: merged };
           });
           // The 1-minute bars under the volume profiles / footprint go stale otherwise: new volume would not reach them.
           if (tf.intraday && tf.source !== '1m' && (fineOn || deltaActive)) {
             const fineRes = await fetchBars(symbol, '1m', '1d', undefined, wantPrepost);
             if (stopped) return;
-            setSubRaw((cur) => (cur.length ? mergeBars(cur, fineRes.bars) : cur));
+            setSubRaw((cur) => {
+              if (!cur.length) return cur;
+              const merged = mergeBars(cur, fineRes.bars);
+              // same array when nothing changed: a new one re-ran the footprints and the AR strategy every poll
+              return sameTail(cur, merged, fineRes.bars.length + 1) ? cur : merged;
+            });
             // With CVD, the delta panel or stacked imbalances on, the footprint reads the ~4-week 1-minute bars
             // instead (see subBars); they were fetched once, so new candles had no footprint until a reload.
             setDeltaSub((cur) => {
               if (cur.symbol !== symbol || !cur.bars.length) return cur;
               const merged = mergeBars(cur.bars, fineRes.bars);
-              return sameTail(cur.bars, merged) ? cur : { ...cur, bars: merged };
+              return sameTail(cur.bars, merged, fineRes.bars.length + 1) ? cur : { ...cur, bars: merged };
             });
           }
         } catch {
@@ -1574,17 +1661,33 @@ export function TvChart({
   }, [ready, arAvrCfg, arStratCfg, symbol, arDaily.symbol, fetchBars]);
   // Recorded gamma snapshots (`pnpm bt:gex`): the AR strategy's gamma regime on past candles (phase 5).
   const [arGamma, setArGamma] = useState<{ symbol: string; snaps: GammaSnap[] }>({ symbol: '', snaps: [] });
+  // Gamma snapshots: read when the strategy is switched on or the symbol changes, then every 5 minutes, because gamma
+  // levels are trade locations and targets and only a fresh snapshot counts. State changes only when a snapshot is new.
+  const arStratOn = !!arStratCfg;
   useEffect(() => {
-    if (!ready || !arStratCfg || arGamma.symbol === symbol) return;
+    if (!ready || !arStratOn) return;
     const ctl = new AbortController();
-    fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(symbol)}`, { signal: ctl.signal })
-      .then((r) => r.json() as Promise<{ snaps: GammaSnap[] }>)
-      .then((res) => setArGamma({ symbol, snaps: res.snaps ?? [] }))
-      .catch(() => {
-        if (!ctl.signal.aborted) setArGamma({ symbol, snaps: [] });
-      });
-    return () => ctl.abort();
-  }, [ready, arStratCfg, symbol, arGamma.symbol]);
+    const load = () =>
+      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(symbol)}`, { signal: ctl.signal })
+        .then((r) => r.json() as Promise<{ snaps: GammaSnap[] }>)
+        .then((res) => {
+          const snaps = res.snaps ?? [];
+          setArGamma((cur) =>
+            cur.symbol === symbol && cur.snaps.length === snaps.length && cur.snaps[cur.snaps.length - 1]?.asOf === snaps[snaps.length - 1]?.asOf
+              ? cur
+              : { symbol, snaps },
+          );
+        })
+        .catch(() => {
+          if (!ctl.signal.aborted) setArGamma((cur) => (cur.symbol === symbol ? cur : { symbol, snaps: [] }));
+        });
+    void load();
+    const timer = setInterval(load, 5 * 60_000);
+    return () => {
+      clearInterval(timer);
+      ctl.abort();
+    };
+  }, [ready, arStratOn, symbol]);
   const arState = useMemo(() => {
     if (!arAny || !tf.intraday || bars.length < 2) return null;
     const needSessions = !!(arSessCfg || arAvrCfg || arStratCfg);
@@ -1606,6 +1709,9 @@ export function TvChart({
         : [];
     const stacks = covered.some(Boolean) ? { zones: stackZones, covered } : undefined;
     const gammaSnaps = arGamma.symbol === symbol && arGamma.snaps.length ? arGamma.snaps : undefined;
+    // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
+    const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
+    const volumeSince = expiry ? nseFrontMonthSince(expiry) : null;
     const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
       runArStrategy(bars, {
         timeZone,
@@ -1616,9 +1722,22 @@ export function TvChart({
         stacks,
         footprints: covered.length ? footprints : undefined,
         gamma: gammaSnaps,
+        volumeSince: volumeSince ?? undefined,
         cfg,
       });
-    const strat = arStratCfg ? runStrat(arStratCfg.arStrat) : null;
+    // gamma is fixed ('levels', "as he trades it") since 2026-11-29: a saved `gamma` is ignored
+    const stratCfg = arStratCfg ? dropGamma(arStratCfg.arStrat) : undefined;
+    const strat = arStratCfg ? runStrat(stratCfg) : null;
+    // What gamma changes: the same candles run with gamma the other way (off ↔ levels), trade by trade. Only when
+    // snapshots exist; without them the two runs are the same.
+    const gammaMode = AR_STRATEGY_DEFAULTS.gamma;
+    const gammaOther = strat && gammaSnaps ? runStrat({ ...stratCfg, gamma: 'off' }) : null;
+    const gammaEffect =
+      strat && gammaOther
+        ? gammaMode === 'off'
+          ? gammaDiff(gammaOther.trades, strat.trades)
+          : gammaDiff(strat.trades, gammaOther.trades)
+        : null;
     const structMult = arStructCfg?.mult ?? 2;
     const fibMult = arFibCfg?.mult ?? 2;
     const dpd = arDpdCfg ? dpdOf(arDpdCfg) : null;
@@ -1683,11 +1802,13 @@ export function TvChart({
           }
         : null,
       strat,
-      confirm: arStratCfg?.arStrat?.confirm ?? AR_STRATEGY_DEFAULTS.confirm,
       /** Gamma snapshots on file and the regime at the latest candle (null without one that covers it). */
       gamma: arStratCfg
         ? { snapshots: gammaSnaps?.length ?? 0, read: strat?.reads[strat.reads.length - 1]?.gamma ?? null }
         : null,
+      /** Gamma's mode and what it changes compared with the other mode (null without snapshots). */
+      gammaMode: arStratCfg ? gammaMode : null,
+      gammaEffect,
       /** The Strategy Tester's Compare: the same candles and levels, other settings. */
       runStrat,
     };
@@ -1710,6 +1831,7 @@ export function TvChart({
     arDaily,
     arGamma,
     symbol,
+    meta?.name,
     replayEnd,
   ]);
 
@@ -2152,6 +2274,43 @@ export function TvChart({
     });
     gexLinesRef.current = { series: main.series, lines };
   }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn]);
+
+  // A clicked AR trade's gamma: the levels of the snapshot the strategy read at that trade's confirmation (not today's),
+  // as price lines, until cleared or another trade is clicked. Dotted when it was too old for the strategy's levels.
+  const [arGammaPin, setArGammaPin] = useState<{ symbol: string; asOf: number; scope: GammaScope; fresh: boolean; close: number } | null>(null);
+  const arGammaPinSnap =
+    arGammaPin && arGammaPin.symbol === symbol && arGamma.symbol === symbol
+      ? (arGamma.snaps.find((g) => g.asOf === arGammaPin.asOf) ?? null)
+      : null;
+  const arGammaStack = arStratCfg?.arStrat?.gammaStack ?? AR_STRATEGY_DEFAULTS.gammaStack;
+  const arGammaLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(null);
+  useEffect(() => {
+    const old = arGammaLinesRef.current;
+    if (old) {
+      try {
+        for (const l of old.lines) old.series.removePriceLine(l);
+      } catch {
+        /* series already removed */
+      }
+      arGammaLinesRef.current = null;
+    }
+    const main = mainRef.current;
+    if (!main || !arGammaPin || !arGammaPinSnap) return;
+    const color = { flip: '#ffb74d', wall: '', wall2: '', stack: '#b388ff', 'gamma wall': '#7e57c2' } as const;
+    const lines = gammaLevelInfo(arGammaPinSnap, arGammaPin.scope, arGammaStack).map((l) => {
+      const major = l.kind === 'flip' || l.kind === 'wall' || l.kind === 'stack';
+      const c = color[l.kind] || (l.name.startsWith('C') ? UP : DOWN);
+      return main.series.createPriceLine({
+        price: l.price,
+        color: c,
+        lineWidth: (major ? 2 : 1) as LineWidth,
+        lineStyle: arGammaPin.fresh ? (major ? LineStyle.Solid : LineStyle.Dashed) : LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `γ ${l.name}`,
+      });
+    });
+    arGammaLinesRef.current = { series: main.series, lines };
+  }, [arGammaPin, arGammaPinSnap, arGammaStack, chartType, fp.on]);
 
   // Net GEX by strike, as a histogram on the right edge (all expiries in the window).
   const gexProfileOn = gexCfg?.gexProfile !== false;
@@ -2856,8 +3015,19 @@ export function TvChart({
           coverage?: number | null;
           days?: string[];
         };
-        if (!dead)
-          setBtTape({ trades: j.trades ?? [], coverage: j.coverage ?? null, days: j.days ?? [] });
+        if (dead) return;
+        const trades = j.trades ?? [];
+        const coverage = j.coverage ?? null;
+        const days = j.days ?? [];
+        // nothing new on the tape: keep the same object so the bubbles are not rebuilt every 5 s
+        setBtTape((cur) =>
+          cur.trades.length === trades.length &&
+          JSON.stringify(cur.trades[cur.trades.length - 1]) === JSON.stringify(trades[trades.length - 1]) &&
+          cur.coverage === coverage &&
+          cur.days.join() === days.join()
+            ? cur
+            : { trades, coverage, days },
+        );
       } catch {
         /* the tape is optional; the chart works without it */
       }
@@ -4516,6 +4686,17 @@ export function TvChart({
     save('tv:paperPrefs', next);
   }, []);
   const getMainSeries = useCallback(() => mainRef.current?.series ?? null, []);
+  // The AR auto paper trader (ar-trader/, NIFTY front-month future): polled while the AR Strategy or the paper panel
+  // is on; this chart's AR Strategy settings are posted for it (the per-market ones only from an NSE chart).
+  const arAuto = useArAuto(ready && (!!arStratCfg || paperOpen));
+  useArAutoSettingsSync(arStratCfg ? (arStratCfg.arStrat ?? {}) : null, timeZone === 'Asia/Kolkata', ready && !!arStratCfg);
+  const arAutoContract = arAuto.data?.heartbeat?.contract?.symbol ?? null;
+  const arAutoHere = /^NIFTY1!(\.NFO)?$/i.test(symbol) || (arAutoContract != null && symbol.toUpperCase() === arAutoContract);
+  // a replayed session's prices are not today's: its open P&L uses the replay's own last price
+  const arAutoPrice = arAuto.data?.account === 'live' ? (arAutoHere ? lastPrice : null) : (arAuto.data?.heartbeat?.lastPrice ?? null);
+  const arAutoLive = arAutoHere
+    ? (arAuto.data?.trades ?? []).filter((t) => t.status === 'open' || t.status === 'working')
+    : [];
   const quickOrder = useCallback(
     (o: QuickOrder): string | null =>
       placeOrder({ side: o.side, type: o.type, qty: Number(paperQty), price: o.price }),
@@ -4782,6 +4963,9 @@ export function TvChart({
             {portals}
             {/* the on-chart "+" / right-click menu works whether or not the paper panel is open */}
             <>
+              {prefs.showPositions && !replayActive ? (
+                <ArAutoLevels chartRef={chartRef} getSeries={getMainSeries} decimals={decimals} last={arAutoPrice} trades={arAutoLive} />
+              ) : null}
               <PaperOverlay
                 chartRef={chartRef}
                 getSeries={getMainSeries}
@@ -5342,6 +5526,7 @@ export function TvChart({
                   prefs={prefs}
                   onPrefs={updatePrefs}
                   onHotkeys={() => setHotkeyDlg(true)}
+                  arAuto={{ data: arAuto.data, price: arAutoPrice }}
                 />
               ) : null}
               <BottomBar
@@ -5401,6 +5586,45 @@ export function TvChart({
                 displayTz={displayTz}
                 onFocusTrade={setArFocus}
                 onGoTo={goToBar}
+                chartSecs={tf.secs}
+                onTradeGamma={(t) =>
+                  setArGammaPin(
+                    t.gamma
+                      ? { symbol, asOf: t.gamma.asOf, scope: t.gamma.scope, fresh: t.gamma.fresh, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs }
+                      : null,
+                  )
+                }
+                gammaPin={
+                  arGammaPin && arGammaPinSnap
+                    ? {
+                        stale: !arGammaPin.fresh,
+                        text: (() => {
+                          const read = wallClock(arGammaPin.asOf, displayTz);
+                          const d = new Date(read * 1000).toISOString();
+                          const age = Math.max(0, Math.round((arGammaPin.close - arGammaPin.asOf) / 60));
+                          return `Chart shows gamma read ${d.slice(5, 10)} ${d.slice(11, 16)} (${age >= 120 ? `${Math.round(age / 60)} h` : `${age} min`} before that trade’s confirmation${arGammaPin.fresh ? '' : ', older than 60 min'}${arGammaPin.scope === 'nearest' ? ', nearest expiry' : ''})`;
+                        })(),
+                        onClear: () => setArGammaPin(null),
+                      }
+                    : null
+                }
+                minVolume={arStratCfg ? (arStratCfg.arStrat?.minVolume ?? AR_STRATEGY_DEFAULTS.minVolume) : null}
+                onMinVolume={(n) =>
+                  setIndicators((list) =>
+                    list.map((i) => (i.type === 'arstrat' ? { ...i, arStrat: { ...i.arStrat, minVolume: n } } : i)),
+                  )
+                }
+                auto={
+                  arStratCfg
+                    ? {
+                        ...arAutoStatusLine(arAuto.data, Date.now()),
+                        enabled: arAuto.data?.available ? arAuto.data.control.enabled : null,
+                        onToggle: (v) => {
+                          void arAuto.setEnabled(v);
+                        },
+                      }
+                    : undefined
+                }
               />
             ) : null}
             <div className={compact ? 'contents' : 'flex min-h-0 shrink-0 flex-col'}>

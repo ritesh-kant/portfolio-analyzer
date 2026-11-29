@@ -1,0 +1,9 @@
+{
+  "name": "ar-trader",
+  "private": true,
+  "type": "module",
+  "description": "The AR auto paper trader's container (apps/web/ar-trader/Dockerfile): only the MongoDB driver is installed.",
+  "dependencies": {
+    "mongodb": "^6.20.0"
+  }
+}

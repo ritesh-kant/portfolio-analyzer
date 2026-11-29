@@ -113,22 +113,29 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   allowWarnings: 'Take warned setups',
   requireOutsideValue: 'Zone outside value',
   requireStack: 'Fill in a stacked-imbalance zone',
-  confirm: 'Confirmation',
   absorbVol: 'Absorption volume ×',
   flipShare: 'Delta flip share',
   flowRule: 'Order-flow rule',
   absorbAt: 'Absorption candle',
   zone: 'Zone',
   gamma: 'Gamma',
+  gammaScope: 'Gamma read from',
+  gammaBand: 'Gamma level band (× ATR)',
+  gammaFresh: 'Gamma snapshot max age (min)',
+  gammaStack: 'Stacked strike labels',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
   sessionLegs: "Swings start in today's session",
   trendRule: '1h trend rule',
-  candleRule: 'Candle confirmation',
   legRule: 'Intraday leg',
   envRule: 'Market read',
-  compress: 'Choppy below (× normal day range)',
+  chopRule: 'Choppy read',
+  compress: 'Choppy below (× usual range)',
+  chopVolume: 'Choppy also needs volume below (× usual)',
+  breakHolds: 'A 4h break holds until a new swing',
+  equalSwings: 'Equal highs / lows within (× ATR)',
+  minVolume: 'Low volume below (× usual for the time)',
   sideways: 'Sideways market',
   sidewaysWhen: 'Sideways means',
   range: 'Range',
@@ -339,11 +346,9 @@ export function StrategyTesterPanel(p: Props) {
           ) : null}
           <span className="text-[#ffb74d]">
             exploratory: confirmation is estimated from{' '}
-            {p.cfg?.arStrat?.confirm === 'orderflow'
-              ? p.result?.trades.some((t) => t.flow?.source === 'ticks')
-                ? 'a footprint (recorded ticks on some trades, 1-minute bars elsewhere)'
-                : 'a footprint built from 1-minute bars'
-              : 'candles'}
+            {p.result?.trades.some((t) => t.flow?.source === 'ticks')
+              ? 'a footprint (recorded ticks on some trades, 1-minute bars elsewhere)'
+              : 'a footprint built from 1-minute bars'}
             , and nothing here is a pre-registered test
           </span>
         </div>
@@ -587,10 +592,10 @@ function TradesTable({
               title={
                 t.flow
                   ? `Absorption ${t.flow.volRatio.toFixed(1)}× usual volume, delta flip ${Math.round(t.flow.flipShare * 100)}% of volume, from ${t.flow.source === 'ticks' ? 'recorded ticks' : 'a footprint estimated from 1-minute bars'}`
-                  : 'Candle close beyond the extreme candle (estimated)'
+                  : 'Order flow'
               }
             >
-              {t.flow ? `order flow${t.flow.source === 'ticks' ? '' : ' (est.)'}` : 'candles'}
+              {`order flow${t.flow && t.flow.source !== 'ticks' ? ' (est.)' : ''}`}
               {t.entryRule === 'lvn' ? ' · LVN' : ''}
             </td>
             <td
@@ -598,15 +603,21 @@ function TradesTable({
               style={{ color: t.gamma ? (t.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}
               title={
                 t.gamma
-                  ? `${t.gamma.regime === 'positive' ? 'Positive' : 'Negative'} gamma: ${
+                  ? `${(t.gamma.zone ?? t.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(t.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
                       t.gamma.flip != null ? `price ${t.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${px(t.gamma.flip)}` : 'no flip in range, net GEX sign'
-                    }. Snapshot ${when(wallClock(t.gamma.asOf, displayTz))}.${
-                      t.gamma.level ? ` Target moved from the leg's end ${px(t.gamma.legTarget)} to ${t.gamma.level}.` : ''
+                    }${t.gamma.scope === 'nearest' ? ' (nearest expiry)' : ''}. Snapshot ${when(wallClock(t.gamma.asOf, displayTz))}${
+                      t.gamma.fresh === false ? ' (too old for levels)' : ''
+                    }.${t.gamma.at ? ` Taken at the gamma level ${t.gamma.at}.` : ''}${
+                      t.gamma.level
+                        ? t.gamma.at
+                          ? ` Target: ${t.gamma.level}.`
+                          : ` Target moved from the leg's end ${px(t.gamma.legTarget)} to ${t.gamma.level}.`
+                        : ''
                     }`
                   : 'No gamma snapshot covers this trade (recording started 2026-11-14)'
               }
             >
-              {t.gamma ? `${t.gamma.regime === 'positive' ? '+' : '−'}${t.gamma.level ? ` · ${t.gamma.level}` : ''}` : '–'}
+              {t.gamma ? `${t.gamma.regime === 'positive' ? '+' : '−'}${t.gamma.at ? ` @${t.gamma.at}` : ''}${t.gamma.level ? ` → ${t.gamma.level}` : ''}` : '–'}
             </td>
             <td className={`${td} max-w-[280px] truncate text-[#787b86]`} title={t.warnings.join('\n')}>
               {t.warnings.length ? t.warnings.map((w) => w.split(':')[0]).join(', ') : ''}

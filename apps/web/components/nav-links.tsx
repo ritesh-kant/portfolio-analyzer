@@ -9,6 +9,7 @@ const LINKS = [
   { href: '/signals', label: 'Signals' },
   { href: '/trading', label: 'Trading' },
   { href: '/momentum', label: 'Momentum' },
+  { href: '/ar-auto', label: 'AR auto' },
   { href: '/chart', label: 'Chart' },
   { href: '/screener', label: 'Screener' },
   { href: '/options', label: 'Options' },

@@ -18,6 +18,8 @@ import {
   type PaperState,
   type Side,
 } from '../../lib/tv/paper';
+import type { ArAutoResponse } from '../../lib/tv/ar-auto';
+import { ArAutoAccount } from './ar-auto-account';
 
 const GREEN = '#089981';
 const RED = '#f23645';
@@ -508,6 +510,7 @@ export function PaperPanel({
   prefs,
   onPrefs,
   onHotkeys,
+  arAuto,
 }: {
   state: PaperState;
   symbol: string;
@@ -529,8 +532,25 @@ export function PaperPanel({
   prefs: TradingPrefs;
   onPrefs: (p: TradingPrefs) => void;
   onHotkeys?: () => void;
+  /** The AR auto trader's account (ar-trader/): shown instead of the manual one when picked in the switcher. */
+  arAuto?: { data: ArAutoResponse | null; price: number | null };
 }) {
   const [tab, setTab] = useState<Tab>('positions');
+  const [acct, setAcctState] = useState<'manual' | 'ar'>(() => {
+    try {
+      return localStorage.getItem('tv:paperAcct') === 'ar' ? 'ar' : 'manual';
+    } catch {
+      return 'manual';
+    }
+  });
+  const setAcct = (v: 'manual' | 'ar') => {
+    setAcctState(v);
+    try {
+      localStorage.setItem('tv:paperAcct', v);
+    } catch {
+      /* private window */
+    }
+  };
   const [filter, setFilter] = useState<'all' | 'working' | 'filled' | 'cancelled' | 'rejected'>(
     'all',
   );
@@ -645,12 +665,36 @@ export function PaperPanel({
     </div>
   );
 
+  // Manual paper account (this browser) or the AR auto trader's (server side, read-only)
+  const switcher = arAuto ? (
+    <div className="ml-2 mr-1 flex overflow-hidden rounded border border-[#363a45] text-[11px] font-semibold">
+      {(
+        [
+          ['manual', 'Manual'],
+          ['ar', 'AR auto'],
+        ] as const
+      ).map(([k, label]) => (
+        <button
+          key={k}
+          type="button"
+          onClick={() => setAcct(k)}
+          title={k === 'ar' ? 'The AR auto paper trader (NIFTY futures), kept by the always-on service' : 'Your manual paper account'}
+          className={`px-2 py-1 ${acct === k ? 'bg-[#2962ff] text-white' : 'text-[#b2b5be] hover:text-white'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  if (arAuto && acct === 'ar') return <ArAutoAccount r={arAuto.data} price={arAuto.price} switcher={switcher} onClose={onClose} />;
+
   return (
     <div
       className="flex h-[240px] shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
       data-tv-ui
     >
       <div className="scrollbar-none flex shrink-0 items-center overflow-x-auto border-b border-[#2a2e39] [&>*]:shrink-0">
+        {switcher}
         {tabBtn('positions', 'Positions', positions.length)}
         {tabBtn('orders', 'Orders', state.orders.length)}
         {tabBtn('history', 'History', state.history.length)}

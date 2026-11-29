@@ -653,6 +653,12 @@ export default function MomentumPage() {
               Watchlist →
             </Link>
             <Link
+              href="/ar-auto"
+              className="inline-block rounded-full border border-black/10 px-3 py-1.5 text-xs font-semibold hover:bg-black/5"
+            >
+              AR auto trades →
+            </Link>
+            <Link
               href="/momentum/us"
               className="inline-block rounded-full border border-black/10 px-3 py-1.5 text-xs font-semibold hover:bg-black/5"
             >

@@ -291,6 +291,78 @@ Beyond the far side of the absorption / the swing extreme ("stop at the lows", "
 - **Risk rules** `[S 4:00–4:22, keyword scan]`: a hard daily loss limit, trade limits, cut size after emotional
   escalation. No numbers given.
 
+## Gamma in his decisions: frame-by-frame (re-read 2026-11-28)
+
+Transcript (2:08–2:46, 3:29–3:50) re-read in full, and ~20 frames read at 1080p, zoomed where numbers mattered.
+
+**What his gamma screen shows `[V 2:31–2:33, 3:31, 3:44]`.** TanukiTrade "GEX Live":
+- **Source:** QQQ options, converted to NQ prices.
+- **Expiry:** the **0 DTE expiry is selected** in every frame; the HVL label reads "0DTE (05/18)".
+- **Levels:** C1…C6 (call walls), P1…P6 (put walls), HVL (the flip), and **cTrans / pTrans**, the edges of a transition band either side of the HVL.
+- **Four zones, not two:**
+
+  | Zone | Where price is |
+  |---|---|
+  | positive gamma | above cTrans |
+  | positive transition | HVL → cTrans |
+  | negative transition | pTrans → HVL |
+  | negative gamma | below pTrans |
+
+  May 18 was "Negative Transition" (price 29,199, HVL 29,270, pTrans 29,190). On his TradingView chart the zone shows as a teal/red column beside price.
+- **Tags on each strike:** Ab1–3 (largest absolute GEX), COI/POI (call/put open interest), CV/PV (call/put volume), nCV/nPV (net call/put volume), D+/D− (net dealer delta). Clicking a strike counts the tags ("4 levels converge: exceptional confluence … may function as a reaction zone"). That count is his **"stacked level"**.
+
+**The rule he states, with the regime deciding how long to hold:**
+- Gamma never triggers an entry, and order flow overrides it. `[S 2:27–2:28]`
+- **Positive gamma:**
+  - Expect compression and pinning.
+  - **Skip breakouts.** Fade a failed acceptance above a call wall.
+  - **Take profit quickly and trail tight.**
+  - Example, Fri 10 Apr: the call wall at 25,360 later became C1, with a stacked 25,450 above it. Price popped above it, slammed back, he shorted and got out early, though price then fell ~150 pts. `[S+V 2:34–2:41]`
+- **Negative gamma:**
+  - Expect expansion.
+  - **Hold toward the target.**
+  - Example, 7 Apr: price opened below the HVL. The plan was drawn before the open: a pop into the Fib 0.705–0.886 zone, then expansion to the draw-on-liquidity line at ~23,981. It fell ~200 pts in 15 min. **That target was a liquidity line, not a gamma level.** `[S+V 2:41–2:44]`
+
+**What the live trades show that the slides don't `[S+V 3:30–3:50]`.**
+- **The HVL is location.**
+  - May 18 plan: "the most key decision area today is the HVL (29,270)". Hold above it → target C1 29,475 and Friday's high. Fail → target P2, then the put wall 28,860.
+  - Trade 1: buyers wicked above the HVL to ~29,310 and closed back below, with a red big trade on the footprint.
+  - **Short 29,245.75, stop 29,314.50** (above the rejection wick, 69 pts), **target 28,990.50** (P4 / Fib 1.1).
+  - Trailed above a big trade and the candle POC. Out by trailing stop, ~+50 pts.
+- **An old wall is still location.** "Where the put wall used to be today" (~29,120–29,150, P2/Ab3) was drawn as an orange band.
+  - Trade 2: buyers absorbed under it. **Short 29,083.50, stop 29,124.50** (41 pts, just under the band), **target 28,861.75 = P1, the put wall.**
+  - Trail tightened, out ~+50 pts.
+  - Trade 3: a short at ~29,130 (~47-pt stop), again targeting P1. Breakeven at +25, stopped at breakeven.
+- **The levels move during the day, and he follows them.**
+  - "P1 then switched to this level" (May 18).
+  - "this is the new put wall, it moved from down here back to up here" (Apr 28).
+  - He reads them live; they are not fixed at the open.
+- **The put wall is location, stacked with the Fib zone.** Apr 28 was negative gamma, after a 470-pt overnight drop to the put wall at 27,060.
+  - Pre-market long off the put wall: +71.
+  - At the open, a long at ~27,078: Fib 0.705 of the 5-minute leg, inside the put-wall band. Stop at the lows, +84.
+- **Stacked level → short back to the wall.**
+  - 27,265 was stacked: Ab1 + P2 + nCV + CV, and it was the previous put wall. 27,224 was a second level.
+  - He waited for an attempt higher, the buyers' failure, and a big sell trade (487).
+  - **Short ~27,160: stop 37 pts (0.14%), target 76 pts (0.28%), reward:risk ≈ 2.**
+  - Breakeven, then "risking about 25 points" above the last 5-minute candle and the POC of the last 15-minute candle, then trailing behind each 5-minute candle and above the large seller.
+  - **Exit at the put wall 27,060**, "because there is a chance we bounce off of it": +104.
+- **Targets come from gamma in both regimes.** All five live targets were a put wall or P-level, and both days were negative gamma. Negative gamma did not mean "hold past the wall": he still exited at the wall. What it changed was his willingness to keep re-shorting toward it.
+
+**How our strategy compared, and what was built the same day (`gamma` in `ar-strategy.ts`, `gamma-history.ts`;
+details in `research/backtests/README-ar-backtest.md`, "Gamma as he uses it"):**
+
+| His use | Ours before | Built 2026-11-28 |
+|---|---|---|
+| Regime from the **0 DTE** chain | every expiry in the horizon | `gammaScope: 'nearest'` (default): the nearest expiry |
+| Four zones (cTrans / pTrans) | two (price vs flip) | `transitionEdges` (our reading of TanukiTrade's walk) and `zone` on every read and trade |
+| HVL, walls and stacked strikes as **location** | only the leg's value area and Fib zone | `gamma: 'levels'` (default 2026-11-28, back to `'off'` = context only on 2026-11-29 by the operator: the footprint decides): the HVL, C1, P1 and strikes with 4+ labels are zones of their own |
+| Target = next gamma level in **both** regimes; exit at the wall | positive gamma only | both: any level in positive gamma, a major one in negative |
+| Positive gamma → take profit fast **and trail tight** | the trail did not tighten | breakeven (and the trail) at half the usual distance |
+| Levels re-read during the session | snapshots hours apart on the Mac recorder | levels only from a snapshot ≤ 60 min old; the chart also reads the trader's 15-minute snapshots |
+
+Still not built: his DOM references, the "dead vs active" check on a level's volume and open interest before treating
+it as live, and the if/then plan he writes before the open.
+
 ## Second source: the condensed course `[C]` (YouTube `WEHgjZhg5bI`, 2026-11-08, 32 min)
 
 Same author ("The Complete Orderflow Trading Course (Beginner to Advanced)"), billed as the condensed version of
@@ -340,6 +412,93 @@ video. Mostly the same rules. What it adds or makes sharper:
   ≥ 300–400 %. "The signal in order flow always comes last."
 - **Not in this video:** the 09:30–11:00 window (he only says "every New York session"), Asia-range/AVR levels, the
   decoder, numbers for stops and targets.
+
+## Third source: "5,000 hours of orderflow" `[F]` (YouTube `fzk9MJwAl5Y`, 2026-09-20, 35 min)
+
+Transcript read in full on 2026-11-29 (no frames). Ten short lessons; it restates the course in his newer words.
+
+**What it says, with timestamps:**
+- **Footprint basics** `[F 2:00–11:20]`: bid side = aggressive sellers, ask side = aggressive buyers; delta = ask −
+  bid, "a record of who was aggressive, not of who won".
+- **Absorption** `[F 16:00–21:20]`: heavy aggression, little progress (delta can be strongly one-sided while price
+  stalls). **Exhaustion**: aggression fading, delta tapering. Both are *conditions*, not signals: "location, opposing
+  aggression and follow-through determine whether it becomes a setup".
+- **Location** `[F 21:20–25:00]`: volume profile, **he prioritises the edges of value** (VAH/VAL); inside value he
+  needs a clear reason. HVN = rotation; LVN = rejected or crossed fast, watch which. "Location is more important than
+  any order-flow signal; if it's not at location I don't care about it" `[F 32:50]`.
+- **Gamma** `[F 25:00–28:40]`: dealer hedging dampens moves in positive gamma and amplifies them in negative gamma.
+  **It is about volatility, not direction.** "These levels are used as context. Call walls and put walls mark
+  areas that I like to watch, and you're using structure and order flow to assess direction." Re-check the regime
+  through the session, because positioning changes.
+- **The stack** `[F 28:40–29:40]`: higher-timeframe direction → gamma regime → sessions and session extremes →
+  premium / discount relative to value → mark the zone → wait for price → footprint confirms or you pass.
+- **The entry model** `[F 29:40–31:10, 33:40]`: price pushes into the level and stalls, pulls back, **makes a second
+  attempt that fails lower** (a lower high for a short), then the opposing side follows through. **Stop beyond the
+  failed pushes: "where you're wrong", not how much you want to lose.**
+- **Trapped participants** `[F 31:10–32:20]`: aggressive buying at the level that gets no follow-through leaves new
+  longs offside; their exits add to the move. An inference, not something the footprint shows.
+
+**Against the strategy as of 2026-11-29:**
+
+| His rule | Ours | Aligned? |
+|---|---|---|
+| Footprint confirms, location first | 4 steps; nothing trades outside a location | yes |
+| Aggressive side fails at the level, then opposing aggression follows through | `flowRule: 'tree'` (default): a candle at the level with pushing delta and no new extreme after it, then a candle whose delta flips and closes our way | yes |
+| The failed attempt is the **second** push, failing **lower** | one failed push is enough | **no** (stricter rule not built) |
+| Exhaustion (fading delta) as a condition | not read | no |
+| Stop beyond the failed pushes | beyond the setup's extreme + 0.1 × ATR | yes |
+| Edges of value as location; middle needs a reason | Fib 0.705–0.886 of the week range / swing; a zone overlapping value only warns | partly |
+| Gamma = context; walls are areas to watch; order flow decides direction | `gamma: 'off'` labels trades and names nearby levels; no targets or regime management | partly: the regime's effect on management (course: take profit fast / trail tight in positive gamma) and wall targets (all 5 live targets) are off |
+| Re-check gamma through the day | snapshots as of each candle, levels only from one 60 min or newer | yes |
+
+## Fourth source: three live daily recaps `[R]` (YouTube, read 2026-11-29: transcripts in full + ~30 frames)
+
+`xaaKabrd9lM` 22 Jul (1W 1L 1BE), `ARUBelnCD3A` 28 Jul (2W), `GfyeI6OozqA` 31 Jul (3W). NQ/MNQ, 8 trades.
+
+**His day, the same every time:**
+1. **A written pre-market plan** (posted ~05:55 ET in Discord `[V]`): the context (value-down auction, balancing in HTF
+   premium, gamma regime, FOMC eve), then **Upside / Downside / Rotational scenarios**, each = a trigger level + what
+   must happen there + a target. E.g. 28 Jul: "if buyers fail to reclaim 28,050 and we lose 27,880 taking London
+   lows → accelerated move to 27,690 where the put wall sits; confirmation is acceptance and buyers failing to
+   reclaim 27,880. We need acceptance, not just a wick."
+2. **Levels are horizontal and pre-marked** `[V]`: balance / range highs and lows, Asia and London highs/lows and the
+   middle of Asia's range, previous cash-session VAH, composite VAH, the week's most-tested level ("tested six
+   times"), round numbers (29,300), gamma HVL and put wall (P1 widened into a zone with the next strike, 29,980–940).
+   A Fib 0.705 / 0.786 / 0.886 band is drawn on 22 Jul's chart, but no trade in these recaps is taken off it.
+3. **The trigger is acceptance or failure at a level**: "close above 620 isn't acceptance; sellers must try to
+   reclaim it and fail". Both reversals (failed push at a level) and **continuations** (break, retest, failed reclaim:
+   "this is a continuation style entry") are traded.
+4. **Entry on the 1-minute footprint, at the flip, immediately** `[S+V]`: aggression (often one large order: 243,
+   487, 580 contracts) hits the level and gets rejected; "the moment this candle flips bearish, I go short".
+   **Stop just beyond the failure** (~40 pts on NQ, 170 ticks on 31 Jul's third trade `[V position tool]`).
+5. **Target = the plan's next level**: the HVL (31 Jul plan), the put wall 27,690 (28 Jul, hit), the middle of
+   Asia's range / 29,250 (22 Jul, hit). A counter-trend trade at a key level gets no hard target: trail, take 50.
+6. **Management**: trail to the open of the 5-minute candle once a friction level (Asia low) is taken; to the open of
+   the 1-minute candle near composite VAH; breakeven after ~40 pts (22 Jul, then stopped at breakeven).
+7. **Timing**: most trades in the first 15–20 minutes after the 09:30 open. **Done once the plan's scenario has
+   played out; no new plan mid-session; do not trade chop** (22 Jul: "no one should be trading this").
+8. **Gamma**: the regime is volatility context ("negative gamma: more volatility; FOMC eve: could coil"); HVL and the
+   put wall are levels and targets; he re-reads them ("the put wall adjusted itself to 29,190").
+
+**Against the strategy as of 2026-11-29:**
+
+| His practice | Ours | Aligned? |
+|---|---|---|
+| Fail-then-flip at a level, stop beyond the failure | `flowRule: 'tree'`, stop beyond the setup extreme + 0.1 ATR | yes |
+| Confirmation timed on the **1-minute** footprint, entry **at the flip** (market) | 5-minute candles only; a limit at the confirmation candle's middle, waiting up to 3 candles (orders get cancelled when price runs) | **no** |
+| Locations = pre-marked horizontal levels (range edges, Asia/London/prior-session H/L, VAH, most-tested level, round numbers, HVL / put wall) | Fib 0.705–0.886 of the week range / latest swing only | **no** (biggest gap; NSE has no Asia/London, the analogues are previous day H/L, opening range, prior VAH/VAL/POC) |
+| Continuation trades: break, retest, failed reclaim | not built | **no** |
+| Target = the plan's next level, often gamma (HVL, put wall) | the leg's end; gamma 'off' since 11-29 | **no** |
+| Trail to the open of the 5m / 1m candle at friction levels; breakeven ~40 pts | breakeven 0.6R, then trail behind each 5m candle | partly |
+| Trades the first 15–60 min, stops when the plan is done, avoids chop | 09:15–15:15 window, up to 3 trades per range; sideways only warns | **no** |
+| Gamma regime as volatility context; walls as levels/targets, re-read | labels only (`gamma: 'off'`) | partly |
+
+**Built 2026-11-29 ("as he trades it" = the chart's Gamma switch on, `gamma: 'levels'`):** wall zones to the next
+labelled strike (`wallZoneEdge`), the location is the zone price is in now (fixes 26 Nov), targets at the next gamma
+level, positive gamma brings breakeven sooner, stops unchanged (beyond the failure). Later the same day the operator removed
+the switch: "as he trades it" is fixed on the chart and the service (saved `gamma` settings are ignored); "What gamma
+changed" still compares it with gamma off. On the history to 27 Nov both give the same 6 trades
+(no snapshot was fresh at a confirmation).
 
 ## Not rules
 

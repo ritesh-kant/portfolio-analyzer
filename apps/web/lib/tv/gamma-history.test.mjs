@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { firstLevelBefore, gammaLevels, gammaRegime, parseSnapshots, snapAt, snapFromResponse, snapshotFileName } from './gamma-history.ts';
+import { firstLevelBefore, gammaLevelInfo, gammaLevels, gammaRegime, isMajor, mergeSnapshots, parseSnapshots, snapAt, snapFromResponse, snapshotFileName } from './gamma-history.ts';
+import { transitionEdges } from './gex.ts';
 
 const snap = (asOf, all = {}, scale = 40) => ({
   asOf,
@@ -36,15 +37,18 @@ test('levels and regime are in chart prices (× scale)', () => {
     gammaLevels(s).map((l) => [l.name, l.price]),
     [['gamma flip', 23600], ['C1', 24400], ['C2', 24800], ['P1', 23200], ['P2', 22800], ['gamma wall', 24000]],
   );
-  assert.deepEqual(gammaRegime(s, 23700), { regime: 'positive', basis: 'flip', flip: 23600 });
+  assert.deepEqual(gammaRegime(s, 23700), { regime: 'positive', zone: 'positive', basis: 'flip', flip: 23600 });
   assert.equal(gammaRegime(s, 23500).regime, 'negative');
-  assert.deepEqual(gammaRegime(snap(0, { flip: null, netGex: -1 }), 1), { regime: 'negative', basis: 'net', flip: null });
+  assert.deepEqual(gammaRegime(snap(0, { flip: null, netGex: -1 }), 1), { regime: 'negative', zone: 'negative', basis: 'net', flip: null });
 });
 
 test('firstLevelBefore: the nearest level strictly between entry and target, either direction', () => {
   const s = snap(0);
-  assert.deepEqual(firstLevelBefore(s, 'long', 23700, 25000), { name: 'gamma wall', price: 24000 });
-  assert.deepEqual(firstLevelBefore(s, 'short', 24500, 22000), { name: 'C1', price: 24400 });
+  assert.deepEqual(firstLevelBefore(s, 'long', 23700, 25000), { name: 'gamma wall', price: 24000, kind: 'gamma wall', labels: [] });
+  assert.deepEqual(firstLevelBefore(s, 'short', 24500, 22000), { name: 'C1', price: 24400, kind: 'wall', labels: [] });
+  // 'major' skips the gamma wall and C2/P2: only the HVL, C1, P1 and stacked strikes
+  assert.equal(firstLevelBefore(s, 'long', 23700, 25000, 'all', 'major').name, 'C1');
+  assert.equal(firstLevelBefore(s, 'short', 23500, 22000, 'all', 'major').name, 'P1');
   assert.equal(firstLevelBefore(s, 'long', 24900, 25000), null);
   assert.equal(firstLevelBefore(s, 'long', 23000, 23200), null, 'a level exactly at the target is not "before" it');
 });
@@ -84,4 +88,65 @@ test('snapFromResponse: an NSE futures chart stores the index as proxy and futur
   assert.equal(idx.scale, 1);
   // a futures chart without a futures price cannot be placed: no line
   assert.equal(snapFromResponse({ ...res, futurePrice: undefined, scale: undefined }, 45, 'NIFTY1!.NFO'), null);
+});
+
+test('scope, zones and level kinds: the nearest expiry, the transition band, stacked strikes', () => {
+  const near = { flip: 595, callWalls: [], putWalls: [], gammaWall: null, netGex: -1, tw: { calls: [615, 605], puts: [575] }, cT: 605, pT: 585, stacks: [{ strike: 600, labels: ['Ab1', 'COI', 'PV', 'D+'] }, { strike: 575, labels: ['P1', 'POI'] }] };
+  const s = { ...snap(0), nearest: near };
+  // every expiry by default (older callers); the nearest when asked
+  assert.equal(gammaRegime(s, 23700).flip, 23600);
+  assert.deepEqual(gammaRegime(s, 23700, 'nearest'), { regime: 'negative', zone: 'negative transition', basis: 'flip', flip: 23800 });
+  assert.equal(gammaRegime(s, 23300, 'nearest').zone, 'negative'); // below pT 585 × 40
+  assert.equal(gammaRegime(s, 23900, 'nearest').zone, 'positive transition'); // flip … cT 605 × 40
+  assert.equal(gammaRegime(s, 24300, 'nearest').zone, 'positive');
+  const info = gammaLevelInfo(s, 'nearest', 4);
+  assert.deepEqual(
+    info.map((l) => [l.name, l.price, l.kind, isMajor(l)]),
+    [
+      ['P1', 23000, 'wall', true],
+      ['HVL', 23800, 'flip', true],
+      ['Ab1·COI·PV·D+', 24000, 'stack', true],
+      ['C2', 24200, 'wall2', false],
+      ['C1', 24600, 'wall', true],
+    ],
+  );
+  assert.deepEqual(info[0].labels, ['P1', 'POI'], 'a wall carries the other labels on its strike');
+  // five labels asked for: the four-label strike is no longer a level
+  assert.equal(gammaLevelInfo(s, 'nearest', 5).some((l) => l.kind === 'stack'), false);
+  // a snapshot with no nearest set reads every expiry whatever the scope
+  assert.equal(gammaRegime(snap(0), 23700, 'nearest').flip, 23600);
+});
+
+test('snapFromResponse keeps TanukiTrade walls, the transition edges and strikes with two or more labels', () => {
+  const lv = { spot: 600, netGex: 2, flip: 590, callWalls: [1], putWalls: [5], range: null, gammaWall: 9, strikes: [], walls: { calls: [610, 620, 630, 640, 650, 660, 670, 680], puts: [580] }, cTrans: 605, pTrans: 580, tags: [{ strike: 610, labels: ['C1', 'Ab1'] }, { strike: 620, labels: ['C2'] }] };
+  const s = snapFromResponse({ supported: true, symbol: 'SPY', asOf: 1, spot: 600, all: lv, nearest: lv }, 45);
+  assert.deepEqual(s.nearest.tw, { calls: [610, 620, 630, 640, 650, 660, 670], puts: [580] });
+  assert.deepEqual([s.nearest.cT, s.nearest.pT], [605, 580]);
+  assert.deepEqual(s.nearest.stacks, [{ strike: 610, labels: ['C1', 'Ab1'] }]);
+});
+
+test('transitionEdges: his 13 Apr screen (C1 25,655 → cT 25,570; P1 25,035 = pT)', () => {
+  // net GEX signs read off the GEX Live table at 2:31 of the 4-hour course (sizes are not needed for the walk)
+  const signs = [
+    [24995, -1], [25035, -5], [25075, 1], [25115, -1], [25160, 3], [25200, 2], [25240, 5], [25280, 1], [25325, 3],
+    [25365, 2], [25405, 3], [25450, 4], [25490, 2], [25530, -1], [25570, 5], [25615, 1], [25655, 6], [25695, 2],
+  ];
+  const strikes = signs.map(([strike, net]) => ({ strike, call: Math.max(net, 0), put: Math.min(net, 0), net }));
+  assert.deepEqual(transitionEdges(strikes, { calls: [25655, 25570], puts: [25035] }, 25115), { cTrans: 25570, pTrans: 25035 });
+  // the walk never passes the HVL: with every strike above it positive, cT is the first strike above the HVL, and
+  // pT may land on the HVL's own strike (TanukiTrade then shows the two as one row)
+  const pos = strikes.map((s) => ({ ...s, net: s.strike > 25115 ? 1 : -1 }));
+  assert.deepEqual(transitionEdges(pos, { calls: [25655], puts: [24995] }, 25115), { cTrans: 25160, pTrans: 25115 });
+  assert.deepEqual(transitionEdges(strikes, { calls: [], puts: [] }, 25115), { cTrans: null, pTrans: null });
+  assert.deepEqual(transitionEdges(strikes, { calls: [25655], puts: [25035] }, null), { cTrans: null, pTrans: null });
+});
+
+test('mergeSnapshots: the recorder and the service as one list, the same read kept once; old walls stay on their side of the flip', () => {
+  const merged = mergeSnapshots([snap(300), snap(100)], [snap(200), snap(300, { flip: 1 })]);
+  assert.deepEqual(merged.map((s) => s.asOf), [100, 200, 300]);
+  assert.equal(merged[2].all.flip, 1, 'the later list wins a tie');
+  // a snapshot from before TanukiTrade's walls were recorded: a put wall above the flip is not on his screen
+  const old = snap(0, { flip: 575, callWalls: [610, 570], putWalls: [580, 560] }, 1);
+  assert.deepEqual(gammaLevelInfo(old).map((l) => l.name), ['P1', 'HVL', 'gamma wall', 'C1']);
+  assert.deepEqual(gammaLevelInfo(old).map((l) => l.price), [560, 575, 600, 610]);
 });

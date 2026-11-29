@@ -969,8 +969,27 @@ export interface StructureRead {
  * - otherwise higher high + higher low = up, lower high + lower low = down;
  * - anything else (a higher high with a lower low, or the reverse) = the swings overlap = sideways.
  * Null until there are two swing highs and two swing lows.
+ *
+ * Two options, both OURS and off unless asked for (the strategy turns them on, `breakHolds` / `equalSwings`):
+ * - `hold`: a close beyond the last swing keeps its read until a later swing is confirmed or a candle closes beyond
+ *   the opposite swing. Without it the read lapses on the next candle that closes back inside the tolerance, and
+ *   falls back to swings that all formed BEFORE the break (so it could flip up → down with no break downwards).
+ * - `equalMult`: a swing high (low) counts as higher or lower than the one before only when it differs by more than
+ *   `equalMult` × ATR; inside that they are equal highs (lows), which is a range's edge, not a trend step. With 0 a
+ *   one-tick difference counts.
  */
-export function structureReads(bars: Bar[], pivots: Pivot[], tolMult = 0.25, atrLength = 14): (StructureRead | null)[] {
+export function structureReads(
+  bars: Bar[],
+  pivots: Pivot[],
+  tolMult = 0.25,
+  atrLength = 14,
+  opts: { hold?: boolean; equalMult?: number } = {},
+): (StructureRead | null)[] {
+  const hold = opts.hold ?? false;
+  const equalMult = opts.equalMult ?? 0;
+  /** The standing break: its direction, the swing it closed beyond, and how many swings were confirmed by then. */
+  let held: { dir: 'bull' | 'bear'; level: number; known: number } | null = null;
+  const stepWord = (s: number) => (s > 0 ? 'higher' : s < 0 ? 'lower' : 'equal');
   const out: (StructureRead | null)[] = new Array(bars.length).fill(null);
   const a = atr(bars, atrLength);
   const highs: Pivot[] = [];
@@ -989,15 +1008,35 @@ export function structureReads(bars: Bar[], pivots: Pivot[], tolMult = 0.25, atr
     const l0 = lows[lows.length - 2]!;
     const c = bars[i]!.close;
     const tol = (a[i] ?? 0) * tolMult;
-    if (c > h.price + tol) out[i] = { dir: 'bull', why: `closed above the last swing high ${px(h.price)}` };
-    else if (c < l.price - tol) out[i] = { dir: 'bear', why: `closed below the last swing low ${px(l.price)}` };
-    else if (h.price > h0.price && l.price > l0.price) out[i] = { dir: 'bull', why: 'higher highs and higher lows' };
-    else if (h.price < h0.price && l.price < l0.price) out[i] = { dir: 'bear', why: 'lower highs and lower lows' };
-    else
+    if (c > h.price + tol) {
+      out[i] = { dir: 'bull', why: `closed above the last swing high ${px(h.price)}` };
+      held = { dir: 'bull', level: h.price, known: k };
+      continue;
+    }
+    if (c < l.price - tol) {
+      out[i] = { dir: 'bear', why: `closed below the last swing low ${px(l.price)}` };
+      held = { dir: 'bear', level: l.price, known: k };
+      continue;
+    }
+    // the break stands while no swing has been confirmed since it
+    if (hold && held && held.known === k) {
       out[i] = {
-        dir: 'neutral',
-        why: `the swings overlap (${h.price > h0.price ? 'higher' : 'lower'} high, ${l.price > l0.price ? 'higher' : 'lower'} low)`,
+        dir: held.dir,
+        why:
+          held.dir === 'bull'
+            ? `closed above the swing high ${px(held.level)}, no new swing since`
+            : `closed below the swing low ${px(held.level)}, no new swing since`,
       };
+      continue;
+    }
+    held = null;
+    const eq = (a[i] ?? 0) * equalMult;
+    const step = (now: number, before: number) => (now > before + eq ? 1 : now < before - eq ? -1 : 0);
+    const sh = step(h.price, h0.price);
+    const sl = step(l.price, l0.price);
+    if (sh > 0 && sl > 0) out[i] = { dir: 'bull', why: 'higher highs and higher lows' };
+    else if (sh < 0 && sl < 0) out[i] = { dir: 'bear', why: 'lower highs and lower lows' };
+    else out[i] = { dir: 'neutral', why: `the swings overlap (${stepWord(sh)} high, ${stepWord(sl)} low)` };
   }
   return out;
 }
@@ -1046,4 +1085,227 @@ export function candlesPerDay(bars: Bar[], timeZone: string): number {
   }
   const c = [...counts.values()].sort((x, y) => x - y);
   return c.length ? c[Math.floor(c.length / 2)]! : 1;
+}
+
+/** The last hour next to the usual for that hour of the day (`chopReads`). */
+export interface ChopRead {
+  /** High-low of the window ÷ the median high-low of the same clock window on earlier days. */
+  range: number;
+  /** The window's volume ÷ the usual for that clock window (`relativeVolume`); null with too few earlier days. */
+  volume: number | null;
+  /** How many earlier days the range was compared with. */
+  days: number;
+  /** The window on the market's clock, minutes after midnight: its first traded candle's start, this candle's end. */
+  fromMin: number;
+  toMin: number;
+}
+
+/**
+ * His third environment, "low participation / compression": "tight overlapping candles … slow tape, thin liquidity",
+ * read on the session being traded instead of on yesterday. OUR codification; he gives no numbers. At each candle:
+ * the high-low of the candles that started in the last `windowSecs` (this one included) ÷ the median high-low of the
+ * same clock window on up to `lookbackDays` earlier days, and the same for volume (`relativeVolume`). Range, like
+ * volume, follows the clock (wide at the open, narrow at lunch), so each hour is compared with the same hour.
+ *
+ * Null with fewer than `minDays` earlier days, or while today's window holds under half its candles (the first
+ * half hour of a session that opens). `since` applies to the volume only (see `relativeVolume`). Reads only this
+ * candle and earlier ones: no look-ahead.
+ *
+ * Candle overlap and efficiency (net move ÷ path) were measured too and left out: on NQ neither said anything about
+ * the next hour's range (research/backtests/README-ar-backtest.md, "Choppy from the last hour").
+ */
+export function chopReads(
+  bars: Bar[],
+  timeZone: string,
+  chartSecs: number,
+  windowSecs = 3600,
+  lookbackDays = 20,
+  minDays = 5,
+  since = 0,
+): (ChopRead | null)[] {
+  const n = bars.length;
+  const out: (ChopRead | null)[] = new Array(n).fill(null);
+  if (!n) return out;
+  const win = Math.max(windowSecs, chartSecs);
+  const span = Math.max(1, Math.round(win / chartSecs)) - 1; // candles back from this one
+  const step = chartSecs / 60;
+  const need = Math.ceil((span + 1) / 2);
+  const vol = relativeVolume(bars, timeZone, chartSecs, win, lookbackDays, minDays, since);
+  // per market day: where it starts in `bars`, and its candles' start minutes (ascending)
+  const days: { from: number; mins: number[] }[] = [];
+  const dayIx: number[] = new Array(n);
+  const minOf: number[] = new Array(n);
+  let lastDay = NaN;
+  for (let i = 0; i < n; i++) {
+    const w = wallClock(bars[i]!.time, timeZone);
+    const day = Math.floor(w / 86400);
+    if (day !== lastDay) {
+      days.push({ from: i, mins: [] });
+      lastDay = day;
+    }
+    const min = Math.floor((w - day * 86400) / 60);
+    days[days.length - 1]!.mins.push(min);
+    dayIx[i] = days.length - 1;
+    minOf[i] = min;
+  }
+  const lower = (a: number[], x: number) => {
+    let lo = 0;
+    let hi = a.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (a[m]! < x) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  /** High-low of day d's candles that started in [a, z] minutes, how many there were, and the first one's minute. */
+  const rangeIn = (d: (typeof days)[number], a: number, z: number) => {
+    const s = lower(d.mins, a);
+    const e = lower(d.mins, z + 1);
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = d.from + s; j < d.from + e; j++) {
+      hi = Math.max(hi, bars[j]!.high);
+      lo = Math.min(lo, bars[j]!.low);
+    }
+    return { range: e > s ? hi - lo : 0, count: e - s, first: d.mins[s] ?? a };
+  };
+  // each candle's own window, once: an earlier day's value for the same clock minute is then a lookup
+  const own = bars.map((_, i) => rangeIn(days[dayIx[i]!]!, minOf[i]! - span * step, minOf[i]!));
+  for (let i = 0; i < n; i++) {
+    const z = minOf[i]!;
+    const a = z - span * step;
+    const now = own[i]!;
+    if (now.count < need) continue;
+    const past: number[] = [];
+    for (let k = dayIx[i]! - 1; k >= 0 && past.length < lookbackDays; k--) {
+      const d = days[k]!;
+      const at = lower(d.mins, z);
+      // the same minute traded that day: its own window is this clock window; otherwise count the window directly
+      const r = d.mins[at] === z ? own[d.from + at]! : rangeIn(d, a, z);
+      if (r.count >= need && r.range > 0) past.push(r.range);
+    }
+    if (past.length < minDays) continue;
+    past.sort((x, y) => x - y);
+    const m = past.length >> 1;
+    const usual = past.length % 2 ? past[m]! : (past[m - 1]! + past[m]!) / 2;
+    if (!(usual > 0)) continue;
+    out[i] = { range: now.range / usual, volume: vol[i]?.ratio ?? null, days: past.length, fromMin: now.first, toMin: z + step };
+  }
+  return out;
+}
+
+/** Volume just before a candle compared with the usual volume at that time of day (`relativeVolume`). */
+export interface RelVolume {
+  /** now ÷ usual. */
+  ratio: number;
+  /** Volume of the candles in the window, up to and including this one. */
+  now: number;
+  /** Median volume of the same clock window on the earlier days compared with. */
+  usual: number;
+  /** How many earlier days had candles in that window. */
+  days: number;
+  /** The window on the market's clock, minutes after midnight: its first traded candle's start, this candle's end. */
+  fromMin: number;
+  toMin: number;
+}
+
+/**
+ * His "low participation … slow tape, thin liquidity" (step 1b), made measurable. OUR codification; he gives no
+ * number. At each candle: the volume of the candles that started in the last `windowSecs` (this one included),
+ * divided by the median volume in the same clock window on up to `lookbackDays` earlier days. Volume follows the
+ * clock (busy open, quiet lunch), so a lunchtime candle is compared with other lunchtimes, not with the open.
+ *
+ * Days before `since` (unix seconds) are not compared with: an NSE future was a quiet next-month contract before
+ * the previous expiry, so its own volume then is not a fair "usual". Null with fewer than `minDays` earlier days that
+ * traded in the window. Reads only this candle and earlier ones: no look-ahead. O(n log n).
+ */
+export function relativeVolume(
+  bars: Bar[],
+  timeZone: string,
+  chartSecs: number,
+  windowSecs = 1800,
+  lookbackDays = 20,
+  minDays = 5,
+  since = 0,
+): (RelVolume | null)[] {
+  // per market day: candle start minutes (ascending) and running volume, for window sums by binary search
+  const dayOf: number[] = [];
+  const minOf: number[] = [];
+  const days: { day: number; mins: number[]; cum: number[]; first: number }[] = [];
+  for (const b of bars) {
+    const w = wallClock(b.time, timeZone);
+    const day = Math.floor(w / 86400);
+    const min = Math.floor((w - day * 86400) / 60);
+    dayOf.push(day);
+    minOf.push(min);
+    let d = days[days.length - 1];
+    if (!d || d.day !== day) {
+      d = { day, mins: [], cum: [0], first: b.time };
+      days.push(d);
+    }
+    d.mins.push(min);
+    d.cum.push(d.cum[d.cum.length - 1]! + (b.volume ?? 0));
+  }
+  const lower = (a: number[], x: number) => {
+    let lo = 0;
+    let hi = a.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (a[m]! < x) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  /** Volume of day d's candles starting in [a, z] minutes, and how many there were. */
+  const sumIn = (d: (typeof days)[number], a: number, z: number, upTo = Infinity) => {
+    const s = lower(d.mins, a);
+    const e = Math.min(lower(d.mins, z + 1), upTo);
+    return { vol: d.cum[e]! - d.cum[s]!, n: Math.max(0, e - s) };
+  };
+  const span = Math.max(1, Math.round(windowSecs / chartSecs)) - 1;
+  const step = chartSecs / 60;
+  const out: (RelVolume | null)[] = [];
+  let k = 0;
+  for (let i = 0; i < bars.length; i++) {
+    while (days[k]!.day !== dayOf[i]) k++;
+    const today = days[k]!;
+    const z = minOf[i]!;
+    const a = z - span * step;
+    const pos = lower(today.mins, z) + 1; // this candle included, nothing after it
+    const now = sumIn(today, a, z, pos).vol;
+    const past: number[] = [];
+    for (let j = k - 1; j >= 0 && past.length < lookbackDays; j--) {
+      const d = days[j]!;
+      if (d.first < since) break;
+      const s = sumIn(d, a, z);
+      if (s.n > 0 && s.vol > 0) past.push(s.vol);
+    }
+    if (past.length < minDays) {
+      out.push(null);
+      continue;
+    }
+    past.sort((x, y) => x - y);
+    const m = past.length >> 1;
+    const usual = past.length % 2 ? past[m]! : (past[m - 1]! + past[m]!) / 2;
+    // shown from the first candle that traded in the window (not before the open)
+    const fromMin = Math.max(a, today.mins[lower(today.mins, a)] ?? a);
+    out.push({ ratio: usual > 0 ? now / usual : 0, now, usual, days: past.length, fromMin, toMin: z + step });
+  }
+  return out;
+}
+
+/**
+ * For `relativeVolume`'s `since` on an NSE monthly future: the start (00:00 IST) of the day after the previous
+ * month's expiry, from this contract's expiry date ('YYYY-MM-DD'). Monthly NSE index futures expire on the month's
+ * last Tuesday (since September 2025); a holiday moves the expiry a day earlier, which this ignores: the day after the
+ * last Tuesday is then still the first full day as front month. Null when the date does not parse.
+ */
+export function nseFrontMonthSince(expiry: string): number | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(expiry);
+  if (!m) return null;
+  // the previous month's last day, then back to a Tuesday (UTC weekday 2)
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 0));
+  while (last.getUTCDay() !== 2) last.setUTCDate(last.getUTCDate() - 1);
+  return Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), last.getUTCDate() + 1) / 1000 - 19_800;
 }

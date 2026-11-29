@@ -37,11 +37,20 @@ export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
           days?: string[];
         };
         if (dead) return;
-        setState({
-          symbol,
-          series: { steps: unpackSteps(j.steps ?? []), segments: j.segments ?? [] },
-          days: j.days ?? [],
-        });
+        const steps = unpackSteps(j.steps ?? []);
+        const segments = j.segments ?? [];
+        const days = j.days ?? [];
+        // Nothing recorded since the last pull: keep the same series, or the footprints and every reader of them
+        // (stacked imbalances, the AR strategy) would rebuild every 5 s for nothing.
+        setState((cur) =>
+          cur.symbol === symbol &&
+          cur.series.steps.length === steps.length &&
+          JSON.stringify(cur.series.steps[cur.series.steps.length - 1]) === JSON.stringify(steps[steps.length - 1]) &&
+          JSON.stringify(cur.series.segments) === JSON.stringify(segments) &&
+          cur.days.join() === days.join()
+            ? cur
+            : { symbol, series: { steps, segments }, days },
+        );
       } catch {
         /* recorded ticks are optional; the footprint falls back to the 1-minute estimate */
       }

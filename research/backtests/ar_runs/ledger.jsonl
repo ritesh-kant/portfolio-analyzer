@@ -22,3 +22,8 @@
 {"id":"20261127-095516_5m_of_video_profile","created":"2026-11-27T09:55:16.834Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"absorbAt":"zone","confirmWithin":12,"minRR":0},"trades":5,"net":60.82974720040511}
 {"id":"20261127-101316_5m_of_tree_vs_video","created":"2026-11-27T10:13:16.569Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"flowRule":"video"},"trades":12,"net":2439.4442122253677}
 {"id":"20261127-101317_5m_of_tree_vs_candles","created":"2026-11-27T10:13:17.373Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"confirm":"candles"},"trades":12,"net":2439.4442122253677}
+{"id":"20261127-141223_5m_minvol_1","created":"2026-11-27T14:12:23.270Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"minVolume":1},"trades":12,"net":2439.4442122253677}
+{"id":"20261127-141223_5m_minvol_08","created":"2026-11-27T14:12:23.269Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"minVolume":0.8},"trades":12,"net":2439.4442122253677}
+{"id":"20261127-141233_5m_minvol_08_candles","created":"2026-11-27T14:12:33.792Z","symbol":"NQ=F","interval":"5m","a":{"confirm":"candles"},"b":{"confirm":"candles","minVolume":0.8},"trades":25,"net":-5728.334743915257}
+{"id":"20261127-141238_5m_minvol_1_candles","created":"2026-11-27T14:12:38.472Z","symbol":"NQ=F","interval":"5m","a":{"confirm":"candles"},"b":{"confirm":"candles","minVolume":1},"trades":25,"net":-5728.334743915257}
+{"id":"20261128-105641_5m_env_fixes_vs_old","created":"2026-11-28T10:56:41.496Z","symbol":"NQ=F","interval":"5m","a":{},"b":{"chopRule":"day","breakHolds":false,"equalSwings":0},"trades":12,"net":2439.4442122253677}

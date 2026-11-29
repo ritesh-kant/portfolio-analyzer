@@ -1,0 +1,212 @@
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { Binary, type Collection, type Db, MongoClient } from 'mongodb';
+import type { ArStrategyCfg, Check, StepKey } from '../lib/tv/ar-strategy.ts';
+import type { GammaSnap } from '../lib/tv/gamma-history.ts';
+import type { BookedTrade, Contract, SessionData } from './core.ts';
+import { loadEnv } from './env.ts';
+
+/**
+ * MongoDB for the AR auto trader (database `MONGODB_DB_NAME`, default `portfolio_analyzer`, as the Python services):
+ *
+ *   ar_auto_control    _id 'nifty': the chart's switch and settings — { enabled, shared, nse, lots, initial }
+ *   ar_auto_heartbeat  _id = account ('live' | 'replay'): the service's status every few seconds
+ *   ar_auto_trades     _id = '<account>:<key>': one paper trade (BookedTrade), order to exit, with its settings
+ *                      snapshot and the checklist at confirmation
+ *   ar_auto_sessions   _id = '<account>:<day>': what the session's decisions depended on (history at start, the
+ *                      session's 1-minute candles, ticks and gamma snapshots), gzipped, for the replay check and the
+ *                      trade charts on /ar-auto
+ *   ar_auto_gamma      _id = '<symbol>:<asOf>': the NIFTY gamma snapshots the service records every 15 minutes
+ */
+
+export const CONTROL_ID = 'nifty';
+
+export interface Control {
+  _id: string;
+  /** The AR panel's switch: off = no new orders (an open trade is still managed to its exit). */
+  enabled: boolean;
+  /** The shared AR Strategy settings (every chart), as the chart last posted them. */
+  shared: Partial<ArStrategyCfg>;
+  /** The per-market settings from an NSE chart (trade window, flat time, session legs, breakeven). */
+  nse: Partial<ArStrategyCfg>;
+  lots: number;
+  initial: number;
+  updatedAt: number;
+}
+
+export const DEFAULT_CONTROL: Omit<Control, '_id' | 'updatedAt'> = { enabled: false, shared: {}, nse: {}, lots: 1, initial: 500_000 };
+
+export interface Heartbeat {
+  _id: string;
+  mode: 'live' | 'replay';
+  status: 'starting' | 'running' | 'waiting' | 'stopped' | 'holiday' | 'error';
+  detail: string;
+  /** Wall-clock time of the write (ms); a replay also reports its virtual clock in `clockMs`. */
+  at: number;
+  clockMs: number;
+  startedAt: number;
+  pid: number;
+  contract: Contract | null;
+  feed: string;
+  feedConnects: number;
+  lastTickMs: number | null;
+  lastPrice: number | null;
+  ticks: number;
+  /** The four steps for the forming candle (or the last one, out of hours). */
+  checklist: Record<StepKey, Check> | null;
+  checklistFor: number | null;
+  enabled: boolean;
+  openTrades: number;
+  working: number;
+  /** Settings the last run used (resolved). */
+  cfg: ArStrategyCfg | null;
+  step: number | null;
+  tickCandles: number;
+  /** Things the user should know (gamma targets not available, data gaps …). */
+  notes: string[];
+}
+
+export interface StoredSession {
+  _id: string;
+  account: string;
+  mode: 'live' | 'replay';
+  day: string;
+  contract: Contract;
+  step: number;
+  startedAt: number;
+  /** Trades confirmed on candles closing before this (unix s) were not booked. */
+  bookFromS: number;
+  history: Binary;
+  live: Binary;
+  updatedAt: number;
+  /** Where the session's ticks came from: the live feed, a recorded file, synthesized from 1-minute candles, or none. */
+  tickSource: 'feed' | 'recorded' | 'synthetic' | 'none';
+}
+
+const g = globalThis as unknown as { __arMongo?: Promise<Db>; __arMongoClient?: MongoClient };
+
+export function mongoDb(): Promise<Db> {
+  loadEnv();
+  if (!g.__arMongo) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) return Promise.reject(new Error('MONGODB_URI is not configured'));
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+    g.__arMongoClient = client;
+    g.__arMongo = client.connect().then((c) => c.db(process.env.MONGODB_DB_NAME || 'portfolio_analyzer'));
+    g.__arMongo.catch(() => {
+      g.__arMongo = undefined;
+    });
+  }
+  return g.__arMongo;
+}
+
+export async function closeMongo(): Promise<void> {
+  const c = g.__arMongoClient;
+  g.__arMongo = undefined;
+  g.__arMongoClient = undefined;
+  await c?.close().catch(() => undefined);
+}
+
+const pack = (v: unknown) => new Binary(gzipSync(Buffer.from(JSON.stringify(v))));
+const unpack = <T>(b: Binary | { buffer: Uint8Array } | undefined): T | null =>
+  b ? (JSON.parse(gunzipSync(Buffer.from(b.buffer)).toString('utf8')) as T) : null;
+
+export class ArStore {
+  private readonly db: Db;
+  constructor(db: Db) {
+    this.db = db;
+  }
+  static async open(): Promise<ArStore> {
+    return new ArStore(await mongoDb());
+  }
+
+  get control(): Collection<Control> {
+    return this.db.collection<Control>('ar_auto_control');
+  }
+  get heartbeat(): Collection<Heartbeat> {
+    return this.db.collection<Heartbeat>('ar_auto_heartbeat');
+  }
+  get trades(): Collection<BookedTrade & { _id: string }> {
+    return this.db.collection<BookedTrade & { _id: string }>('ar_auto_trades');
+  }
+  get sessions(): Collection<StoredSession> {
+    return this.db.collection<StoredSession>('ar_auto_sessions');
+  }
+  get gamma(): Collection<GammaSnap & { _id: string }> {
+    return this.db.collection<GammaSnap & { _id: string }>('ar_auto_gamma');
+  }
+
+  async saveGamma(s: GammaSnap): Promise<void> {
+    const _id = `${s.symbol}:${s.asOf}`;
+    await this.gamma.replaceOne({ _id }, { ...s }, { upsert: true });
+  }
+
+  /** Snapshots of `symbol` taken at or after `sinceS`, oldest first. */
+  async gammaSince(symbol: string, sinceS: number): Promise<GammaSnap[]> {
+    const rows = await this.gamma.find({ symbol, asOf: { $gte: sinceS } }).sort({ asOf: 1 }).toArray();
+    return rows.map(({ _id, ...g }) => g as GammaSnap);
+  }
+
+  /** Every trade of an account (the review page), newest last. */
+  async allTrades(account: string, limit = 5000): Promise<BookedTrade[]> {
+    return this.tradesOf(account, { limit });
+  }
+
+  async accounts(): Promise<string[]> {
+    return (await this.trades.distinct('account')) as string[];
+  }
+
+  async readControl(): Promise<Control> {
+    const doc = await this.control.findOne({ _id: CONTROL_ID });
+    return { _id: CONTROL_ID, updatedAt: 0, ...DEFAULT_CONTROL, ...(doc ?? {}) };
+  }
+
+  async writeControl(patch: Partial<Omit<Control, '_id'>>): Promise<Control> {
+    await this.control.updateOne({ _id: CONTROL_ID }, { $set: { ...patch, updatedAt: Date.now() } }, { upsert: true });
+    return this.readControl();
+  }
+
+  async writeHeartbeat(hb: Heartbeat): Promise<void> {
+    await this.heartbeat.replaceOne({ _id: hb._id }, hb, { upsert: true });
+  }
+
+  async saveTrade(t: BookedTrade): Promise<void> {
+    const _id = `${t.account}:${t.key}`;
+    await this.trades.replaceOne({ _id }, { ...t }, { upsert: true });
+  }
+
+  async tradesOf(account: string, opts: { day?: string; limit?: number } = {}): Promise<BookedTrade[]> {
+    const q: Record<string, unknown> = { account };
+    if (opts.day) q.day = opts.day;
+    const rows = await this.trades
+      .find(q)
+      .sort({ confirmTime: -1 })
+      .limit(opts.limit ?? 200)
+      .toArray();
+    return rows.map(({ _id, ...t }) => t as BookedTrade).reverse();
+  }
+
+  async deleteAccount(account: string): Promise<void> {
+    await this.trades.deleteMany({ account });
+    await this.sessions.deleteMany({ account });
+    await this.heartbeat.deleteOne({ _id: account });
+  }
+
+  async saveSession(
+    meta: Omit<StoredSession, '_id' | 'history' | 'live' | 'updatedAt'>,
+    data: SessionData,
+    withHistory: boolean,
+  ): Promise<void> {
+    const _id = `${meta.account}:${meta.day}`;
+    const set: Record<string, unknown> = { ...meta, updatedAt: Date.now(), live: pack({ minutes: data.minutes, ticks: data.ticks, gamma: data.gamma ?? [] }) };
+    if (withHistory) set.history = pack({ bars5: data.bars5, bars1: data.bars1, daily: data.daily });
+    await this.sessions.updateOne({ _id }, { $set: set }, { upsert: true });
+  }
+
+  async loadSession(account: string, day: string): Promise<{ meta: StoredSession; data: SessionData } | null> {
+    const doc = await this.sessions.findOne({ _id: `${account}:${day}` });
+    if (!doc) return null;
+    const hist = unpack<Pick<SessionData, 'bars5' | 'bars1' | 'daily'>>(doc.history) ?? { bars5: [], bars1: [], daily: [] };
+    const live = unpack<Pick<SessionData, 'minutes' | 'ticks' | 'gamma'>>(doc.live) ?? { minutes: [], ticks: [] };
+    return { meta: doc, data: { day, contract: doc.contract, step: doc.step, ...hist, ...live } };
+  }
+}
