@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
-import { type BookedTrade, type SessionData, CANDLE_SECS, buildRun, istDay, resolveCfg, sessionOpen } from './core.ts';
+import { type BookedTrade, type SessionData, CANDLE_SECS, buildRun, istDay, marketOf, resolveCfg, sessionOpen } from './core.ts';
 import { CLOSE_MIN, OPEN_MIN } from './calendar.ts';
 import { REPO_ROOT, loadEnv } from './env.ts';
 import { ArStore, closeMongo } from './store.ts';
@@ -49,11 +49,12 @@ export function checkSession(
 ): CheckResult {
   const endS = sessionOpen(data.day) + (CLOSE_MIN - OPEN_MIN) * 60 + 60;
   const run = buildRun(data, cfg, endS);
+  const market = marketOf(data.contract.symbol);
   const { bars, result } = run;
   const replay = new Map<string, (typeof result.trades)[number]>(
     result.trades
       .filter((t) => bars[t.confirmIndex]!.time + CANDLE_SECS >= bookFromS)
-      .map((t) => [`${bars[t.confirmIndex]!.time}:${t.dir}`, t] as const),
+      .map((t) => [`${market}:${bars[t.confirmIndex]!.time}:${t.dir}`, t] as const),
   );
   const out: CheckResult = { compared: 0, mismatches: [], missing: [], extra: [] };
   const live = new Map(booked.filter((t) => t.day === data.day && t.status !== 'cancelled').map((t) => [t.key, t] as const));
@@ -85,7 +86,7 @@ export function checkSession(
 
 async function main(): Promise<number> {
   const { values: a } = parseArgs({
-    options: { day: { type: 'string' }, account: { type: 'string', default: 'live' }, file: { type: 'string' } },
+    options: { day: { type: 'string' }, account: { type: 'string', default: 'live' }, market: { type: 'string', default: 'NIFTY' }, file: { type: 'string' } },
   });
   loadEnv();
   let data: SessionData;
@@ -94,7 +95,7 @@ async function main(): Promise<number> {
   let bookFromS: number;
   let cfg: ArStrategyCfg;
   if (a.file || !process.env.MONGODB_URI) {
-    const file = a.file ?? path.join(REPO_ROOT, 'apps/signal-engine/data/ticks/ar-trader', `${a.account}-${a.day}.json.gz`);
+    const file = a.file ?? path.join(REPO_ROOT, 'apps/signal-engine/data/ticks/ar-trader', `${a.account}-${a.market}-${a.day}.json.gz`);
     const body = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')) as {
       meta: { bookFromS: number };
       cfg: ArStrategyCfg;
@@ -111,14 +112,14 @@ async function main(): Promise<number> {
     const day = a.day ?? istDay(Date.now() / 1000);
     const store = await ArStore.open();
     try {
-      const s = await store.loadSession(a.account!, day);
+      const s = await store.loadSession(a.account!, day, a.market!);
       if (!s) {
-        console.log(`no session ${a.account}:${day} in Mongo`);
+        console.log(`no session ${a.account}:${a.market}:${day} in Mongo`);
         return 2;
       }
       data = s.data;
       bookFromS = s.meta.bookFromS;
-      booked = await store.tradesOf(a.account!, { day });
+      booked = await store.tradesOf(a.account!, { day, market: a.market });
       declined = new Set();
       cfg = booked[0]?.settings ?? resolveCfg({ ...(await store.readControl()).nse, ...(await store.readControl()).shared });
     } finally {

@@ -9,7 +9,7 @@ import { readShared } from '../../lib/tv/ar-shared';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, STEPS } from '../../lib/tv/ar-strategy';
 
 /**
- * Review of every trade the AR auto paper trader took (ar-trader/, NIFTY futures): grouped by session like the
+ * Review of every trade the AR auto paper trader took (ar-trader/, NSE futures): grouped by session like the
  * Momentum review, each with its recorded 5-minute chart (footprint, volume, gamma levels as known at confirmation),
  * the 4-step checklist at the confirmation candle, the event log and the settings it was taken with.
  */
@@ -48,7 +48,7 @@ function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onC
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded bg-purple-600 px-1 text-[10px] font-bold text-white">AR</span>
-            <span className="font-display font-semibold">NIFTY</span>
+            <span className="font-display font-semibold">{t.market ?? 'NIFTY'}</span>
             <DirBadge t={t} />
             {t.gamma ? (
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${t.gamma.regime === 'positive' ? 'bg-sky-100 text-sky-800' : 'bg-orange-100 text-orange-800'}`}>
@@ -99,7 +99,7 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 font-display text-2xl">
-              NIFTY futures <DirBadge t={t} />
+              {t.market ?? 'NIFTY'} futures <DirBadge t={t} />
               <span className="text-base font-medium text-ink/55">· {dateLabel(t.day)}</span>
             </h2>
             <p className="mt-1 text-sm text-ink/60">
@@ -335,6 +335,7 @@ export default function ArAutoPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<(typeof OUTCOMES)[number]>('all');
   const [day, setDay] = useState('');
+  const [market, setMarket] = useState('');
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [reload, setReload] = useState(0);
   const refetch = useCallback(() => setReload((n) => n + 1), []);
@@ -353,7 +354,10 @@ export default function ArAutoPage() {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [account, reload]);
 
-  const trades = useMemo(() => res?.trades ?? [], [res]);
+  const allTrades = useMemo(() => res?.trades ?? [], [res]);
+  const markets = useMemo(() => [...new Set(allTrades.map((t) => t.market ?? 'NIFTY'))].sort(), [allTrades]);
+  // every number on the page follows the future filter
+  const trades = useMemo(() => (market ? allTrades.filter((t) => (t.market ?? 'NIFTY') === market) : allTrades), [allTrades, market]);
   const done = trades.filter((t) => t.status === 'closed');
   const gross = done.reduce((a, t) => a + (t.pnl ?? 0), 0);
   const points = done.reduce((a, t) => a + (t.points ?? 0), 0);
@@ -377,7 +381,7 @@ export default function ArAutoPage() {
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Paper-trade review</p>
           <h1 className="font-display text-3xl tracking-tight">AR auto trades</h1>
           <p className="mt-1 text-sm text-ink/65">
-            Every trade the AR auto paper trader took on NIFTY futures, with its recorded footprint chart and gamma levels.
+            Every trade the AR auto paper trader took on NSE futures (NIFTY, BANKNIFTY and five stock futures), with its recorded footprint chart and gamma levels.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {(res?.accounts ?? ['live']).map((a) => (
@@ -468,6 +472,17 @@ export default function ArAutoPage() {
             {OUTCOMES.map((o) => (
               <option key={o} value={o}>
                 {o}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">
+          <span className="text-ink/60">Future</span>
+          <select value={market} onChange={(e) => setMarket(e.target.value)} className="rounded border border-black/10 bg-panel px-2 py-1">
+            <option value="">all</option>
+            {markets.map((m) => (
+              <option key={m} value={m}>
+                {m}
               </option>
             ))}
           </select>

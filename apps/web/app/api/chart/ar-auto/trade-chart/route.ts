@@ -6,7 +6,7 @@ import type { ArTradeChartResponse } from '../../../../../lib/tv/ar-auto';
 
 /**
  * One AR auto trade's review chart, rebuilt from what the service recorded that session (ar_auto_sessions):
- *   GET ?account=live&key=<confirmation time>:<dir>
+ *   GET ?account=live&key=<market>:<confirmation time>:<dir>
  * → the trade, the 5-minute candles of its session and the one before, a footprint per candle (recorded ticks where
  *   the service's feed covered the candle, else the 1-minute estimate: the same code the strategy used), and the
  *   gamma levels as known when the trade was confirmed.
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const account = q.get('account') ?? 'live';
   const key = q.get('key') ?? '';
-  if (!/^[a-z0-9_-]{1,20}$/.test(account) || !/^\d{9,11}:(long|short)$/.test(key)) {
+  if (!/^[a-z0-9_-]{1,20}$/.test(account) || !/^[A-Z0-9&-]{1,20}:\d{9,11}:(long|short)$/.test(key)) {
     return NextResponse.json({ error: 'bad account or key' }, { status: 400 });
   }
   try {
@@ -29,12 +29,13 @@ export async function GET(req: Request) {
     if (!trade) return NextResponse.json({ error: 'no such trade' }, { status: 404 });
     const { _id, ...t } = trade;
     void _id;
-    const id = `${account}:${t.day}`;
+    const market = t.market ?? key.split(':')[0]!;
+    const id = `${account}:${market}:${t.day}`;
     const meta = await store.sessions.findOne({ _id: id }, { projection: { updatedAt: 1 } });
     if (!meta) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
     let hit = cache.get(id);
     if (!hit || hit.updatedAt !== meta.updatedAt) {
-      const s = await store.loadSession(account, t.day);
+      const s = await store.loadSession(account, t.day, market);
       if (!s) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
       hit = { updatedAt: meta.updatedAt, chart: sessionChart(s.data), gamma: s.data.gamma ?? [] };
       if (cache.size > 30) cache.delete(cache.keys().next().value!);

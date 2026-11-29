@@ -16,6 +16,7 @@ import {
   crosses,
   hhmmss,
   istDay,
+  marketOf,
   resolveCfg,
   sessionOpen,
 } from './core.ts';
@@ -141,7 +142,7 @@ export class Trader {
     };
     for (const m of [...a.history.bars1.filter((b) => b.time >= open && istDay(b.time) === a.day), ...(a.resume?.minutes ?? [])]) this.minuteMap.set(m.time, m);
     this.lastLtt = this.data.ticks.at(-1)?.t ?? 0;
-    this.book = new Book(st ? await st.tradesOf(this.deps.account, { day: a.day }) : []);
+    this.book = new Book(st ? await st.tradesOf(this.deps.account, { day: a.day, market: this.market }) : []);
     this.startedAtMs = a.nowMs;
     this.bookFromS = Math.floor(a.nowMs / 1000);
     this.status = 'waiting';
@@ -153,6 +154,11 @@ export class Trader {
         `${this.data.gamma?.length ?? 0} gamma snapshot(s)`,
     );
     await this.save(true);
+  }
+
+  /** The future this trader books ("NIFTY"): from its contract, so known once `init` has run. */
+  get market(): string {
+    return this.data ? marketOf(this.data.contract.symbol) : '';
   }
 
   /**
@@ -370,7 +376,7 @@ export class Trader {
     const read = run?.result.reads.at(-1);
     const trades = this.book ? this.book.list().filter((t) => t.day === this.data?.day) : [];
     const hb: Heartbeat = {
-      _id: this.deps.account,
+      _id: `${this.deps.account}:${this.market}`,
       mode: this.deps.mode,
       status: this.status,
       detail: this.detail,
@@ -408,6 +414,7 @@ export class Trader {
     this.data.minutes = [...this.minuteMap.values()].sort((a, b) => a.time - b.time);
     const meta = {
       account: this.deps.account,
+      market: this.market,
       mode: this.deps.mode,
       day: this.day,
       contract: this.data.contract,
@@ -426,7 +433,7 @@ export class Trader {
     if (this.deps.localDir) {
       try {
         mkdirSync(this.deps.localDir, { recursive: true });
-        const file = path.join(this.deps.localDir, `${this.deps.account}-${this.day}.json.gz`);
+        const file = path.join(this.deps.localDir, `${this.deps.account}-${this.market}-${this.day}.json.gz`);
         const body = { meta, cfg: this.cfg, data: this.data, trades: this.book.list(), declined: this.declined };
         writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(body))));
       } catch (e) {

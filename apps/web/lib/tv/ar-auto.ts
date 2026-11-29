@@ -3,7 +3,7 @@ import type { GammaLevel, GammaRegime } from './gamma-history.ts';
 import type { Heartbeat } from '../../ar-trader/store.ts';
 
 /**
- * The chart's view of the AR auto paper trader (ar-trader/, an always-on process for NIFTY futures): what
+ * The chart's view of the AR auto paper trader (ar-trader/, an always-on process for NSE futures): what
  * GET /api/chart/ar-auto returns. Types only and small helpers, so client components can import it.
  */
 export interface ArAutoResponse {
@@ -11,6 +11,10 @@ export interface ArAutoResponse {
   error?: string;
   /** 'live', or 'replay' while a replay is running and the live service is not. */
   account: string;
+  /** The future this response is about ("NIFTY"): its heartbeat, open trade and resting order. */
+  market: string;
+  /** Every future the account has a heartbeat for. */
+  markets: string[];
   heartbeat: Heartbeat | null;
   /** The heartbeat is fresh (the process is alive). */
   running: boolean;
@@ -46,6 +50,19 @@ export interface ArTradeChartResponse {
   } | null;
   /** When the session's snapshots were read (unix s), for the chart's markers. */
   gammaReads: number[];
+}
+
+/**
+ * The future's underlying ("NIFTY", "RELIANCE") from a contract symbol ("NIFTY26DECFUT.NFO") or a chart symbol
+ * ("NIFTY1!.NFO"): the trader runs one book per future, and trades, sessions and heartbeats carry it.
+ */
+export function marketOf(symbol: string): string {
+  return symbol.toUpperCase().replace(/\.NFO$/, '').replace(/1!$/, '').replace(/\d{2}[A-Z]{3}FUT$/, '');
+}
+
+/** The chart symbol's future, when it is one the trader can trade (an NSE future, "RELIANCE1!.NFO"); else null. */
+export function chartMarket(symbol: string): string | null {
+  return /\.NFO$|1!$/i.test(symbol) ? marketOf(symbol) : null;
 }
 
 /** A heartbeat older than this means the process is not running. */

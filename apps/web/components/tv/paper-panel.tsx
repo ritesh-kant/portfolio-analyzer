@@ -678,7 +678,7 @@ export function PaperPanel({
           key={k}
           type="button"
           onClick={() => setAcct(k)}
-          title={k === 'ar' ? 'The AR auto paper trader (NIFTY futures), kept by the always-on service' : 'Your manual paper account'}
+          title={k === 'ar' ? 'The AR auto paper trader (NIFTY, BANKNIFTY and five stock futures), kept by the always-on service' : 'Your manual paper account'}
           className={`px-2 py-1 ${acct === k ? 'bg-[#2962ff] text-white' : 'text-[#b2b5be] hover:text-white'}`}
         >
           {label}

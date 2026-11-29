@@ -9,13 +9,16 @@ import { loadEnv } from './env.ts';
  * MongoDB for the AR auto trader (database `MONGODB_DB_NAME`, default `portfolio_analyzer`, as the Python services):
  *
  *   ar_auto_control    _id 'nifty': the chart's switch and settings — { enabled, shared, nse, lots, initial }
- *   ar_auto_heartbeat  _id = account ('live' | 'replay'): the service's status every few seconds
- *   ar_auto_trades     _id = '<account>:<key>': one paper trade (BookedTrade), order to exit, with its settings
- *                      snapshot and the checklist at confirmation
- *   ar_auto_sessions   _id = '<account>:<day>': what the session's decisions depended on (history at start, the
+ *   ar_auto_heartbeat  _id = '<account>:<market>' ('live:NIFTY', 'replay:RELIANCE'): one future's status every few
+ *                      seconds; '<account>' alone = the process (holiday, error before any future started)
+ *   ar_auto_trades     _id = '<account>:<key>' (key = '<market>:<confirm time>:<dir>'): one paper trade (BookedTrade),
+ *                      order to exit, with its settings snapshot and the checklist at confirmation
+ *   ar_auto_sessions   _id = '<account>:<market>:<day>': what the session's decisions depended on (history at start, the
  *                      session's 1-minute candles, ticks and gamma snapshots), gzipped, for the replay check and the
  *                      trade charts on /ar-auto
- *   ar_auto_gamma      _id = '<symbol>:<asOf>': the NIFTY gamma snapshots the service records every 15 minutes
+ *   ar_auto_gamma      _id = '<symbol>:<asOf>': each future's gamma snapshots, recorded every 15 minutes
+ *
+ * One process trades several futures (one book per future, `marketOf`); the switch and settings are shared.
  */
 
 export const CONTROL_ID = 'nifty';
@@ -68,6 +71,8 @@ export interface Heartbeat {
 export interface StoredSession {
   _id: string;
   account: string;
+  /** The future's underlying ("NIFTY"). */
+  market: string;
   mode: 'live' | 'replay';
   day: string;
   contract: Contract;
@@ -174,9 +179,10 @@ export class ArStore {
     await this.trades.replaceOne({ _id }, { ...t }, { upsert: true });
   }
 
-  async tradesOf(account: string, opts: { day?: string; limit?: number } = {}): Promise<BookedTrade[]> {
+  async tradesOf(account: string, opts: { day?: string; limit?: number; market?: string } = {}): Promise<BookedTrade[]> {
     const q: Record<string, unknown> = { account };
     if (opts.day) q.day = opts.day;
+    if (opts.market) q.market = opts.market;
     const rows = await this.trades
       .find(q)
       .sort({ confirmTime: -1 })
@@ -188,7 +194,7 @@ export class ArStore {
   async deleteAccount(account: string): Promise<void> {
     await this.trades.deleteMany({ account });
     await this.sessions.deleteMany({ account });
-    await this.heartbeat.deleteOne({ _id: account });
+    await this.heartbeat.deleteMany({ _id: { $regex: `^${account}(:|$)` } });
   }
 
   async saveSession(
@@ -196,14 +202,14 @@ export class ArStore {
     data: SessionData,
     withHistory: boolean,
   ): Promise<void> {
-    const _id = `${meta.account}:${meta.day}`;
+    const _id = `${meta.account}:${meta.market}:${meta.day}`;
     const set: Record<string, unknown> = { ...meta, updatedAt: Date.now(), live: pack({ minutes: data.minutes, ticks: data.ticks, gamma: data.gamma ?? [] }) };
     if (withHistory) set.history = pack({ bars5: data.bars5, bars1: data.bars1, daily: data.daily });
     await this.sessions.updateOne({ _id }, { $set: set }, { upsert: true });
   }
 
-  async loadSession(account: string, day: string): Promise<{ meta: StoredSession; data: SessionData } | null> {
-    const doc = await this.sessions.findOne({ _id: `${account}:${day}` });
+  async loadSession(account: string, day: string, market: string): Promise<{ meta: StoredSession; data: SessionData } | null> {
+    const doc = await this.sessions.findOne({ _id: `${account}:${market}:${day}` });
     if (!doc) return null;
     const hist = unpack<Pick<SessionData, 'bars5' | 'bars1' | 'daily'>>(doc.history) ?? { bars5: [], bars1: [], daily: [] };
     const live = unpack<Pick<SessionData, 'minutes' | 'ticks' | 'gamma'>>(doc.live) ?? { minutes: [], ticks: [] };

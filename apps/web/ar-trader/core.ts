@@ -1,4 +1,5 @@
 import { avrDays, dailyAtrByDay, nseFrontMonthSince, sessionBoxes } from '../lib/tv/ar.ts';
+import { marketOf } from '../lib/tv/ar-auto.ts';
 import {
   type ArPendingOrder,
   type ArStrategyCfg,
@@ -181,10 +182,13 @@ export interface BookEvent {
 
 /** One AR trade on the paper account, from its order to its exit. Prices in index points, P&L in ₹ before costs. */
 export interface BookedTrade {
-  /** `<confirmation candle time>:<dir>`: stable across runs. */
+  /** `<market>:<confirmation candle time>:<dir>`: stable across runs. */
   key: string;
   account: string;
   day: string;
+  /** The future's underlying ("NIFTY", "RELIANCE"): one book per future (`marketOf`). */
+  market: string;
+  /** The chart symbol of the front month ("NIFTY1!.NFO"). */
   symbol: string;
   instrumentKey: string;
   tag: 'AR';
@@ -241,7 +245,11 @@ export interface BookCtx {
   bookFromS: number;
 }
 
-const keyOf = (bars: Bar[], confirmIndex: number, dir: 'long' | 'short') => `${bars[confirmIndex]!.time}:${dir}`;
+
+export { marketOf };
+
+const keyOf = (bars: Bar[], confirmIndex: number, dir: 'long' | 'short', market: string) =>
+  `${market}:${bars[confirmIndex]!.time}:${dir}`;
 const timeAt = (bars: Bar[], i: number | null) => (i == null ? null : (bars[i]?.time ?? null));
 
 export interface BookChange {
@@ -264,6 +272,7 @@ export class Book {
 
   apply(run: Run, ctx: BookCtx): { changes: BookChange[]; declined: { key: string; reason: string }[] } {
     const { bars, result } = run;
+    const market = marketOf(ctx.contract.symbol);
     const changes = new Map<string, BookChange>();
     const declinedNow: { key: string; reason: string }[] = [];
     const touch = (t: BookedTrade, ev?: Omit<BookEvent, 'at'>) => {
@@ -289,10 +298,11 @@ export class Book {
       return true;
     };
     const fresh = (dir: 'long' | 'short', confirmIndex: number, o: { limit: number; stop: number; target: number; rule: ArTrade['entryRule']; warnings: string[]; until: number | null }): BookedTrade => ({
-      key: keyOf(bars, confirmIndex, dir),
+      key: keyOf(bars, confirmIndex, dir, market),
       account: ctx.account,
       day: ctx.day,
-      symbol: 'NIFTY1!.NFO',
+      market,
+      symbol: `${market}1!.NFO`,
       instrumentKey: ctx.contract.key,
       tag: 'AR',
       dir,
@@ -331,7 +341,7 @@ export class Book {
     // a resting order
     const p: ArPendingOrder | null | undefined = result.pending;
     if (p) {
-      const key = keyOf(bars, p.confirmIndex, p.dir);
+      const key = keyOf(bars, p.confirmIndex, p.dir, market);
       seen.add(key);
       if (admit(key, p.confirmIndex)) {
         let t = this.trades.get(key);
@@ -350,7 +360,7 @@ export class Book {
 
     // fills and exits
     for (const tr of result.trades) {
-      const key = keyOf(bars, tr.confirmIndex, tr.dir);
+      const key = keyOf(bars, tr.confirmIndex, tr.dir, market);
       seen.add(key);
       if (!admit(key, tr.confirmIndex)) continue;
       let t = this.trades.get(key);
@@ -397,7 +407,7 @@ export class Book {
 
     // booked orders that are gone: cancelled (never filled), or (should not happen) a trade that vanished
     for (const t of this.trades.values()) {
-      if (t.day !== ctx.day || t.account !== ctx.account || seen.has(t.key)) continue;
+      if (t.day !== ctx.day || t.account !== ctx.account || t.market !== market || seen.has(t.key)) continue;
       if (t.status === 'working') {
         const ci = bars.findIndex((b) => b.time === t.confirmTime);
         const skip = result.skips.find((k) => k.step === 'entry' && k.dir === t.dir && k.index >= ci);
@@ -437,11 +447,13 @@ export interface AccountView {
 }
 
 /** The account from its trades: balance = capital + realized gross P&L (no costs modelled), open P&L at `price`. */
-export function accountView(trades: BookedTrade[], initial: number, price: number | null): AccountView {
+export function accountView(trades: BookedTrade[], initial: number, price: number | null, market?: string): AccountView {
   const closed = trades.filter((t) => t.status === 'closed');
   const realized = closed.reduce((a, t) => a + (t.pnl ?? 0), 0);
-  const open = trades.find((t) => t.status === 'open') ?? null;
-  const working = trades.find((t) => t.status === 'working') ?? null;
+  // the account holds every future's trades; the open trade and the resting order shown are this chart's future's
+  const mine = (t: BookedTrade) => market == null || (t.market ?? 'NIFTY') === market;
+  const open = trades.find((t) => t.status === 'open' && mine(t)) ?? null;
+  const working = trades.find((t) => t.status === 'working' && mine(t)) ?? null;
   const unrealized = open && open.entry != null && price != null ? (price - open.entry) * (open.dir === 'long' ? 1 : -1) * open.qty : 0;
   return {
     initial,

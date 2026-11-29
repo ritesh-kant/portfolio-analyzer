@@ -45,7 +45,13 @@ export function ArAutoAccount({
   const history = [...trades.filter((t) => t.status === 'closed' || t.status === 'cancelled')].reverse();
   const view = r?.view;
   const last = price ?? r?.heartbeat?.lastPrice ?? null;
-  const upl = (t: BookedTrade) => (t.entry != null && last != null ? (last - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty : 0);
+  // the account books several futures; the last price known here is this chart's future's only
+  const here = (t: BookedTrade) => (t.market ?? 'NIFTY') === (r?.market ?? 'NIFTY');
+  const lastOf = (t: BookedTrade) => (here(t) ? last : null);
+  const upl = (t: BookedTrade) => {
+    const l = lastOf(t);
+    return t.entry != null && l != null ? (l - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty : 0;
+  };
   const openPnl = pos.reduce((a, t) => a + upl(t), 0);
   const closed = trades.filter((t) => t.status === 'closed');
   const wins = closed.filter((t) => (t.pnl ?? 0) > 0).length;
@@ -74,6 +80,7 @@ export function ArAutoAccount({
   const dirCell = (t: BookedTrade) => (
     <td className={td}>
       {tag}
+      <span className="text-[#d1d4dc]">{t.market ?? 'NIFTY'}</span>{' '}
       <span style={{ color: t.dir === 'long' ? GREEN : RED }}>{t.dir === 'long' ? 'Long' : 'Short'}</span> {t.qty}
     </td>
   );
@@ -163,7 +170,7 @@ export function ArAutoAccount({
                   row(
                     t,
                     <>
-                      <td className={td}>{hb?.contract?.symbol ?? t.symbol}</td>
+                      <td className={td}>{t.symbol}</td>
                       {dirCell(t)}
                       <td className={td}>{px(t.entry)}</td>
                       <td className={td}>
@@ -172,7 +179,7 @@ export function ArAutoAccount({
                       </td>
                       <td className={td}>{px(t.target)}</td>
                       <td className={td}>{when(t.entryTime)}</td>
-                      <td className={td}>{px(last)}</td>
+                      <td className={td}>{px(lastOf(t))}</td>
                       <td className={td} style={{ color: tone(upl(t)) }}>
                         {signed(upl(t))}
                       </td>
@@ -274,7 +281,7 @@ export function ArAutoAccount({
             <div className="col-span-full mt-1 text-[#787b86]">
               Gross P&L: brokerage, STT and exchange charges are not deducted. Filled by the AR strategy&apos;s own rules on the 5-minute candles
               (pull-back limit, stop at the stop or the candle&apos;s open when it gaps through, target never on the fill candle), acted on as
-              trades arrive. Contract: {hb?.contract ? `${hb.contract.symbol} (lot ${hb.contract.lotSize})` : '—'}.
+              trades arrive. Futures traded: {r?.markets.length ? r.markets.join(', ') : '—'} (1 lot each); this chart: {hb?.contract ? `${hb.contract.symbol} (lot ${hb.contract.lotSize})` : '—'}.
             </div>
           </div>
         ) : null}

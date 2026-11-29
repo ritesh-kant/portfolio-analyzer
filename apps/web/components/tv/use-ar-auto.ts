@@ -8,7 +8,7 @@ import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
  * The AR auto paper trader as the chart sees it: polls GET /api/chart/ar-auto every few seconds while `on`, and
  * offers the panel's switch (POST /api/chart/ar-auto/control).
  */
-export function useArAuto(on: boolean): {
+export function useArAuto(on: boolean, market = 'NIFTY'): {
   data: ArAutoResponse | null;
   setEnabled: (v: boolean) => Promise<string | null>;
   refresh: () => void;
@@ -22,7 +22,7 @@ export function useArAuto(on: boolean): {
     const ctl = new AbortController();
     const poll = async () => {
       try {
-        const r = await fetch('/api/chart/ar-auto', { cache: 'no-store', signal: ctl.signal });
+        const r = await fetch(`/api/chart/ar-auto?market=${encodeURIComponent(market)}`, { cache: 'no-store', signal: ctl.signal });
         const body = (await r.json()) as ArAutoResponse;
         if (!stop) setData(body);
       } catch {
@@ -36,7 +36,7 @@ export function useArAuto(on: boolean): {
       ctl.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [on, nonce]);
+  }, [on, nonce, market]);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   const setEnabled = useCallback(
     async (enabled: boolean) => {

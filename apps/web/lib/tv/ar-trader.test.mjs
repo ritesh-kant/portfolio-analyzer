@@ -60,7 +60,7 @@ test('ar-trader book: order → fill → stop moves → exit, P&L = points × lo
   const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: ['path warns'] };
   let r = book.apply(fakeRun({ n: 3, pending }), ctx());
   const t = book.list()[0];
-  assert.equal(t.key, `${OPEN + 600}:long`);
+  assert.equal(t.key, `NIFTY:${OPEN + 600}:long`);
   assert.equal(t.status, 'working');
   assert.equal(t.qty, 65);
   assert.equal(t.orderUntil, OPEN + 600 + 3 * 300);
@@ -91,7 +91,7 @@ test('ar-trader book: declines trades confirmed before the start or with the swi
   const book = new Book();
   const pending = { dir: 'short', limit: 100, stop: 102, target: 94, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
   let r = book.apply(fakeRun({ n: 3, pending }), ctx({ bookFromS: OPEN + 3600 }));
-  assert.deepEqual(r.declined, [{ key: `${OPEN + 600}:short`, reason: 'confirmed before the service started' }]);
+  assert.deepEqual(r.declined, [{ key: `NIFTY:${OPEN + 600}:short`, reason: 'confirmed before the service started' }]);
   assert.equal(book.list().length, 0);
 
   const book2 = new Book();
@@ -113,9 +113,9 @@ test('ar-trader book: declines trades confirmed before the start or with the swi
 test('ar-trader replay check: flags a booked trade that differs from the batch replay', () => {
   // no candles today → the replay takes nothing: a booked trade is reported as extra
   const data = { day: DAY, contract, step: 1, bars5: [], bars1: [], daily: [], minutes: [], ticks: [] };
-  const booked = [{ key: `${OPEN}:long`, day: DAY, status: 'closed', stopMoves: [] }];
+  const booked = [{ key: `NIFTY:${OPEN}:long`, day: DAY, status: 'closed', stopMoves: [] }];
   const r = checkSession(data, cfg, booked, new Set(), OPEN);
-  assert.deepEqual(r.extra, [`${OPEN}:long`]);
+  assert.deepEqual(r.extra, [`NIFTY:${OPEN}:long`]);
 });
 
 test('ar-trader replay feed: price updates rebuild each minute candle; ticks (day volume) only when asked', () => {
@@ -213,4 +213,30 @@ test('ar-trader gamma: each candle sees only snapshots read before it closed (no
 test('resolveCfg: gamma is fixed to "as he trades it"; a gamma stored before 2026-11-29 is ignored', () => {
   assert.equal(resolveCfg({ gamma: 'off', minVolume: 1 }).gamma, 'levels');
   assert.equal(resolveCfg({ gamma: 'off', minVolume: 1 }).minVolume, 1);
+});
+
+test('several futures: marketOf / chartMarket, and each future keeps its own book (keys, cancels, account view)', async () => {
+  const { marketOf, chartMarket } = await import('./ar-auto.ts');
+  assert.equal(marketOf('NIFTY26DECFUT.NFO'), 'NIFTY');
+  assert.equal(marketOf('BANKNIFTY1!.NFO'), 'BANKNIFTY');
+  assert.equal(marketOf('RELIANCE26DECFUT.NFO'), 'RELIANCE');
+  assert.equal(chartMarket('INFY1!.NFO'), 'INFY');
+  assert.equal(chartMarket('TCS.NS'), null, 'a stock chart is not a future');
+  const rel = { symbol: 'RELIANCE26DECFUT.NFO', key: 'NSE_FO|1', expiry: '2026-12-29', lotSize: 500, tickSize: 0.1 };
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  const book = new Book();
+  book.apply(fakeRun({ n: 3, pending }), ctx());
+  book.apply(fakeRun({ n: 3, pending }), ctx({ contract: rel }));
+  const keys = book.list().map((t) => [t.key, t.market, t.symbol, t.qty]);
+  assert.deepEqual(keys.sort(), [
+    [`NIFTY:${OPEN + 600}:long`, 'NIFTY', 'NIFTY1!.NFO', 65],
+    [`RELIANCE:${OPEN + 600}:long`, 'RELIANCE', 'RELIANCE1!.NFO', 500],
+  ]);
+  // NIFTY's next run no longer has the order: only NIFTY's is cancelled, RELIANCE's stays working
+  book.apply(fakeRun({ n: 4 }), ctx());
+  const by = Object.fromEntries(book.list().map((t) => [t.market, t.status]));
+  assert.deepEqual(by, { NIFTY: 'cancelled', RELIANCE: 'working' });
+  const v = accountView(book.list(), 500_000, null, 'RELIANCE');
+  assert.equal(v.working?.market, 'RELIANCE');
+  assert.equal(accountView(book.list(), 500_000, null, 'NIFTY').working, null);
 });

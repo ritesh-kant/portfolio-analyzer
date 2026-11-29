@@ -1,10 +1,20 @@
-# AR auto paper trader (NIFTY futures)
+# AR auto paper trader (NSE futures)
 
 An always-on process that runs the chart's **AR Strategy** (`lib/tv/ar-strategy.ts`, Christopher Creamer's
-Auction Resolution model) on the **NIFTY front-month future** for the whole NSE session and paper-trades it.
-Nothing is ever sent to a broker. The chart shows its account as **AR auto** in the Paper Trading panel, its
-status and on/off switch in the AR model panel, and its open position as purple **AR** lines on the chart. Every
-trade, with its recorded chart, is on the **/ar-auto** page (nav: "AR auto").
+Auction Resolution model) on **seven NSE front-month futures** for the whole NSE session and paper-trades them:
+**NIFTY, BANKNIFTY, RELIANCE, HDFCBANK, ICICIBANK, INFY and TCS** (`LIVE_SYMBOLS` in `main.ts`; `--symbols` to
+change). Nothing is ever sent to a broker. The chart shows the account as **AR auto** in the Paper Trading panel, its
+status and on/off switch in the AR model panel, and the open position of the future on screen as purple **AR**
+lines. Every trade, with its recorded chart, is on the **/ar-auto** page (nav: "AR auto"), filterable by future.
+
+**Several futures, one connection (2026-11-29).** Upstox allows two feed connections and the Mac recorder uses the
+other, so one process subscribes to all seven on one connection and runs one book per future (`Trader` per contract):
+its own candles, footprints, gamma snapshots (from its own options), trades, session record and heartbeat
+(`live:<FUTURE>`). Trade keys are `<FUTURE>:<confirmation time>:<dir>`. The switch, the lot count (1 lot each) and the
+AR settings are shared by all. FINNIFTY and MIDCPNIFTY were left out: their futures barely trade (54% / 40% of 5-minute
+candles empty), so the footprint would mostly be empty. Measured: all seven start in ~5 s, peak 365 MB, one strategy
+round over all seven ~75 ms on a Mac (the 0.5 vCPU / 1 GB task is kept). Replays are one future at a time
+(`--replay DAY --symbol RELIANCE1!.NFO`); `pnpm ar:check --day … --market RELIANCE` checks one.
 
 ## What it does
 

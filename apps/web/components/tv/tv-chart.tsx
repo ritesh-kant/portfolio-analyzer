@@ -239,7 +239,7 @@ import {
 } from './paper-panel';
 import { ArAutoLevels, PaperOverlay, type QuickOrder } from './paper-overlay';
 import { useArAuto, useArAutoSettingsSync } from './use-ar-auto';
-import { arAutoStatusLine } from '../../lib/tv/ar-auto';
+import { arAutoStatusLine, chartMarket } from '../../lib/tv/ar-auto';
 import { BrokerPanel } from './broker-panel';
 import { TradeDialog } from './trade-dialog';
 import {
@@ -4686,16 +4686,18 @@ export function TvChart({
     save('tv:paperPrefs', next);
   }, []);
   const getMainSeries = useCallback(() => mainRef.current?.series ?? null, []);
-  // The AR auto paper trader (ar-trader/, NIFTY front-month future): polled while the AR Strategy or the paper panel
-  // is on; this chart's AR Strategy settings are posted for it (the per-market ones only from an NSE chart).
-  const arAuto = useArAuto(ready && (!!arStratCfg || paperOpen));
+  // The AR auto paper trader (ar-trader/: NIFTY, BANKNIFTY and five stock futures, front month): polled while the AR
+  // Strategy or the paper panel is on, for this chart's future (NIFTY on any other chart); this chart's AR Strategy
+  // settings are posted for it (the per-market ones only from an NSE chart).
+  const chartFuture = chartMarket(symbol);
+  const arAuto = useArAuto(ready && (!!arStratCfg || paperOpen), chartFuture ?? 'NIFTY');
   useArAutoSettingsSync(arStratCfg ? (arStratCfg.arStrat ?? {}) : null, timeZone === 'Asia/Kolkata', ready && !!arStratCfg);
-  const arAutoContract = arAuto.data?.heartbeat?.contract?.symbol ?? null;
-  const arAutoHere = /^NIFTY1!(\.NFO)?$/i.test(symbol) || (arAutoContract != null && symbol.toUpperCase() === arAutoContract);
+  // this chart shows a future the trader books (its front month or that contract itself)
+  const arAutoHere = chartFuture != null && arAuto.data?.market === chartFuture;
   // a replayed session's prices are not today's: its open P&L uses the replay's own last price
   const arAutoPrice = arAuto.data?.account === 'live' ? (arAutoHere ? lastPrice : null) : (arAuto.data?.heartbeat?.lastPrice ?? null);
   const arAutoLive = arAutoHere
-    ? (arAuto.data?.trades ?? []).filter((t) => t.status === 'open' || t.status === 'working')
+    ? (arAuto.data?.trades ?? []).filter((t) => (t.status === 'open' || t.status === 'working') && (t.market ?? 'NIFTY') === chartFuture)
     : [];
   const quickOrder = useCallback(
     (o: QuickOrder): string | null =>

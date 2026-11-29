@@ -50,7 +50,8 @@ export async function POST(req: Request) {
     const store = await ArStore.open();
     if (body.shared && typeof body.shared === 'object') await store.writeControl({ shared: sharedPart(body.shared) });
     const ids = (await store.sessions.find({ _id: { $regex: '^replay:' } }, { projection: { _id: 1 } }).toArray()).map((d) => String(d._id));
-    const days = [...new Set(ids.map((id) => id.slice('replay:'.length)))].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    // 'replay:<market>:<day>': one run per future and day
+    const days = [...new Set(ids.map((id) => id.slice('replay:'.length)))].filter((d) => /^[A-Z0-9&-]{1,20}:\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     if (!days.length) return NextResponse.json({ error: 'the replay account has no sessions to re-run' }, { status: 404 });
     const job: ReplayJob = { ...idle(), running: true, days, startedAt: Date.now() };
     g.__arReplayJob = job;
@@ -66,26 +67,27 @@ async function runAll(job: ReplayJob, main: string) {
     job.log.push(line);
     if (job.log.length > 200) job.log.splice(0, job.log.length - 200);
   };
-  for (const day of job.days) {
-    job.day = day;
+  for (const item of job.days) {
+    job.day = item;
+    const [market, day] = item.split(':') as [string, string];
     const code = await new Promise<number>((resolve) => {
-      const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', main, '--replay', day], {
+      const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', main, '--replay', day, '--symbol', `${market}1!.NFO`], {
         cwd: process.cwd(),
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const onData = (b: Buffer) => {
-        for (const line of b.toString().split('\n')) if (line.trim()) note(`${day} ${line.trim()}`);
+        for (const line of b.toString().split('\n')) if (line.trim()) note(`${item} ${line.trim()}`);
       };
       p.stdout.on('data', onData);
       p.stderr.on('data', onData);
       p.on('error', (e) => {
-        note(`${day} could not start: ${e.message}`);
+        note(`${item} could not start: ${e.message}`);
         resolve(1);
       });
       p.on('close', (c) => resolve(c ?? 1));
     });
-    (code === 0 ? job.done : job.failed).push(day);
+    (code === 0 ? job.done : job.failed).push(item);
     if (code === 3) {
       note('Upstox refused the request: the access token needs refreshing');
       break;
