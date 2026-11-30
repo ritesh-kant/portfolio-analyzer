@@ -20,6 +20,8 @@ import {
 } from '../../lib/tv/paper';
 import type { ArAutoResponse } from '../../lib/tv/ar-auto';
 import { ArAutoAccount } from './ar-auto-account';
+import { usePanelHeight } from './panel-height';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
 
 const GREEN = '#089981';
 const RED = '#f23645';
@@ -511,6 +513,7 @@ export function PaperPanel({
   onPrefs,
   onHotkeys,
   arAuto,
+  onShowTrade,
 }: {
   state: PaperState;
   symbol: string;
@@ -534,7 +537,10 @@ export function PaperPanel({
   onHotkeys?: () => void;
   /** The AR auto trader's account (ar-trader/): shown instead of the manual one when picked in the switcher. */
   arAuto?: { data: ArAutoResponse | null; price: number | null };
+  /** A trade in a list was clicked: every open chart shows it (symbol, entry, exit, gamma at the entry). */
+  onShowTrade?: (f: TradeFocus) => void;
 }) {
+  const panel = usePanelHeight();
   const [tab, setTab] = useState<Tab>('positions');
   const [acct, setAcctState] = useState<'manual' | 'ar'>(() => {
     try {
@@ -686,13 +692,15 @@ export function PaperPanel({
       ))}
     </div>
   ) : null;
-  if (arAuto && acct === 'ar') return <ArAutoAccount r={arAuto.data} price={arAuto.price} switcher={switcher} onClose={onClose} />;
+  if (arAuto && acct === 'ar') return <ArAutoAccount r={arAuto.data} price={arAuto.price} switcher={switcher} onClose={onClose} onShowTrade={onShowTrade} panel={panel} />;
 
   return (
     <div
-      className="flex h-[240px] shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
+      className="relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
+      style={{ height: panel.height }}
       data-tv-ui
     >
+      {panel.handle}
       <div className="scrollbar-none flex shrink-0 items-center overflow-x-auto border-b border-[#2a2e39] [&>*]:shrink-0">
         {switcher}
         {tabBtn('positions', 'Positions', positions.length)}
@@ -969,7 +977,24 @@ export function PaperPanel({
                 </thead>
                 <tbody>
                   {state.history.map((t) => (
-                    <tr key={t.id} className="border-t border-[#1e222d]">
+                    <tr
+                      key={t.id}
+                      onClick={() =>
+                        onShowTrade?.({
+                          symbol: t.symbol,
+                          t: t.openedAt,
+                          entryTime: t.openedAt,
+                          exitTime: t.closedAt,
+                          entry: t.entry,
+                          exit: t.exit,
+                          dir: t.dir,
+                          pnl: t.pnl,
+                          label: `${t.dir === 'long' ? 'Long' : 'Short'} ${t.symbol.replace(/\.(NS|BO)$|=[FX]$/, '').replace(/1!\.NFO$/, ' fut')} · ${fmtTime(t.openedAt)}`,
+                        })
+                      }
+                      title="Show this trade on every open chart, with the gamma levels known at its entry"
+                      className="cursor-pointer border-t border-[#1e222d] hover:bg-[#1e222d]"
+                    >
                       <td className={td}>{fmtTime(t.closedAt)}</td>
                       <td className={td}>{t.symbol.replace(/\.(NS|BO)$|=[FX]$/, '')}</td>
                       <td className={td} style={{ color: t.dir === 'long' ? GREEN : RED }}>

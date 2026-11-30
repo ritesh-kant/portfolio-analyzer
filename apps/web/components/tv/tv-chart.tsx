@@ -218,6 +218,7 @@ import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, runArStrategy } from '../../l
 import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
 import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
 import { type GammaScope, type GammaSnap, gammaLevelInfo } from '../../lib/tv/gamma-history';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
@@ -1203,6 +1204,8 @@ export function TvChart({
   // Multi-chart layout: panes tell each other about symbol / interval changes (the flags are the layout menu's).
   const chanRef = useRef<BroadcastChannel | null>(null);
   const goToTimeRef = useRef<(t: number, sym: string) => void>(() => {});
+  const showTradeRef = useRef<(f: TradeFocus, broadcast?: boolean) => void>(() => {});
+  const goLiveRef = useRef<(broadcast?: boolean) => void>(() => {});
   const syncedOnce = useRef(false);
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -1215,8 +1218,19 @@ export function TvChart({
         symbolChanged: boolean;
         tfChanged: boolean;
         goTo?: number;
+        trade?: TradeFocus;
+        live?: boolean;
       }>,
     ) => {
+      // a trade was picked in another pane's trade list: this pane shows the same trade (symbol, moment, gamma)
+      if (e.data.trade) {
+        showTradeRef.current(e.data.trade, false);
+        return;
+      }
+      if (e.data.live) {
+        goLiveRef.current(false);
+        return;
+      }
       // a trade was clicked in another pane: centre this one on the same moment (see goToBar)
       if (typeof e.data.goTo === 'number') {
         goToTimeRef.current(e.data.goTo, e.data.symbol);
@@ -1866,8 +1880,17 @@ export function TvChart({
     };
   }, [ready, gexKey, symbol, gexDays, gexConvention]);
   const gexRes = gex && gex.key === gexKey ? gex.res : null;
+  // A past trade picked in the trading panel (see showTradeRef): while it is shown, today's gamma levels are hidden so
+  // the only gamma on the chart is the snapshot that trade was taken with. "Go live" brings them back.
+  const [tradeFocus, setTradeFocus] = useState<TradeFocus | null>(null);
+  const pastTradeShown = !!tradeFocus && tradeFocus.symbol === symbol;
   const gexShown =
-    !!gexCfg && !gexCfg.hidden && !hiddenAll(gexCfg.id) && replayEnd == null && !!gexRes?.supported;
+    !!gexCfg &&
+    !gexCfg.hidden &&
+    !hiddenAll(gexCfg.id) &&
+    replayEnd == null &&
+    !!gexRes?.supported &&
+    !pastTradeShown;
 
   const gexStatus = (): ReactNode => {
     if (!gexRes) return <span className="text-[#787b86]">loading…</span>;
@@ -2277,10 +2300,18 @@ export function TvChart({
 
   // A clicked AR trade's gamma: the levels of the snapshot the strategy read at that trade's confirmation (not today's),
   // as price lines, until cleared or another trade is clicked. Dotted when it was too old for the strategy's levels.
-  const [arGammaPin, setArGammaPin] = useState<{ symbol: string; asOf: number; scope: GammaScope; fresh: boolean; close: number } | null>(null);
+  // `snap`: carried with the pin when it came from the trade list (the strategy's snapshots may not be loaded)
+  const [arGammaPin, setArGammaPin] = useState<{
+    symbol: string;
+    asOf: number;
+    scope: GammaScope;
+    fresh: boolean;
+    close: number;
+    snap?: GammaSnap;
+  } | null>(null);
   const arGammaPinSnap =
-    arGammaPin && arGammaPin.symbol === symbol && arGamma.symbol === symbol
-      ? (arGamma.snaps.find((g) => g.asOf === arGammaPin.asOf) ?? null)
+    arGammaPin && arGammaPin.symbol === symbol
+      ? (arGammaPin.snap ?? (arGamma.symbol === symbol ? (arGamma.snaps.find((g) => g.asOf === arGammaPin.asOf) ?? null) : null))
       : null;
   const arGammaStack = arStratCfg?.arStrat?.gammaStack ?? AR_STRATEGY_DEFAULTS.gammaStack;
   const arGammaLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(null);
@@ -2907,6 +2938,99 @@ export function TvChart({
     }
     goToBar(lo, false);
   };
+
+  // A trade picked in the trading panel's lists (manual paper history, AR auto trades): this chart switches to its
+  // symbol, centres on its entry, draws its entry / exit and the gamma levels known at that moment, and every other
+  // open chart does the same (each on its own timeframe).
+  const pendingTradeRef = useRef<TradeFocus | null>(null);
+  showTradeRef.current = (f, broadcast = true) => {
+    if (broadcast) chanRef.current?.postMessage({ trade: f, symbol: f.symbol, tfId, symbolChanged: false, tfChanged: false });
+    setTradeFocus(f);
+    pendingTradeRef.current = f;
+    if (f.symbol !== symbol) setSymbol(f.symbol);
+    else setTradeJumpTick((n) => n + 1);
+  };
+  // back to now on every open chart: today's gamma levels return, the trade's lines and gamma go, latest candles in view
+  goLiveRef.current = (broadcast = true) => {
+    if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
+    pendingTradeRef.current = null;
+    setTradeFocus(null);
+    setArGammaPin(null);
+    chartRef.current?.timeScale().scrollToRealTime();
+    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+    setAutoScale(true);
+  };
+  const [tradeJumpTick, setTradeJumpTick] = useState(0);
+  const tradeBarsReady = raw.key.startsWith(`${symbol}|${tf.source}|`) && bars.length > 0;
+  useEffect(() => {
+    const f = pendingTradeRef.current;
+    if (!f || f.symbol !== symbol || !tradeBarsReady) return;
+    pendingTradeRef.current = null;
+    // after the chart has set this symbol's data (that effect scrolls to the latest candles)
+    const id = window.setTimeout(() => goToTimeRef.current(f.entryTime ?? f.t, f.symbol), 50);
+    return () => window.clearTimeout(id);
+  }, [symbol, tradeBarsReady, tradeJumpTick, raw.key]);
+  // the gamma levels known at the trade's entry: the last snapshot read at or before it
+  useEffect(() => {
+    if (!tradeFocus) return;
+    const ctl = new AbortController();
+    const at = tradeFocus.entryTime ?? tradeFocus.t;
+    const pick = (snaps: GammaSnap[]) => {
+      let best: GammaSnap | null = null;
+      // an AR trade names the snapshot it was taken with; otherwise the last one read at or before the entry
+      if (tradeFocus.gammaAsOf != null) best = snaps.find((g) => g.asOf === tradeFocus.gammaAsOf) ?? null;
+      if (!best) for (const g of snaps) if (g.asOf <= at && (!best || g.asOf > best.asOf)) best = g;
+      if (!best) {
+        setArGammaPin(null);
+        return;
+      }
+      const scope = arStratCfg?.arStrat?.gammaScope ?? AR_STRATEGY_DEFAULTS.gammaScope;
+      const freshMin = arStratCfg?.arStrat?.gammaFresh ?? AR_STRATEGY_DEFAULTS.gammaFresh;
+      const fresh = tradeFocus.gammaAsOf === best.asOf && tradeFocus.gammaFresh != null ? tradeFocus.gammaFresh : at - best.asOf <= freshMin * 60;
+      setArGammaPin({ symbol: tradeFocus.symbol, asOf: best.asOf, scope: tradeFocus.gammaScope ?? scope, fresh, close: at, snap: best });
+    };
+    if (arGamma.symbol === tradeFocus.symbol && arGamma.snaps.length) pick(arGamma.snaps);
+    else
+      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(tradeFocus.symbol)}`, { signal: ctl.signal })
+        .then((r) => r.json() as Promise<{ snaps?: GammaSnap[] }>)
+        .then((res) => pick(res.snaps ?? []))
+        .catch(() => {
+          if (!ctl.signal.aborted) setArGammaPin(null);
+        });
+    return () => ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per picked trade
+  }, [tradeFocus]);
+  // its entry and exit as price lines
+  const tradeLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(null);
+  useEffect(() => {
+    const old = tradeLinesRef.current;
+    if (old) {
+      try {
+        for (const l of old.lines) old.series.removePriceLine(l);
+      } catch {
+        /* series already removed */
+      }
+      tradeLinesRef.current = null;
+    }
+    const main = mainRef.current;
+    if (!main || !tradeFocus || tradeFocus.symbol !== symbol) return;
+    const lines: IPriceLine[] = [];
+    const side = tradeFocus.dir === 'short' ? 'Short' : 'Long';
+    if (tradeFocus.entry != null)
+      lines.push(main.series.createPriceLine({ price: tradeFocus.entry, color: '#2962ff', lineWidth: 2 as LineWidth, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: `${side} entry` }));
+    if (tradeFocus.exit != null)
+      lines.push(
+        main.series.createPriceLine({
+          price: tradeFocus.exit,
+          color: (tradeFocus.pnl ?? 0) >= 0 ? UP : DOWN,
+          lineWidth: 2 as LineWidth,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'Exit',
+        }),
+      );
+    tradeLinesRef.current = { series: main.series, lines };
+  }, [tradeFocus, symbol, chartType, fp.on, bars.length > 0]);
   const stratInd = indicators.find((i) => i.type === 'arstrat') ?? null;
   const lotSize = meta?.lotSize;
   const tickSize = meta?.tickSize;
@@ -5105,6 +5229,44 @@ export function TvChart({
                 </div>
               ) : null}
             </>
+            {pastTradeShown && tradeFocus ? (
+              <div
+                data-tv-ui
+                role="status"
+                className="absolute left-1/2 top-2 z-20 flex max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-md border border-[#ffb74d]/60 bg-[#2a2215] py-1 pl-2 pr-1 text-[12px] text-[#e0e3eb] shadow-lg"
+                title={
+                  arGammaPin?.snap
+                    ? `Gamma levels as read ${new Date(wallClock(arGammaPin.snap.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}${arGammaPin.fresh ? '' : ' (older than the strategy’s freshness limit)'}. Today’s gamma levels are hidden until you go live.`
+                    : 'No gamma snapshot was recorded before this trade. Today’s gamma levels are hidden until you go live.'
+                }
+              >
+                <span className="shrink-0 rounded bg-[#ffb74d] px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-[#1e1a10]">Past trade</span>
+                <span className="truncate">
+                  {tradeFocus.label}
+                  {tradeFocus.pnl != null ? (
+                    <span style={{ color: tradeFocus.pnl >= 0 ? UP : DOWN }}>
+                      {' '}
+                      · {tradeFocus.pnl >= 0 ? '+' : '−'}
+                      {Math.abs(tradeFocus.pnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </span>
+                  ) : null}
+                  <span className="text-[#b2b5be]">
+                    {arGammaPin?.snap
+                      ? ` · γ as at ${new Date(wallClock(arGammaPin.snap.asOf, displayTz) * 1000).toISOString().slice(11, 16)}${arGammaPin.fresh ? '' : ' (stale)'}`
+                      : ' · no γ snapshot'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => goLiveRef.current()}
+                  title="Back to now on every open chart, with today's gamma levels"
+                  className="ml-1 flex shrink-0 items-center gap-1 rounded bg-[#2962ff] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#1e53e5]"
+                >
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#f23645]" />
+                  Go live
+                </button>
+              </div>
+            ) : null}
             {status === 'loading' ? (
               <div className="pointer-events-none absolute right-16 top-2 z-10 rounded bg-[#1e222d] px-2 py-1 text-xs text-[#b2b5be]">
                 Loading {symbol}…
@@ -5528,6 +5690,7 @@ export function TvChart({
                   prefs={prefs}
                   onPrefs={updatePrefs}
                   onHotkeys={() => setHotkeyDlg(true)}
+                  onShowTrade={(f) => showTradeRef.current(f)}
                   arAuto={{ data: arAuto.data, price: arAutoPrice }}
                 />
               ) : null}

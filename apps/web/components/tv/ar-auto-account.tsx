@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { type ArAutoResponse, istClock } from '../../lib/tv/ar-auto';
 import { STEPS } from '../../lib/tv/ar-strategy';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
 
 const GREEN = '#089981';
 const RED = '#f23645';
@@ -21,6 +22,24 @@ const when = (unixS: number | null) => {
 
 type Tab = 'positions' | 'orders' | 'history' | 'account';
 
+/** What the charts need to show a booked AR trade. */
+export function focusOf(t: BookedTrade): TradeFocus {
+  return {
+    symbol: t.symbol,
+    t: t.confirmTime,
+    entryTime: t.entryTime,
+    exitTime: t.exitTime,
+    entry: t.entry ?? t.limit,
+    exit: t.exit,
+    dir: t.dir,
+    pnl: t.pnl,
+    gammaAsOf: t.gamma?.asOf ?? null,
+    gammaFresh: t.gamma?.fresh,
+    gammaScope: t.gamma?.scope,
+    label: `AR ${t.dir} ${t.market} · ${when(t.entryTime ?? t.confirmTime)}${t.status === 'cancelled' ? ' (cancelled)' : ''}`,
+  };
+}
+
 /**
  * The "AR auto" paper account in the Paper Trading panel: read-only, kept by the AR auto trader process (ar-trader/)
  * in Mongo, separate from the manual paper accounts in this browser. Every trade is tagged AR.
@@ -30,12 +49,18 @@ export function ArAutoAccount({
   price,
   switcher,
   onClose,
+  onShowTrade,
+  panel,
 }: {
   r: ArAutoResponse | null;
   /** The chart's last price when it shows the traded contract (fresher than the heartbeat's). */
   price: number | null;
   switcher: ReactNode;
   onClose: () => void;
+  /** A row was clicked: every open chart shows that trade (its symbol, entry, gamma then). */
+  onShowTrade?: (f: TradeFocus) => void;
+  /** The trading panel's resizable height and its drag handle (shared with the manual account). */
+  panel?: { height: number; handle: ReactNode };
 }) {
   const [tab, setTab] = useState<Tab>('positions');
   const [open, setOpen] = useState<string | null>(null);
@@ -113,7 +138,15 @@ export function ArAutoAccount({
       </tr>
     ) : null;
   const row = (t: BookedTrade, cells: ReactNode) => [
-    <tr key={t.key} onClick={() => setOpen(open === t.key ? null : t.key)} className="cursor-pointer border-b border-[#2a2e39] text-[#d1d4dc] hover:bg-[#1e222d]">
+    <tr
+      key={t.key}
+      onClick={() => {
+        setOpen(open === t.key ? null : t.key);
+        onShowTrade?.(focusOf(t));
+      }}
+      title="Show this trade on every open chart, with the gamma levels known at its entry"
+      className="cursor-pointer border-b border-[#2a2e39] text-[#d1d4dc] hover:bg-[#1e222d]"
+    >
       {cells}
     </tr>,
     detail(t),
@@ -122,7 +155,8 @@ export function ArAutoAccount({
   const badge = !r?.available ? 'unavailable' : r.account === 'replay' ? 'AR auto · REPLAY' : 'AR auto';
 
   return (
-    <div className="flex h-[240px] shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]" data-tv-ui>
+    <div className="relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]" style={{ height: panel?.height ?? 240 }} data-tv-ui>
+      {panel?.handle}
       <div className="scrollbar-none flex shrink-0 items-center overflow-x-auto border-b border-[#2a2e39] [&>*]:shrink-0">
         {switcher}
         {tabBtn('positions', 'Positions', pos.length)}
