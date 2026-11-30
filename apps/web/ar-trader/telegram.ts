@@ -76,9 +76,11 @@ export function telegramFromEnv(env: NodeJS.ProcessEnv = process.env): TelegramC
  * A notifier for the trader's book changes. Messages go out one at a time in order; a failure is logged (without the
  * token) and never thrown, so Telegram can never hold up or stop the trader.
  */
-export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, fetcher: typeof fetch = fetch) {
+export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, fetcher: typeof fetch = fetch, retryMs = 3000) {
   let chain: Promise<void> = Promise.resolve();
-  const send = async (text: string) => {
+  // never let the token reach a log line, even inside an error message
+  const redact = (v: unknown) => String(v).split(cfg.token).join('<token>');
+  const send = async (text: string, attempt = 1): Promise<void> => {
     try {
       const res = await fetcher(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
         method: 'POST',
@@ -93,10 +95,17 @@ export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, 
         } catch {
           /* no body */
         }
-        log(`telegram: HTTP ${res.status}${why ? ` ${why}` : ''}`);
+        log(`telegram: HTTP ${res.status}${why ? ` ${redact(why)}` : ''}`);
       }
     } catch (e) {
-      log(`telegram: ${e instanceof Error ? e.name : 'error'}`);
+      // a network error (fetch's TypeError, a timeout): one retry after 3 s, then give up on this message
+      const err = e as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+      const cause = err.cause ? ` (${err.cause.code ?? err.cause.message ?? ''})` : '';
+      log(`telegram: ${err.name ?? 'error'} ${redact(err.message ?? '')}${redact(cause)}${attempt === 1 ? '; retrying' : ''}`);
+      if (attempt === 1) {
+        await new Promise((r) => setTimeout(r, retryMs));
+        return send(text, 2);
+      }
     }
   };
   const notify = (c: BookChange) => {

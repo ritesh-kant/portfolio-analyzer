@@ -76,7 +76,20 @@ test('telegram: config from env, and the notifier sends in order and never logs 
     throw new TypeError('fetch failed for https://api.telegram.org/botSECRET123/sendMessage');
   };
   await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), bad)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
-  assert.deepEqual(logs, ['telegram: HTTP 400 Bad Request: chat not found', 'telegram: TypeError']);
+  let calls = 0;
+  const downOnce = async (url, init) => {
+    if (calls++ === 0) return down();
+    return ok(url, init);
+  };
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), downOnce, 1)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
+  assert.equal(calls, 2, 'a network error is retried once');
+  assert.equal(sent.length, 3, 'and the retry is sent');
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down, 1)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
+  assert.deepEqual(logs, [
+    'telegram: HTTP 400 Bad Request: chat not found',
+    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',
+    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',
+    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage',
+  ]);
   assert.ok(logs.every((l) => !l.includes('SECRET123')));
 });
