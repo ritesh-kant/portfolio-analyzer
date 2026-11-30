@@ -58,7 +58,12 @@ class Reader {
   skip(wire: number) {
     if (wire === 0) this.varint();
     else if (wire === 1) this.pos += 8;
-    else if (wire === 2) this.pos += this.varint();
+    else if (wire === 2) {
+      // read the length first: `this.pos += this.varint()` reads pos BEFORE varint() moves it past the length bytes,
+      // which rewound the reader on every skipped message (e.g. the empty optionGreeks Upstox sends for futures)
+      const len = this.varint();
+      this.pos += len;
+    }
     else if (wire === 5) this.pos += 4;
     else throw new Error(`unsupported wire type ${wire}`);
   }

@@ -33,6 +33,21 @@ test('ar-trader proto: a full-mode update round-trips through the V3 wire format
   assert.deepEqual(msg.feeds['NSE_FO|58875'], m);
 });
 
+// A real live_feed frame (NIFTY future, 2026-11-30 09:57): it carries an EMPTY optionGreeks message and oi/tbq/tsq,
+// which the decoder skips. A skip bug (`pos += varint()`) rewound the reader there and lost ~80% of that day's frames.
+const REAL_FRAME = 'CAESzAIKDE5TRV9GT3w1ODg3NRK7AhK2AgqzAgobCWZmZmbGSdlAEKG/3tWiNBhBITMzMzPTGNlAEn8KFwjDARFmZmZmxknZQBhBIZqZmZn5StlAChgIhgMRAAAAAMBJ2UAYggEhAAAAAABL2UAKGAiCARGamZmZeUnZQBiCASFmZmZmBkvZQAoXCEERZmZmZiZJ2UAYjAYhzczMzAxL2UAKFwhBEQAAAAAASdlAGIQCITMzMzMTS9lAGgAiaQozCgIxZBEAAAAAgC/ZQBkAAAAAAFzZQCHNzMzMTCzZQClmZmZmxknZQDDQ/0w4wOjIxKI0CjIKAkkxEQAAAADASdlAGQAAAACATdlAIQAAAADASdlAKWZmZmYmS9lAMPI5OOC12tWiNCnhehSuB0bZQDDQ/0w5AAAAoNiIZ0FJAAAAAGibEEFRAAAAACBIEEEgARiT097VojQ=';
+
+test('ar-trader proto: a real Upstox frame with skipped fields (empty optionGreeks, oi) decodes fully', () => {
+  const msg = decodeFeed(new Uint8Array(Buffer.from(REAL_FRAME, 'base64')));
+  const m = msg.feeds['NSE_FO|58875'];
+  assert.ok(m, 'the NIFTY feed is decoded');
+  assert.ok(m.ltpc && m.ltpc.ltp > 25000 && m.ltpc.ltt > 1796000000000);
+  assert.equal(m.quotes.length, 5);
+  assert.ok(m.vtt > 0, 'total volume (needed to store a tick) is read after the skipped optionGreeks');
+  assert.ok(m.ohlc.some((c) => c.interval === 'I1' && c.ts > 0));
+  assert.ok(msg.currentTs > 1796000000000);
+});
+
 test('ar-trader: 5-minute candles from 1-minute ones are anchored at 09:15 IST', () => {
   const m = (k, o, h, l, c, v) => ({ time: OPEN + k * 60, open: o, high: h, low: l, close: c, volume: v });
   const bars = fiveMinute([m(0, 10, 12, 9, 11, 5), m(4, 11, 15, 10, 14, 7), m(5, 14, 14, 13, 13, 1), m(7, 13, 16, 12, 16, 2)]);
