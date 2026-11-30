@@ -530,3 +530,43 @@ new to this repo and testable on our data: **(1) the Fibonacci 0.705–0.886 zon
 close-beyond-0.886 invalidation and a target at the opposite swing**, and **(2) value-area premium/discount**. The
 piece he leans on most, **real footprint absorption with the two-candle LVN entry**, can't be tested honestly until
 we have bid/ask tick data. Lab runs are exploratory; anything worth believing still needs a pre-registered BT number.
+
+---
+
+## Where our engine differs from the course (keep this current)
+
+The engine is `apps/web/lib/tv/ar-strategy.ts` (chart, live trader, replays and `pnpm bt:ar` all run it). Every
+setting that is a number of ours, not his, is labelled "our number" in the chart's checklist. This list is what to read
+before changing a rule, so a change moves us toward the course, never away from it by accident. Update it with every
+rule change (date + why).
+
+**His order, which the engine follows** (re-read 2026-11-30, `[F 28:40–29:40]`): higher-timeframe bias → gamma regime
+(context: how to manage, not where) → sessions → location (premium/discount, VP edges, Fib zone, **gamma levels count
+as locations**) → wait for price → footprint confirmation → stop where the idea is wrong, target the next level. Gamma
+never triggers an entry; order flow overrides it.
+
+| Rule | Course | Engine | Status |
+|---|---|---|---|
+| Confirmation data | Live footprint (real order flow) | **Only footprints from recorded ticks confirm** (2026-11-30). 1-minute estimates only with the chart's exploration switch / replay `--footprint estimates`; never live | Matches him (a data rule) |
+| Trading against the bias | "Never against the bias at any level (Fib zone, Asia level, gamma level)" `[S 1:21, 1:57, 2:04]`. ⚠️ His own 18 May / 28 Apr live trades went against it | **Blocked** (`gammaCounter: 'block'`, 2026-11-30, the user's call: follow the course rule). `'warn'` = before | Aligned with the course rule (not with those two live trades) |
+| Which levels | One or two key levels planned before the open | **The session's first fresh snapshot picks 2 major levels** (`gammaPlan: 2`; most labels first, then nearest price: the ranking is ours); only those are locations that day. Targets still use every level. 0 = every level all day (before) | Aligned (2026-11-30). Band 0.5 × ATR still ours |
+| Positive gamma management | Take profit quickly, trail tight, skip breakouts | **Target = the first level of any kind past the entry** (`gammaPositiveTarget: 'first'`, 2026-11-30); breakeven sooner. Negative gamma still holds to the next major level | Aligned (2026-11-30) |
+| Sideways market | No-trade rule for unclear conditions `[S+V 1:09]`; "fade the extremes" in rotation | **No trade when the 4h reads sideways** (`sideways: 'block'`, 2026-11-30, the user's call: never without a trend). `'warn'` = before. 30 Nov replays (estimated footprints, 49 sessions): 26 trades +2.72R → 21 trades −4.40R, i.e. the 5 sideways fades it removes made +7.12R; live 30 Nov unchanged (0 either way under the other rules). Small sample, estimates only | Aligned with "no trade without a trend" |
+| Confirmation rule | Decision tree: aggression at the level fails, pressure flips `[S+V 3:09–3:10]` | `flowRule: 'tree'` default; absorption-on-one-candle (`'video'`) is optional | Matches; the chart's "absorbed" label marks the failed-push candle under 'tree' |
+| Session window | New York 09:30–11:00 | NSE 09:15–15:15 (our choice) | Deviation by market |
+| Path (Asia-range AVR levels) | Checks the path to target | Not checked on NSE (no overnight session) | Not applicable |
+| Numbers he never gave | — | `legTrades` 3 per range, `confirmWithin` 6 candles, `minRR` 1.5, `minVolume` (low-volume skip), stop buffer | Ours, labelled in the UI |
+
+**2026-11-30 before/after of the three alignments** (the only data with gamma snapshots AND recorded ticks is 30 Nov
+live; the replay days have no gamma snapshots, so their 28 trades are identical old vs new):
+
+| 30 Nov live (5 trades before) | Trades left | R |
+|---|---|---|
+| Before (warn, every level, major target) | 5 | +0.52R (BANKNIFTY +1.06, −1.00, 0.00, +0.29; NIFTY +0.17) |
+| Block counter-trend only | 1 (BANKNIFTY 15:05 long) | +0.29R |
+| Key levels only | 0: every traded strike (e.g. C7·Ab3·D+·CV·PV) became stacked after the open; at 09:15 the top levels were C1 65,537 and C3·Ab2 64,544 | 0 |
+| Positive-gamma target only | 5, same outcomes (no level lay between entry and the old target) | +0.52R |
+| All three (new default) | 0 | 0 |
+
+One day decides nothing. Note for the plan rule: the 09:05 pre-open snapshot's level prices sit ~650 points below the
+09:20 one on BANKNIFTY (the basis/scale before the open), so plan by strike (as coded), never by price.

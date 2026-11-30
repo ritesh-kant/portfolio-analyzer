@@ -8,6 +8,7 @@ import {
   STEPS,
   arStrategyDefaults,
 } from '../../lib/tv/ar-strategy';
+import { usePanelHeight } from './panel-height';
 import type { IndicatorCfg } from '../../lib/tv/indicator-defs';
 import {
   COST_DEFAULTS,
@@ -116,6 +117,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   absorbVol: 'Absorption volume ×',
   flipShare: 'Delta flip share',
   flowRule: 'Order-flow rule',
+  footprint: 'Footprint that confirms',
   absorbAt: 'Absorption candle',
   zone: 'Zone',
   gamma: 'Gamma',
@@ -123,6 +125,9 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   gammaBand: 'Gamma level band (× ATR)',
   gammaFresh: 'Gamma snapshot max age (min)',
   gammaStack: 'Stacked strike labels',
+  gammaCounter: 'Against the 4h trend at a gamma level',
+  gammaPlan: 'Key gamma levels per day',
+  gammaPositiveTarget: 'Positive-gamma target',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
@@ -176,6 +181,7 @@ function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined,
 
 export function StrategyTesterPanel(p: Props) {
   const [tab, setTab] = useState<Tab>('overview');
+  const panel = usePanelHeight({ key: 'tv:testerHeight', initial: 300, label: 'the strategy tester' });
   const [costs, setCosts] = useState<CostCfg>(() => ({ ...COST_DEFAULTS, instrument: instrumentFor(p.symbol).id }));
   useEffect(() => setCosts(loadCosts(p.symbol)), [p.symbol]);
   const updateCosts = (patch: Partial<CostCfg>) => {
@@ -295,7 +301,12 @@ export function StrategyTesterPanel(p: Props) {
   };
 
   return (
-    <div className="flex h-[300px] max-h-[40vh] shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]" data-tv-ui>
+    <div
+      className="relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
+      style={{ height: panel.height }}
+      data-tv-ui
+    >
+      {panel.handle}
       <div className="scrollbar-none flex shrink-0 items-center overflow-x-auto border-b border-[#2a2e39] [&>*]:shrink-0">
         <span className="px-3 text-[13px] font-semibold text-white">AR Strategy</span>
         {tabBtn('overview', 'Overview')}

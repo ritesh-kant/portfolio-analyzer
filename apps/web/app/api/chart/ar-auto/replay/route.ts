@@ -9,7 +9,9 @@ import type { ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
 /**
  * Re-run the replay (test) account's sessions with the chart's current switch and settings:
  *   GET               → { running, day, done, total, failed, log, days }
- *   POST { shared? }  → `shared`: the AR Strategy settings this browser's charts share (localStorage), saved as the
+ *   POST { shared?, footprint? } → `footprint: 'estimates'` lets the replays confirm on footprints estimated from
+ *                       1-minute bars (nobody recorded ticks for those days; the live trader never does this).
+ *                       `shared`: the AR Strategy settings this browser's charts share (localStorage), saved as the
  *                       service's settings first, so the replay uses exactly what /chart shows. Then every day the
  *                       replay account has a session for is replayed again, one after another
  *                       (`ar-trader/main.ts --replay DAY`, which reads the switch and settings once at its start).
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
   const main = path.join(process.cwd(), 'ar-trader', 'main.ts');
   // hosted (Vercel): no node processes next to the server, and Node 20 cannot run the .ts CLI
   if (process.env.VERCEL || !existsSync(main)) return NextResponse.json({ error: 'replays run only from the local dev server' }, { status: 501 });
-  let body: { shared?: Partial<ArStrategyCfg> | null } = {};
+  let body: { shared?: Partial<ArStrategyCfg> | null; footprint?: string } = {};
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -55,14 +57,14 @@ export async function POST(req: Request) {
     if (!days.length) return NextResponse.json({ error: 'the replay account has no sessions to re-run' }, { status: 404 });
     const job: ReplayJob = { ...idle(), running: true, days, startedAt: Date.now() };
     g.__arReplayJob = job;
-    void runAll(job, main);
+    void runAll(job, main, body.footprint === 'estimates' ? ['--footprint', 'estimates'] : []);
     return NextResponse.json(job);
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 503 });
   }
 }
 
-async function runAll(job: ReplayJob, main: string) {
+async function runAll(job: ReplayJob, main: string, extra: string[]) {
   const note = (line: string) => {
     job.log.push(line);
     if (job.log.length > 200) job.log.splice(0, job.log.length - 200);
@@ -71,7 +73,7 @@ async function runAll(job: ReplayJob, main: string) {
     job.day = item;
     const [market, day] = item.split(':') as [string, string];
     const code = await new Promise<number>((resolve) => {
-      const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', main, '--replay', day, '--symbol', `${market}1!.NFO`], {
+      const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', main, '--replay', day, '--symbol', `${market}1!.NFO`, ...extra], {
         cwd: process.cwd(),
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],

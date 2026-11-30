@@ -157,7 +157,9 @@ export class ArStore {
   }
 
   async accounts(): Promise<string[]> {
-    return (await this.trades.distinct('account')) as string[];
+    // an account with sessions but no trades (a replay that booked nothing) still gets its tab
+    const [a, b] = await Promise.all([this.trades.distinct('account'), this.sessions.distinct('account')]);
+    return [...new Set([...(a as string[]), ...(b as string[])])];
   }
 
   async readControl(): Promise<Control> {

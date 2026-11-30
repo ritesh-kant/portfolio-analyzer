@@ -61,7 +61,8 @@ const colourFootprints = (bars) =>
   bars.map((b) => {
     const v = b.volume ?? 100;
     const d = (b.close >= b.open ? 1 : -1) * 0.4 * v;
-    return { poc: 0, levels: [{ price: b.close, bid: (v - d) / 2, ask: (v + d) / 2 }], delta: d, total: v, step: 1 };
+    // recorded ticks: only those confirm (base rule since 2026-11-30)
+    return { poc: 0, levels: [{ price: b.close, bid: (v - d) / 2, ask: (v + d) / 2 }], delta: d, total: v, step: 1, source: 'ticks' };
   });
 const runAr = (bars, opts) => runArStrategy(bars, { footprints: colourFootprints(bars), ...opts });
 
@@ -103,13 +104,13 @@ test('environment: an unclear 1h trend or a sideways market takes no trade', () 
   const either = run(segments(50, UP), { entry: 'close', sideways: 'block', sidewaysWhen: 'either' });
   assert.equal(either.trades.length, 0);
   assert.ok(either.skips.some((x) => x.step === 'environment' && /1h sideways, 4h trending: sideways, no trade/.test(x.reason)));
-  // since 2026-11-26 the default read is 4h structure, where sideways only warns (his "fade the extremes")
+  // since 2026-11-26 the default read is 4h structure; since 2026-11-30 sideways blocks there too (it warned before)
   assert.equal(AR_STRATEGY_DEFAULTS.envRule, 'structure');
   // and since the same day confirmation is his order flow, read by his words only
   assert.equal('confirm' in AR_STRATEGY_DEFAULTS, false, 'confirmation is always the footprint');
   assert.equal('candleRule' in AR_STRATEGY_DEFAULTS, false);
   assert.equal(AR_STRATEGY_DEFAULTS.flowRule, 'tree');
-  assert.equal(AR_STRATEGY_DEFAULTS.sideways, 'warn');
+  assert.equal(AR_STRATEGY_DEFAULTS.sideways, 'block', 'no trade without a trend (2026-11-30)');
   assert.equal(AR_STRATEGY_DEFAULTS.sidewaysWhen, 'both');
   assert.equal(AR_STRATEGY_DEFAULTS.trendRule, 'swings');
   // the older break-of-structure rule is still there to compare against
@@ -281,8 +282,8 @@ test('stacked imbalances: each trade records a zone at the fill; "require" skips
 });
 
 // ── phase 4: order-flow confirmation ──
-/** Footprint from [price, bid, ask] rows (low → high). */
-function fpOf(rows, step, source) {
+/** Footprint from [price, bid, ask] rows (low → high); recorded ticks unless `source` is null (an estimate). */
+function fpOf(rows, step, source = 'ticks') {
   const levels = rows.map(([price, bid, ask]) => ({ price, bid, ask }));
   let poc = 0;
   levels.forEach((l, i) => {
@@ -322,25 +323,52 @@ function flowScenario({ absorbVol = 300, flipBid = 30, flipAsk = 70, source } = 
 const runFlow = (bars, footprints, cfg = {}) =>
   runAr(bars, { timeZone: TZ, chartSecs: H, footprints, cfg: { ...ALL_DAY, flowRule: 'ours', ...cfg } });
 
-test('order flow: absorption at the low, then a delta flip → a trade that says where its footprint came from', () => {
+test('order flow: absorption at the low, then a delta flip on recorded ticks → a trade that says where its footprint came from', () => {
   const { bars, footprints } = flowScenario();
   const { trades, reads } = runFlow(bars, footprints, { entry: 'close' });
   assert.equal(trades.length, 1, JSON.stringify(reads.slice(W + 38, W + 42).map((r) => r.checks.confirmation)));
   const t = trades[0];
   assert.equal(t.dir, 'long');
   assert.equal(t.confirmIndex, W + 40);
-  assert.equal(t.flow.source, 'estimated');
+  assert.equal(t.flow.source, 'ticks');
   assert.equal(t.flow.absorbIndex, W + 39);
   assert.equal(t.flow.absorbPrice, 110);
   assert.equal(t.flow.volRatio, 3);
   assert.ok(Math.abs(t.flow.flipShare - 40 / 104) < 1e-9); // the two thin rows add 4 contracts, no delta
   assert.match(reads[W + 39].checks.confirmation.text, /absorption at .*3\.0× volume.*waiting for the delta to flip/);
-  assert.match(reads[W + 40].checks.confirmation.text, /delta flipped \+\d+ .*estimated footprint/);
+  assert.match(reads[W + 40].checks.confirmation.text, /delta flipped \+\d+ .*recorded ticks/);
   // every trade carries its order-flow record (his decision tree by default)
   assert.ok(run(bars, { entry: 'close' }).trades.every((t) => t.flow != null));
-  // recorded ticks on both candles
-  const ticks = flowScenario({ source: 'ticks' });
-  assert.equal(runFlow(ticks.bars, ticks.footprints, { entry: 'close' }).trades[0].flow.source, 'ticks');
+});
+
+test('order flow: a footprint ESTIMATED from 1-minute bars never confirms (base rule, 2026-11-30), on either candle', () => {
+  for (const rule of ['ours', 'video', 'tree']) {
+    const est = flowScenario({ source: null });
+    const r = runFlow(est.bars, est.footprints, { entry: 'close', flowRule: rule, confirmWithin: 2 });
+    assert.equal(r.trades.length, 0, rule);
+    assert.match(r.reads[W + 40].checks.confirmation.text, /no recorded-tick footprint/, rule);
+    assert.ok(r.skips.some((k) => k.reason === 'no recorded-tick footprint for the order-flow check'), rule);
+  }
+  // ticks on the absorption candle but an estimate on the flip candle: still no trade
+  const mixed = flowScenario();
+  delete mixed.footprints[W + 40].source;
+  assert.equal(runFlow(mixed.bars, mixed.footprints, { entry: 'close' }).trades.length, 0);
+  // and the colour-only estimate the default rule sees: no trade
+  const bars = segments(50, UP);
+  const colour = colourFootprints(bars).map(({ source, ...f }) => f);
+  assert.equal(runAr(bars, { timeZone: TZ, chartSecs: H, footprints: colour, cfg: { ...ALL_DAY, entry: 'close' } }).trades.length, 0);
+});
+
+test("order flow: footprint: 'estimates' (the exploration switch) lets an estimate confirm, marked estimated", () => {
+  const est = flowScenario({ source: null });
+  const r = runFlow(est.bars, est.footprints, { entry: 'close', footprint: 'estimates' });
+  assert.equal(r.trades.length, 1);
+  assert.equal(r.trades[0].flow.source, 'estimated');
+  assert.match(r.reads[W + 40].checks.confirmation.text, /estimated footprint/);
+  // with no footprint at all it still cannot confirm, and the reason no longer says "recorded-tick"
+  const blind = runFlow(est.bars, undefined, { entry: 'close', footprint: 'estimates', confirmWithin: 2 });
+  assert.equal(blind.trades.length, 0);
+  assert.ok(blind.skips.some((k) => k.reason === 'no footprint for the order-flow check'));
 });
 
 test('order flow: no trade without absorption, without a flip, or without a footprint, each with its reason', () => {
@@ -356,8 +384,8 @@ test('order flow: no trade without absorption, without a flip, or without a foot
 
   const blind = runFlow(quiet.bars, undefined, { entry: 'close', confirmWithin: 2 });
   assert.equal(blind.trades.length, 0);
-  assert.match(blind.reads[W + 40].checks.confirmation.text, /no footprint for the low candle/);
-  assert.ok(blind.skips.some((k) => k.reason === 'no footprint data for the order-flow check'));
+  assert.match(blind.reads[W + 40].checks.confirmation.text, /no recorded-tick footprint for the low candle/);
+  assert.ok(blind.skips.some((k) => k.reason === 'no recorded-tick footprint for the order-flow check'));
 });
 
 test('LVN entry: the order rests at the confirmation candle’s thinnest row and fills on the pull-back', () => {
@@ -562,9 +590,58 @@ const tanuki = (asOf, { flip = 180, calls = [230], puts = [120], cT = null, pT =
 };
 // Falls 200 → 150, rallies to 179 (just under the HVL at 180, buyers fail there), then drops to 115 through P1 at 120.
 const HVL_FAIL = [[150, 10], [179, 6], [115, 11]];
-// gamma levels as locations is no longer the default (gamma is context only since 2026-11-29): these tests opt in
+// gamma levels as locations, with the rules from before 2026-11-30 (these scenarios trade against the 1h trend, every
+// major level is a location, a positive-gamma target is the next major level): the 30 Nov course rules have their tests
+const OLD_GAMMA = { gammaCounter: 'warn', gammaPlan: 0, gammaPositiveTarget: 'major' };
 const runL = (bars, gamma, cfg = {}) =>
-  runAr(bars, { timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', ...cfg } });
+  runAr(bars, { timeZone: TZ, chartSecs: H, gamma, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', ...OLD_GAMMA, ...cfg } });
+
+test('course rule (2026-11-30): a gamma-level trade against the trend is blocked; gammaCounter: warn keeps the old way', () => {
+  // up from 100 in higher highs and higher lows, into the HVL at 200: a short there is against the 1h trend
+  const bars = segments(100, [[150, 10], [120, 10], [170, 10], [140, 10], [199, 8], [150, 10]]);
+  const snaps = [tanuki(T0 + 8 * H, { flip: 120, calls: [200], puts: [120] })];
+  assert.deepEqual([AR_STRATEGY_DEFAULTS.gammaCounter, AR_STRATEGY_DEFAULTS.gammaPlan, AR_STRATEGY_DEFAULTS.gammaPositiveTarget], ['block', 2, 'first']);
+  const course = runL(bars, snaps, { gammaCounter: 'block' });
+  assert.equal(course.trades.length, 0);
+  assert.ok(course.skips.some((k) => k.step === 'environment' && /against the trend, no trade \(the course: never against the bias/.test(k.reason)), JSON.stringify(course.skips));
+  const old = runL(bars, snaps);
+  assert.equal(old.trades.length, 1);
+  assert.equal(old.reads[old.trades[0].confirmIndex].checks.environment.state, 'warn');
+});
+
+test('course rule (2026-11-30): only the day\'s key levels (gammaPlan) are locations, picked from the first fresh snapshot', () => {
+  const bars = segments(200, HVL_FAIL);
+  // a 5-label strike at 230 outranks the HVL at 180 (one label) and P1 at 120
+  const stacks = [{ strike: 230, labels: ['Ab1', 'C1', 'nCV', 'CV', 'D+'] }];
+  const snaps = [tanuki(T0 + 8 * H, { flip: 180, calls: [230], puts: [120], stacks })];
+  assert.equal(runL(bars, snaps).trades.length, 1, 'every level (before): the HVL short');
+  const one = runL(bars, snaps, { gammaPlan: 1 });
+  assert.equal(one.trades.length, 0, 'one key level: 230 only, the HVL is not planned');
+  // the chart explains the quiet day: the key levels on every read since the plan, and a skip where price reached the HVL
+  const planned = one.reads.find((r) => r.keyLevels);
+  assert.deepEqual(planned.keyLevels.names, ['C1 230.00']);
+  // price reached the HVL (from below) and later P1 (from above): one mark each
+  const off = one.skips.filter((k) => /not one of today's key gamma levels \(C1 230\.00\)/.test(k.reason));
+  assert.equal(off.length, 2, JSON.stringify(one.skips));
+  assert.deepEqual([off[0].step, off[0].dir], ['location', 'short']);
+  assert.match(off[0].reason, /^price reached HVL 180\.00/);
+  assert.equal(runL(bars, snaps).reads.some((r) => r.keyLevels), false, 'gammaPlan 0: no key levels shown');
+  const two = runL(bars, snaps, { gammaPlan: 2 }).trades;
+  assert.deepEqual(two.map((t) => t.gamma.at), ['HVL'], 'two key levels: 230 and the HVL (nearest to price)');
+  assert.equal(two[0].target, 120, 'targets still use every level');
+});
+
+test('course rule (2026-11-30): positive gamma takes profit at the first level past the entry (gammaPositiveTarget)', () => {
+  // above the flip (positive gamma), sellers fail at P1 120; C2 at 160 lies before C1 at 230
+  const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const snaps = [tanuki(T0 + 8 * H, { flip: 100, calls: [230, 160], puts: [120] })];
+  const old = runL(bars, snaps).trades[0];
+  assert.deepEqual([old.gamma.regime, old.gamma.level, old.target], ['positive', 'C1', 230]);
+  const quick = runL(bars, snaps, { gammaPositiveTarget: 'first' }).trades[0];
+  assert.deepEqual([quick.gamma.level, quick.target, quick.outcome], ['C2', 160, 'target']);
+  // negative gamma keeps the next major level: the HVL short holds to P1
+  assert.equal(runL(segments(200, HVL_FAIL), [tanuki(T0 + 8 * H)], { gammaPositiveTarget: 'first' }).trades[0].target, 120);
+});
 
 test('gamma "as he trades it" (levels) is the fixed default, read from the nearest expiry', () => {
   assert.deepEqual(
@@ -1116,7 +1193,7 @@ test('gamma levels: a location price has left gives way to the zone price is in 
   bars[W + 18] = { ...bars[W + 18], low: 121 };
   at(18, -40);
   const snaps = [tanuki(T0 + 8 * H, { flip: 180, puts: [120], calls: [230] })];
-  const r = runArStrategy(bars, { footprints: fps, timeZone: TZ, chartSecs: H, gamma: snaps, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off' } });
+  const r = runArStrategy(bars, { footprints: fps, timeZone: TZ, chartSecs: H, gamma: snaps, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', ...OLD_GAMMA } });
   assert.ok(!r.trades.some((x) => x.dir === 'short'), 'the short under the HVL never confirmed');
   const long = r.trades.find((x) => x.dir === 'long');
   assert.ok(long, JSON.stringify(r.skips));

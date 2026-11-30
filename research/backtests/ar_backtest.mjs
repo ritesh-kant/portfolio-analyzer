@@ -21,6 +21,11 @@
  * run.json with the exact settings) and counted in ar_runs/ledger.jsonl, like the Lab. Exploratory: no BT
  * number. The dashboard does not list these (it charts NSE longs only); the chart's Strategy Tester is the viewer.
  * Fill the cache first with the chart's History "Update" button or `pnpm bt:nq`.
+ *
+ * ⚠️ Since 2026-11-30 only footprints built from RECORDED TICKS confirm a trade (base rule in ar-strategy.ts). This
+ * script has only Yahoo 1-minute bars, so its footprints are estimates and it books no trades unless you pass
+ * `--set footprint=estimates` (exploration); its older results (ar_runs/) were confirmed on estimates (green/red
+ * 1-minute candles, not order flow).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -198,7 +203,11 @@ const fpFirst = covered.indexOf(true);
 console.log(
   fpCount
     ? `footprint: ${fpCount.toLocaleString('en-US')} of ${bars.length.toLocaleString('en-US')} candles (from ${ny(bars[fpFirst].time).slice(0, 10)}), ` +
-        `ESTIMATED from 1-minute bars, rows of ${fpStep}`
+        `ESTIMATED from 1-minute bars, rows of ${fpStep}: ` +
+        (cfgA.footprint === 'estimates'
+          ? `footprint=estimates lets them confirm (exploration: the delta mostly repeats the candle's colour)`
+          : `estimates never confirm (base rule since 2026-11-30), so this run books NO trades; ` +
+            `--set footprint=estimates to explore on them, or replay a recorded NSE day with ar-trader/main.ts --replay DAY --ticks FILE`)
     : 'footprint: none (no saved 1-minute bars in this window): confirm=orderflow and entry=lvn cannot work',
 );
 const withGamma = A.res.trades.filter((t) => t.gamma).length;

@@ -375,6 +375,20 @@ export function ArPanel({
               </span>
             </div>
           ) : null}
+          {read.keyLevels ? (
+            <div
+              className="mt-1 flex gap-1.5 leading-snug"
+              title="His one or two levels planned before the open: the session's first fresh gamma snapshot picks the major levels with the most labels (then the nearest to price). Only these are gamma locations today; the others are still targets."
+            >
+              <span className="w-3 shrink-0 text-center" style={{ color: GAMMA_FRESH }}>
+                ◆
+              </span>
+              <span className="text-[#9598a1]">
+                Key levels today: <span className="text-[#d1d4dc]">{read.keyLevels.names.join(' · ')}</span> (picked at{' '}
+                {new Date(wallClock(read.keyLevels.time, displayTz) * 1000).toISOString().slice(11, 16)})
+              </span>
+            </div>
+          ) : null}
           {skipHere.map((k, n) => (
             <div key={n} className="mt-1 rounded bg-[#2a2e39] px-1.5 py-1 leading-snug text-[#b2b5be]">
               ✕ Skipped {k.dir}: {k.reason}
@@ -505,8 +519,9 @@ export function ArPanel({
               </>
             ) : null}
             {strat.skips.length} setups skipped (✕ on the chart; hover one to read why).{' '}
-            Confirmation reads the footprint (selling or buying at the level fails, then the delta flips): from
-            recorded ticks only where a trade says so, else estimated from 1-minute bars.{' '}
+            Confirmation reads the footprint (selling or buying at the level fails, then the delta flips): only
+            footprints from recorded ticks confirm, unless the AR settings also allow 1-minute estimates (exploration;
+            those trades are marked est.).{' '}
             Costs, drawdown and A/B comparisons: Strategy Tester (bottom bar).
           </div>
         </div>

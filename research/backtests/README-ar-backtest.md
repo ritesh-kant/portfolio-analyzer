@@ -631,3 +631,26 @@ dropped winning ones. This is one 70-day window on bar-estimated confirmation, w
 far too small to settle anything, and the all-day window is not his method. Runs:
 `ar_runs/20261112-163638_5m_decoder_vs_fib_5m/` and `ar_runs/20261112-163644_5m_decoder_vs_fib_5m_allday/`.
 
+
+## Only recorded-tick footprints confirm (2026-11-30, base rule)
+
+At the user's request, after the live BANKNIFTY short of 30 Nov (confirmed 10:05, −1R, −₹4,747) went through on a
+footprint ESTIMATED from 1-minute bars: the trader had restarted with the feed-decoder fix just before, so neither
+candle was covered by its tick recording and both fell back to the estimate. An estimate calls each minute's whole
+volume buying or selling by where that minute closed, so its "failed push, then delta flip" was a green candle followed
+by a red one, not order flow.
+
+- `runArStrategy` now drops every footprint that is not `source: 'ticks'` before the order-flow check, for all three
+  `flowRule`s and on both candles it reads (the failed push / absorption candle and the flip candle). Estimates still
+  draw on the chart; they never confirm. Setups without ticks skip as "no recorded-tick footprint for the order-flow
+  check". It applies everywhere the engine runs: the live trader, its replays, the chart's AR Strategy and this backtest.
+- `ar-trader/main.ts --replay DAY --synthetic-ticks` (made-up ticks, a plumbing test) loses the tick mark too, so it
+  books nothing; only `--ticks FILE` (a real recording) replays trades.
+- **This backtest (`pnpm bt:ar`, NQ from Yahoo 1-minute bars) now books no trades**: Yahoo has no ticks. Every earlier
+  result in this file and in `ar_runs/` was confirmed on estimates and is history, not evidence of order flow.
+- The 36 trades on the `replay` account (4–27 Nov, replays without ticks) were all estimates too.
+- 30 Nov live, re-run under the rule (`ar-trader/replay-check.ts --day 2026-11-30`): NIFTY identical (1 trade);
+  BANKNIFTY drops the 10:05 short and takes a 14:20 short instead (recorded ticks, breakeven), which live had refused
+  only because the 10:05 trade had used one of the level's 3 trades (`legTrades`).
+- Not changed: stacked-imbalance zones (a location/annotation, off as a requirement by default) are still built from
+  whatever footprint the candle has, estimate included.

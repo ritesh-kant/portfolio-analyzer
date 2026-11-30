@@ -66,6 +66,11 @@ export interface TraderDeps {
   gammaEveryMs?: number;
   /** Live only: told of every booked change (Telegram). Must not throw; it is not awaited. */
   notify?: (c: BookChange) => unknown;
+  /**
+   * Replay only: let footprints estimated from 1-minute bars confirm ('estimates'), for days nobody recorded. Live is
+   * always 'ticks' (resolveCfg); the trades say so in `settings.footprint` and `flow.source`.
+   */
+  footprint?: ArStrategyCfg['footprint'];
 }
 
 export interface Declined {
@@ -175,6 +180,7 @@ export class Trader {
 
   private applyControl() {
     const next = resolveCfg({ ...this.control.nse, ...this.control.shared });
+    if (this.deps.mode === 'replay' && this.deps.footprint) next.footprint = this.deps.footprint;
     if (JSON.stringify(next) !== JSON.stringify(this.cfg)) {
       if (this.data) this.deps.log('settings changed: the next run uses them');
       this.cfg = next;
@@ -340,7 +346,7 @@ export class Trader {
         if (gaps.length && this.deps.backfillMinutes) this.backfillAt = nowMs + 25_000;
       }
     }
-    const run = buildRun(this.data, this.cfg, nowS);
+    const run = buildRun(this.data, this.cfg, nowS, this.deps.tickSource === 'synthetic');
     const { changes, declined } = this.book.apply(run, {
       nowMs,
       account: this.deps.account,

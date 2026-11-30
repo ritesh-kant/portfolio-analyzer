@@ -24,7 +24,8 @@ import { Trader } from './trader.ts';
  *                    clock, from that day's 1-minute candles (4 price updates per minute, no ticks: every footprint is
  *                    the 1-minute estimate, as the chart shows a day nobody recorded), or, with --ticks FILE, a
  *                    tick-recorder JSONL of the same contract and day (--synthetic-ticks: the old plumbing test with
- *                    made-up ticks). One future per replay (`--symbol`, default NIFTY1!.NFO). Writes to the 'replay'
+ *                    made-up ticks; --footprint estimates: let those 1-minute estimates confirm, as before the
+ *                    2026-11-30 ticks-only rule, for exploration; refused live). One future per replay (`--symbol`, default NIFTY1!.NFO). Writes to the 'replay'
  *                    account, never the live one.
  *
  *   node --experimental-strip-types --no-warnings ar-trader/main.ts [--replay 2026-11-26 [--speed 120]] [--no-mongo]
@@ -47,6 +48,7 @@ const { values: args } = parseArgs({
     symbols: { type: 'string' },
     'pause-at': { type: 'string' },
     'synthetic-ticks': { type: 'boolean', default: false },
+    footprint: { type: 'string' },
     'pause-secs': { type: 'string', default: '120' },
   },
 });
@@ -282,6 +284,7 @@ async function replay(day: string, account: string, store: ArStore | null, local
     heartbeatEveryMs: speed > 0 ? 2000 : 1000,
     saveEveryMs: 30_000,
     tickSource: args.ticks ? 'recorded' : args['synthetic-ticks'] ? 'synthetic' : 'none',
+    footprint: args.footprint === 'estimates' ? 'estimates' : undefined,
   });
   // gamma as it was known then: the Mac recorder's snapshots plus any the service stored (as-of each candle, no look-ahead)
   const stored = store ? await store.gammaSince(args.symbol!, open - 4 * 86_400).catch(() => []) : [];
@@ -299,6 +302,11 @@ async function replay(day: string, account: string, store: ArStore | null, local
         ? `replay of ${day}: ticks SYNTHESIZED from 1-minute candles (4 per minute), so the footprints are not real order flow`
         : `replay of ${day}: no ticks, footprints estimated from 1-minute candles (as the chart shows that day)`,
   );
+  if (args.footprint === 'estimates') {
+    const why = 'footprint: 1-minute estimates may confirm (exploration; the live trader confirms on recorded ticks only)';
+    log(why);
+    trader.notes.add(why);
+  }
   log(`replaying ${day}: ${minutes.length} minutes, ${events.length} feed updates${speed > 0 ? ` at ${speed}×` : ' as fast as possible'}`);
   const real0 = Date.now();
   let e = 0;

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { classify, coverage, parseTicks, type Trade } from '../../../../lib/tv/bigtrades';
 import { DAY_DIR, resolveTickKey, tickFileName, TICKS_DIR as DIR } from '../../../../lib/tv/ticks.server';
 import { packSteps, volumeSteps, type PackedStep } from '../../../../lib/tv/tick-footprint';
+import { traderTicks } from '../../../../lib/tv/trader-ticks.server';
+import type { RawTick } from '../../../../lib/tv/bigtrades';
 
 /**
  * Sampled trade tape for the chart's "Big Trades" bubbles, read from the files that
@@ -12,8 +14,10 @@ import { packSteps, volumeSteps, type PackedStep } from '../../../../lib/tv/tick
  * `?view=steps` returns the volume between consecutive feed updates instead (lib/tv/tick-footprint.ts), which the
  * footprint uses for NSE futures and stocks.
  *
- * Local only: it reads the repo's disk, so it returns nothing on Vercel. Putting the tape in Mongo behind
- * portfolio-service is the production step. See research/big-trades-bubbles-plan.md.
+ * Days the recorder did not capture fall back to the ticks the AR auto trader recorded from its own feed (Mongo,
+ * lib/tv/trader-ticks.server.ts): NIFTY, BANKNIFTY and the stock futures it watches. A day in both uses the recorder's
+ * file. The disk files are local only (nothing on Vercel); the trader's ticks work anywhere Mongo does.
+ * See research/big-trades-bubbles-plan.md.
  */
 export const dynamic = 'force-dynamic';
 
@@ -28,11 +32,27 @@ export async function GET(req: Request) {
   if (!key) return NextResponse.json({ key: null, days: [], trades: [], coverage: null, steps: [], segments: [] });
 
   const file = tickFileName(key);
+  // day → ticks: the recorder's files, then the trader's sessions for the days the recorder missed
+  const byDay = new Map<string, RawTick[]>();
   let days: string[] = [];
   try {
-    days = (await fs.readdir(DIR)).filter((d) => DAY_DIR.test(d)).sort().slice(-MAX_DAYS);
+    days = (await fs.readdir(DIR)).filter((d) => DAY_DIR.test(d)).sort();
   } catch {
     /* no capture has ever run */
+  }
+  for (const day of days) {
+    try {
+      const ticks = parseTicks(await fs.readFile(path.join(DIR, day, file), 'utf8'));
+      if (ticks.length) byDay.set(day, ticks);
+    } catch {
+      /* this instrument was not captured that day */
+    }
+  }
+  const fromTrader: string[] = [];
+  for (const [day, ticks] of await traderTicks(key, MAX_DAYS)) {
+    if (byDay.has(day)) continue;
+    byDay.set(day, ticks);
+    fromTrader.push(day);
   }
   const stepsView = searchParams.get('view') === 'steps';
   const trades: Trade[] = [];
@@ -40,10 +60,9 @@ export async function GET(req: Request) {
   const segments: [number, number][] = [];
   const have: string[] = [];
   const cov: number[] = [];
-  for (const day of days) {
+  for (const day of [...byDay.keys()].sort().slice(-MAX_DAYS)) {
     try {
-      const ticks = parseTicks(await fs.readFile(path.join(DIR, day, file), 'utf8'));
-      if (!ticks.length) continue;
+      const ticks = byDay.get(day)!;
       have.push(day);
       if (stepsView) {
         // Each day file on its own: the day-volume counter restarts every session.
@@ -56,13 +75,16 @@ export async function GET(req: Request) {
       if (c != null) cov.push(c);
       trades.push(...classify(ticks));
     } catch {
-      /* this instrument was not captured that day */
+      /* a malformed day: skip it */
     }
   }
-  if (stepsView) return NextResponse.json({ key, days: have, steps, segments });
+  /** Days whose ticks came from the AR trader's feed rather than the recorder. */
+  const trader = have.filter((d) => fromTrader.includes(d));
+  if (stepsView) return NextResponse.json({ key, days: have, trader, steps, segments });
   return NextResponse.json({
     key,
     days: have,
+    trader,
     trades: trades.slice(-MAX_TRADES),
     /** Mean share of each day's volume the sampled ticks account for; null when unknown. */
     coverage: cov.length ? cov.reduce((a, b) => a + b, 0) / cov.length : null,

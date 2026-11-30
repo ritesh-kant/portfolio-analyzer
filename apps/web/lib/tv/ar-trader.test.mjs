@@ -255,3 +255,8 @@ test('several futures: marketOf / chartMarket, and each future keeps its own boo
   assert.equal(v.working?.market, 'RELIANCE');
   assert.equal(accountView(book.list(), 500_000, null, 'NIFTY').working, null);
 });
+
+test('resolveCfg: the trader confirms only on recorded ticks, even when the chart saved footprint: estimates', () => {
+  assert.equal(resolveCfg(null).footprint, 'ticks');
+  assert.equal(resolveCfg({ footprint: 'estimates' }).footprint, 'ticks');
+});

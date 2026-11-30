@@ -105,7 +105,8 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined): Ar
   // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
   const { gamma: _old, ...rest } = saved ?? {};
   void _old;
-  return { ...arStrategyDefaults(NSE_TZ), ...rest };
+  // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
+  return { ...arStrategyDefaults(NSE_TZ), ...rest, footprint: 'ticks' };
 }
 
 export interface Run {
@@ -122,8 +123,12 @@ export interface Run {
 
 const histFps = new WeakMap<Bar[], { step: number; open: number; n: number; fps: (FootprintCandle | null)[] }>();
 
-/** The chart's inputs from what was recorded, then `runArStrategy`. `nowS` decides whether the last candle is forming. */
-export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number): Run {
+/**
+ * The chart's inputs from what was recorded, then `runArStrategy`. `nowS` decides whether the last candle is forming.
+ * `syntheticTicks` (the `--synthetic-ticks` plumbing replay): its made-up ticks build footprints but are not recorded
+ * order flow, so they lose the 'ticks' mark and can never confirm a trade (only recorded ticks do).
+ */
+export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, syntheticTicks = false): Run {
   const open = sessionOpen(data.day);
   const minutes = data.minutes.filter((m) => m.time >= open && m.time <= nowS).sort((a, b) => a.time - b.time);
   const before5 = data.bars5.filter((b) => b.time < open);
@@ -140,7 +145,15 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number): R
   const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
   const cut = (nowS + 1) * 1000;
   const ticks = data.ticks.filter((k) => k.t < cut);
-  const tickFps = ticks.length ? buildTickFootprints(bars, volumeSteps(ticks), CANDLE_SECS, data.step) : [];
+  const built = ticks.length ? buildTickFootprints(bars, volumeSteps(ticks), CANDLE_SECS, data.step) : [];
+  const tickFps = syntheticTicks
+    ? built.map((f) => {
+        if (!f) return null;
+        const copy = { ...f } as Partial<typeof f>;
+        delete copy.source;
+        return copy as typeof f;
+      })
+    : built;
   const footprints = mergeFootprints(estimated, tickFps);
   const covered = footprints.map((f) => f != null);
   const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: 3, minRows: 3 }), covered } : undefined;

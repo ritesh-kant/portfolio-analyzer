@@ -672,6 +672,17 @@ export function ArStrategyFields({
               <option value="ours">Our thresholds</option>
             </select>
           </label>
+          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+            Footprint that confirms
+            <select
+              value={v.footprint ?? 'ticks'}
+              onChange={(e) => set({ footprint: e.target.value as ArStrategyCfg['footprint'] })}
+              className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+            >
+              <option value="ticks">Recorded ticks only</option>
+              <option value="estimates">Also 1-minute estimates (exploration)</option>
+            </select>
+          </label>
           {v.flowRule === 'ours' && (
             <>
           <NumberField
@@ -689,9 +700,11 @@ export function ArStrategyFields({
             </>
           )}
           <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-            Reads the footprint: real volume only where ticks were recorded (NSE futures and stocks, blue box); elsewhere it is
-            estimated from 1-minute bars, where the delta mostly repeats the candle&apos;s colour. Confirmation always
-            comes from the footprint, as in his examples; candles without one cannot confirm.
+            Reads the footprint: real volume only where ticks were recorded (the Mac recorder, or the AR auto trader&apos;s
+            own feed for the futures it trades); elsewhere it is estimated from 1-minute bars, where the delta mostly
+            repeats the candle&apos;s colour. By default only recorded ticks confirm, so symbols nobody records (NQ, most
+            stocks) take no trades. &quot;Also 1-minute estimates&quot; lets estimates confirm for exploration; those trades
+            are marked est. The AR auto trader always uses recorded ticks only.
           </div>
       </>
       <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
@@ -869,7 +882,7 @@ export function ArStrategyFields({
           />
           <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
             Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
-            down; overlapping swings = sideways (warn: a fade of the range&apos;s edge). Highs or lows closer than the
+            down; overlapping swings = sideways (no trade by default; &quot;warn only&quot; allows a fade of the range&apos;s edge). Highs or lows closer than the
             &quot;equal&quot; setting are not a step, so they read sideways. Choppy = the last hour&apos;s range and
             volume are both small next to the usual for that hour of the day (median of the previous 20 days): no
             trade. These numbers are ours; he gives none. The 1h is shown but does not decide.
