@@ -11,6 +11,7 @@ import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
 import { recordedFeed, synthesizeFeed } from './replay-feed.ts';
 import { ArStore, closeMongo } from './store.ts';
+import { telegramFromEnv, telegramNotifier } from './telegram.ts';
 import { Trader } from './trader.ts';
 
 /**
@@ -128,6 +129,10 @@ async function live(account: string, store: ArStore | null, localDir: string | n
     await minimalHb('error', 'no Upstox market-data token configured');
     return 3;
   }
+  // Telegram alerts on the real paper account only (a smoke test or a second account stays quiet)
+  const tg = account === 'live' ? telegramFromEnv() : null;
+  const notifier = tg ? telegramNotifier(tg, log) : null;
+  log(tg ? 'telegram alerts on' : account === 'live' ? 'telegram alerts off: no TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID' : `telegram alerts off for account ${account}`);
   const symbols = (args.symbols ?? (args.symbol !== 'NIFTY1!.NFO' ? args.symbol! : LIVE_SYMBOLS.join(',')))
     .split(',')
     .map((x) => x.trim())
@@ -165,6 +170,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
       // the chart's Gamma Levels code (every expiry within 45 days, its default), as `pnpm bt:gex:nifty` records
       gammaSnapshot: async () => snapFromResponse(await nseLevels(symbol, GAMMA_DAYS, 'dealer_long_calls', token), GAMMA_DAYS, symbol),
       gammaEveryMs: 15 * 60_000,
+      notify: notifier ?? undefined,
     });
     const recentGamma = store ? await store.gammaSince(symbol, Math.floor(nowMs / 1000) - 4 * 86_400).catch(() => []) : [];
     await trader.init({ contract, history, day, nowMs, resume: resumed?.data ?? null, gamma: recentGamma });
@@ -191,6 +197,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
     },
   });
   feed.start();
+  void notifier?.say(`🤖 <b>AR auto trader started</b> · ${all.map((t) => t.market).join(', ')} · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}`);
 
   const until = args.until ? Number(args.until.slice(0, 2)) * 60 + Number(args.until.slice(3, 5)) : CLOSE_MIN + 1;
   let stop: { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string } | null = null;

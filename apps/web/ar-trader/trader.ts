@@ -8,6 +8,7 @@ import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import type { Bar } from '../lib/tv/types';
 import {
   Book,
+  type BookChange,
   CANDLE_SECS,
   type Contract,
   type Run,
@@ -63,6 +64,8 @@ export interface TraderDeps {
   gammaSnapshot?: () => Promise<GammaSnap | null>;
   /** How often to take one while the market is open (wall clock). */
   gammaEveryMs?: number;
+  /** Live only: told of every booked change (Telegram). Must not throw; it is not awaited. */
+  notify?: (c: BookChange) => unknown;
 }
 
 export interface Declined {
@@ -354,6 +357,13 @@ export class Trader {
     }
     for (const c of changes) {
       for (const e of c.events) this.deps.log(`${hhmmss(nowMs)} ${c.trade.dir} ${c.trade.key}: ${e.text}`);
+      if (this.deps.notify) {
+        try {
+          void Promise.resolve(this.deps.notify(c)).catch(() => {});
+        } catch {
+          /* a notifier never stops the trader */
+        }
+      }
       if (this.deps.store) {
         try {
           await this.deps.store.saveTrade(c.trade);

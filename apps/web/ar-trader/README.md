@@ -113,6 +113,14 @@ Tests: `lib/tv/ar-trader.test.mjs` (the feed decoder, the candles, the book, the
 - **Restarts mid-session.** The service resumes the session's recorded candles and ticks from Mongo and keeps what was already booked. Trades confirmed while it was down are **not** booked; they are listed as "confirmed before the service started".
 - One lot, one trade at a time: the strategy's own rule.
 
+## Telegram alerts
+
+The live account sends a Telegram message, on the momentum scanner's bot and chat (SSM `TELEGRAM_BOT_TOKEN` /
+`TELEGRAM_CHAT_ID`, given to the task by the stack), for: a new order, a fill, a stop moved to breakeven, an exit (points,
+R, ₹ gross) and a cancelled order, plus one "started" line each morning. Trailing-stop moves and candle-close revisions
+are not sent. Other accounts (`replay`, `smoke`) stay quiet. Code: `telegram.ts`; a failed send is logged without the
+token and never stops the trader.
+
 ## Deploying
 
 Deployed 2026-11-28 (`ar-trader-prod`, schedule ENABLED, 09:05 IST Mon–Fri); the image was updated 2026-11-29 with

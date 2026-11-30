@@ -97,12 +97,14 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # only the two parameters this task reads
+              # only the parameters this task reads
               - Effect: Allow
                 Action: [ssm:GetParameters, ssm:GetParameter]
                 Resource:
                   - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/MONGODB_URI
                   - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/UPSTOX_ANALYTICS_TOKEN
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_BOT_TOKEN
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_CHAT_ID
 
   # The process needs no AWS API at run time (Mongo + Upstox only): an empty task role.
   TaskRole:
@@ -146,6 +148,11 @@ Resources:
             # the year-long read-only market-data token the scanner already uses on Fargate
             - Name: UPSTOX_ANALYTICS_TOKEN
               ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/UPSTOX_ANALYTICS_TOKEN
+            # trade alerts on the momentum scanner's bot and chat (ar-trader/telegram.ts)
+            - Name: TELEGRAM_BOT_TOKEN
+              ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_BOT_TOKEN
+            - Name: TELEGRAM_CHAT_ID
+              ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_CHAT_ID
           LogConfiguration:
             LogDriver: awslogs
             Options:
