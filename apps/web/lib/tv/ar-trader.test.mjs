@@ -260,3 +260,17 @@ test('resolveCfg: the trader confirms only on recorded ticks, even when the char
   assert.equal(resolveCfg(null).footprint, 'ticks');
   assert.equal(resolveCfg({ footprint: 'estimates' }).footprint, 'ticks');
 });
+
+test('NQ book (ar-trader/nq.ts): $20 a point per contract, the NQ=F chart symbol, P&L and open P&L in dollars', () => {
+  const nq = { symbol: 'NQ', key: 'CME_FUT|NQ', expiry: '', lotSize: 1, tickSize: 0.25, chartSymbol: 'NQ=F', pointValue: 20, currency: '$' };
+  const book = new Book();
+  book.apply(fakeRun({ n: 5, trades: [trade()] }), ctx({ contract: nq }));
+  const t = book.list()[0];
+  assert.equal(t.market, 'NQ');
+  assert.equal(t.symbol, 'NQ=F');
+  assert.equal(t.qty, 1);
+  assert.equal(accountView(book.list(), 50_000, 103, 'NQ').unrealized, 60, '3 points × 1 contract × $20');
+  const r = book.apply(fakeRun({ n: 6, trades: [trade({ exitIndex: 5, exit: 106, outcome: 'target', points: 6, r: 3 })] }), ctx({ contract: nq }));
+  assert.equal(t.pnl, 120);
+  assert.match(r.changes[0].events.at(-1).text, /\$\+120/);
+});

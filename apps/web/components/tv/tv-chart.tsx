@@ -1882,15 +1882,32 @@ export function TvChart({
   const gexRes = gex && gex.key === gexKey ? gex.res : null;
   // A past trade picked in the trading panel (see showTradeRef): while it is shown, today's gamma levels are hidden so
   // the only gamma on the chart is the snapshot that trade was taken with. "Go live" brings them back.
+  // A clicked AR trade's gamma: the levels of the snapshot the strategy read at that trade's confirmation (not today's),
+  // as price lines, until cleared or another trade is clicked. Dotted when it was too old for the strategy's levels.
+  // `snap`: carried with the pin when it came from the trade list (the strategy's snapshots may not be loaded)
+  const [arGammaPin, setArGammaPin] = useState<{
+    symbol: string;
+    asOf: number;
+    scope: GammaScope;
+    fresh: boolean;
+    close: number;
+    snap?: GammaSnap;
+    /** The trade had no gamma snapshot: nothing to draw, but today's levels still go (they did not exist then). */
+    none?: boolean;
+  } | null>(null);
   const [tradeFocus, setTradeFocus] = useState<TradeFocus | null>(null);
   const pastTradeShown = !!tradeFocus && tradeFocus.symbol === symbol;
+  // a trade clicked in the AR panel's list pins its gamma too: today's levels must go, or the chart mixes two reads
+  // (1 Dec: the 13:05 trade's C3/HVL beside an HVL·Ab3 line from the 18:36 read)
+  const tradeGammaPinned = !!arGammaPin && arGammaPin.symbol === symbol;
   const gexShown =
     !!gexCfg &&
     !gexCfg.hidden &&
     !hiddenAll(gexCfg.id) &&
     replayEnd == null &&
     !!gexRes?.supported &&
-    !pastTradeShown;
+    !pastTradeShown &&
+    !tradeGammaPinned;
 
   const gexStatus = (): ReactNode => {
     if (!gexRes) return <span className="text-[#787b86]">loading…</span>;
@@ -2298,19 +2315,8 @@ export function TvChart({
     gexLinesRef.current = { series: main.series, lines };
   }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn]);
 
-  // A clicked AR trade's gamma: the levels of the snapshot the strategy read at that trade's confirmation (not today's),
-  // as price lines, until cleared or another trade is clicked. Dotted when it was too old for the strategy's levels.
-  // `snap`: carried with the pin when it came from the trade list (the strategy's snapshots may not be loaded)
-  const [arGammaPin, setArGammaPin] = useState<{
-    symbol: string;
-    asOf: number;
-    scope: GammaScope;
-    fresh: boolean;
-    close: number;
-    snap?: GammaSnap;
-  } | null>(null);
   const arGammaPinSnap =
-    arGammaPin && arGammaPin.symbol === symbol
+    arGammaPin && arGammaPin.symbol === symbol && !arGammaPin.none
       ? (arGammaPin.snap ?? (arGamma.symbol === symbol ? (arGamma.snaps.find((g) => g.asOf === arGammaPin.asOf) ?? null) : null))
       : null;
   const arGammaStack = arStratCfg?.arStrat?.gammaStack ?? AR_STRATEGY_DEFAULTS.gammaStack;
@@ -5756,11 +5762,18 @@ export function TvChart({
                   setArGammaPin(
                     t.gamma
                       ? { symbol, asOf: t.gamma.asOf, scope: t.gamma.scope, fresh: t.gamma.fresh, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs }
-                      : null,
+                      : // no snapshot covered that trade: still hide today's levels (23 Nov: a 1 Dec level read as resistance)
+                        { symbol, asOf: 0, scope: 'nearest', fresh: false, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs, none: true },
                   )
                 }
                 gammaPin={
-                  arGammaPin && arGammaPinSnap
+                  arGammaPin?.none && arGammaPin.symbol === symbol
+                    ? {
+                        stale: true,
+                        text: 'No gamma snapshot covers that trade (none recorded then): today’s gamma levels are hidden, as they did not exist that day',
+                        onClear: () => setArGammaPin(null),
+                      }
+                    : arGammaPin && arGammaPinSnap
                     ? {
                         stale: !arGammaPin.fresh,
                         text: (() => {

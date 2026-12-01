@@ -44,6 +44,11 @@ export interface Contract {
   expiry: string;
   lotSize: number;
   tickSize: number;
+  /** Non-NSE contracts (the local NQ trader, ar-trader/nq.ts): the chart symbol ("NQ=F"; else `<market>1!.NFO`),
+   *  money per point per contract (NQ $20; else 1 = ₹ per point per unit) and the currency sign (else ₹). */
+  chartSymbol?: string;
+  pointValue?: number;
+  currency?: string;
 }
 
 /** Everything one session's decisions depend on. Recorded by the service; the replay check re-runs it. */
@@ -228,8 +233,12 @@ export interface BookedTrade {
   outcome: ArTrade['outcome'] | 'cancelled' | null;
   points: number | null;
   r: number | null;
-  /** ₹, gross: points × qty. */
+  /** ₹, gross: points × qty (× `pointValue`, in `currency`, for a non-NSE contract). */
   pnl: number | null;
+  /** Money per point per unit of `qty` (NQ $20); absent = 1. */
+  pointValue?: number;
+  /** '$' on the NQ account; absent = ₹. */
+  currency?: string;
   warnings: string[];
   flow: ArTrade['flow'];
   /** The four steps at the confirmation candle's close. */
@@ -315,7 +324,7 @@ export class Book {
       account: ctx.account,
       day: ctx.day,
       market,
-      symbol: `${market}1!.NFO`,
+      symbol: ctx.contract.chartSymbol ?? `${market}1!.NFO`,
       instrumentKey: ctx.contract.key,
       tag: 'AR',
       dir,
@@ -338,6 +347,8 @@ export class Book {
       points: null,
       r: null,
       pnl: null,
+      ...(ctx.contract.pointValue != null ? { pointValue: ctx.contract.pointValue } : {}),
+      ...(ctx.contract.currency != null ? { currency: ctx.contract.currency } : {}),
       warnings: o.warnings,
       flow: null,
       checklist: result.reads[confirmIndex]?.checks ?? null,
@@ -399,7 +410,7 @@ export class Book {
       t.outcome = tr.outcome;
       t.points = tr.points;
       t.r = tr.r;
-      t.pnl = tr.points == null ? null : tr.points * t.qty;
+      t.pnl = tr.points == null ? null : tr.points * t.qty * (t.pointValue ?? 1);
       t.status = tr.outcome === 'open' ? 'open' : 'closed';
       t.cancelReason = null;
       if (was.status === 'working' || (was.status !== 'open' && was.status !== 'closed')) {
@@ -409,7 +420,7 @@ export class Book {
       for (const m of t.stopMoves.slice(was.moves)) touch(t, { kind: 'stop', price: m.price, text: `stop → ${m.price.toFixed(2)} (${m.why})` });
       if (t.status === 'closed' && was.status !== 'closed') {
         if (t.liveExitAt == null) t.liveExitAt = ctx.nowMs;
-        touch(t, { kind: 'exit', price: tr.exit ?? undefined, text: `${tr.outcome} @ ${tr.exit?.toFixed(2)}: ${fmtPts(tr.points)} pts, ₹${fmtInr(t.pnl)}` });
+        touch(t, { kind: 'exit', price: tr.exit ?? undefined, text: `${tr.outcome} @ ${tr.exit?.toFixed(2)}: ${fmtPts(tr.points)} pts, ${t.currency ?? '₹'}${fmtInr(t.pnl)}` });
       } else if (t.status === 'closed' && (was.exit !== t.exit || was.outcome !== t.outcome)) {
         touch(t, { kind: 'revised', price: tr.exit ?? undefined, text: `exit revised at the candle close: ${was.outcome} @ ${was.exit?.toFixed(2)} → ${tr.outcome} @ ${tr.exit?.toFixed(2)}` });
       } else if (was.status === 'closed' && t.status === 'open') {
@@ -467,7 +478,7 @@ export function accountView(trades: BookedTrade[], initial: number, price: numbe
   const mine = (t: BookedTrade) => market == null || (t.market ?? 'NIFTY') === market;
   const open = trades.find((t) => t.status === 'open' && mine(t)) ?? null;
   const working = trades.find((t) => t.status === 'working' && mine(t)) ?? null;
-  const unrealized = open && open.entry != null && price != null ? (price - open.entry) * (open.dir === 'long' ? 1 : -1) * open.qty : 0;
+  const unrealized = open && open.entry != null && price != null ? (price - open.entry) * (open.dir === 'long' ? 1 : -1) * open.qty * (open.pointValue ?? 1) : 0;
   return {
     initial,
     realized,

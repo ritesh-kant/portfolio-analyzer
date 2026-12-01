@@ -969,7 +969,7 @@ export function ArStrategyFields({
         Uses recorded gamma snapshots (<code>pnpm bt:gex</code>; QQQ options scaled to NQ, NIFTY index options scaled to
         the future): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
         live trades):</b> gamma never triggers an entry. The target is the next gamma level: in positive gamma the first
-        level on the way (take profit quickly, and breakeven comes at half the usual distance: our number), in negative
+        level on the way (take profit quickly; breakeven at the usual distance, as he gives no sooner one), in negative
         gamma the first major one (gamma flip, C1, P1, a stacked strike). <b>Levels as locations:</b> the gamma flip,
         C1, P1 and stacked strikes are places to trade on their own: a short if buyers fail there coming from below, a
         long if sellers fail coming from above, confirmed by the footprint, cancelled by a close through the band,

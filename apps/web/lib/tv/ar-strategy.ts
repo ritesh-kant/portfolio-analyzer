@@ -98,9 +98,10 @@ import { buildProfile } from './volume-profile.ts';
  *                  footprints still draw on the chart but never confirm, so setups without ticks skip as "no recorded
  *                  footprint" — in live trading, replays and backtests alike. `footprint: 'estimates'` lets estimates confirm again
  *                  (exploration only; the live trader always uses ticks). Inside the window (New York
- *                  09:30–16:00; NSE 09:15–15:15, see `arMarket`). Entry: a pull-back to the middle of the confirmation
- *                  candle within a few candles (his "entry candle pulls back into the confirmation candle"), its
- *                  close, or `entry: 'lvn'`, its low-volume node. Each trade says whether its footprint was recorded
+ *                  09:30–16:00; NSE 09:15–15:15, see `arMarket`). Entry (default `'lvn'` since 2026-11-30): a
+ *                  pull-back within a few candles into the confirmation candle's low-volume node, his "entry candle
+ *                  pulls back into the confirmation candle's LVN" (the middle of the candle when its footprint has no
+ *                  usable row); `'pullback'` = the middle of the candle (before), or `'close'`. Each trade says whether its footprint was recorded
  *                  ticks or estimated from 1-minute bars (`flow.source`).
  *
  * Optional (off by default, his "stacked imbalances at that spot make it better"): the fill must sit in a stacked-
@@ -117,8 +118,9 @@ import { buildProfile } from './volume-profile.ts';
  *     of it"). Positive gamma ("take profit quickly"): the first level of any kind between entry and the leg's end.
  *     Negative gamma ("hold toward the targets"): the first MAJOR level (HVL, C1, P1, a stacked strike), so it holds
  *     through C2/P2…. Which levels count in which regime is OUR split.
- *   - positive gamma also tightens the management ("more inclined to be prepared to trail my stop"): breakeven, and
- *     with it the trail, starts at `POSITIVE_GAMMA_BREAKEVEN` × the usual distance. OUR number; he gives none.
+ *   - positive gamma also tightens the management ("more inclined to be prepared to trail my stop"): `gammaBreakeven`
+ *     can bring breakeven (and with it the trail) sooner, as a share of the usual distance. Default 1 = no change
+ *     since 2026-12-01: he gives no sooner breakeven (0.5 before, our number).
  *   - `gamma: 'levels'` adds his "location map": the HVL, C1, P1 and stacked strikes are locations of their
  *     own, as on 18 May (short under the HVL after buyers failed to reclaim it, target the put wall) and 28 Apr
  *     (longs off the put wall; short from a 4-label strike back to the put wall). The side price comes from sets the
@@ -178,7 +180,11 @@ export interface ArStrategyCfg {
   flatAt: number;
   /** Skip setups whose reward ÷ risk to the target is below this. */
   minRR: number;
-  /** How to enter after confirmation: mid-candle pull-back, the close, or the confirmation candle's LVN. */
+  /**
+   * How to enter after confirmation: 'lvn' (default since 2026-11-30, his "entry candle pulls back into the
+   * confirmation candle's low-volume node" [S+V 3:21–3:22]; the middle of the candle when its footprint has no usable
+   * row), 'pullback' (before: the middle of the confirmation candle, ours), or the close.
+   */
   entry: 'pullback' | 'close' | 'lvn';
   /** Pull-back / LVN entry: candles the order waits before it is cancelled. */
   entryWait: number;
@@ -322,12 +328,27 @@ export interface ArStrategyCfg {
   breakeven: number;
   /** … in price points (his "25 points" on NQ) or in R (multiples of the initial risk). */
   breakevenUnit: 'points' | 'R';
+  /**
+   * A swing leg allows one trade ('never', the default); 'breakeven' re-arms it when that trade ends at breakeven,
+   * up to `legTrades` trades, as the week range and gamma levels re-arm. OURS to test (2026-12-01): he re-takes an idea
+   * after a stop-out, but never says how often a swing leg can be traded.
+   */
+  swingRearm: 'never' | 'breakeven';
+  /**
+   * Positive gamma (fresh snapshot): breakeven (and so the trail) starts at this share of the usual distance; 1 = no
+   * change. OUR number: he only says "trail tighter" in positive gamma, never a sooner breakeven.
+   */
+  gammaBreakeven: number;
   /** Trail the stop after breakeven: past each completed candle, past the last 15-minute POC, or not at all. */
   trail: 'candle' | 'poc15' | 'off';
 }
 
-/** Positive gamma: breakeven (and so the trail) starts at this share of the usual distance. OUR number. */
-export const POSITIVE_GAMMA_BREAKEVEN = 0.5;
+/**
+ * Positive gamma: the default share of the usual breakeven distance. 1 since 2026-12-01 (it was 0.5, our number):
+ * the course only trails tighter in positive gamma, and the halving changed 2 of 10 positive-gamma trades by +0.07R
+ * net on the recorded sessions to 1 Dec.
+ */
+export const POSITIVE_GAMMA_BREAKEVEN = 1;
 
 /** His defaults (US: New York clock). For a chart, use `arStrategyDefaults(timeZone)`. */
 export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
@@ -339,7 +360,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   windowEnd: 16 * 60,
   flatAt: 16 * 60,
   minRR: 1.5,
-  entry: 'pullback',
+  entry: 'lvn',
   entryWait: 3,
   confirmWithin: 6,
   stopBuffer: 0.1,
@@ -377,6 +398,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   legTrades: 3,
   breakeven: 25,
   breakevenUnit: 'points',
+  swingRearm: 'never',
+  gammaBreakeven: POSITIVE_GAMMA_BREAKEVEN,
   trail: 'candle',
 };
 
@@ -779,6 +802,8 @@ export function runArStrategy(
   const avr = opts.avr ?? [];
   const reads: ArRead[] = [];
   const trades: ArTrade[] = [];
+  /** The leg each trade was taken on (`swingRearm`). */
+  const tradeLegs = new Map<number, Leg>();
   const skips: ArSkip[] = [];
   if (bars.length < 3) return { reads, trades, skips };
 
@@ -1405,7 +1430,7 @@ export function runArStrategy(
     };
     if (cfg.breakeven > 0 && t.breakevenAt == null) {
       // positive gamma (fresh snapshot): he takes profit quicker and trails sooner, so breakeven comes at a shorter distance
-      const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? POSITIVE_GAMMA_BREAKEVEN : 1;
+      const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? cfg.gammaBreakeven : 1;
       const need = (cfg.breakevenUnit === 'R' ? cfg.breakeven * Math.abs(t.entry - t.stop) : cfg.breakeven) * tight;
       // armed by any completed candle since the fill that went far enough; applied once the entry is placeable
       if (!beArmed.has(t.id) && (long ? b.high - t.entry : t.entry - b.low) >= need) beArmed.add(t.id);
@@ -1429,6 +1454,15 @@ export function runArStrategy(
     const risk = Math.abs(t.entry - t.stop);
     t.points = t.dir === 'long' ? exit - t.entry : t.entry - exit;
     t.r = risk > 0 ? t.points / risk : null;
+    // `swingRearm: 'breakeven'`: a swing leg whose trade came out at breakeven is watched again
+    const leg = tradeLegs.get(t.id);
+    if (cfg.swingRearm === 'breakeven' && outcome === 'breakeven' && leg?.noun === 'swing' && leg.dead === 'used' && leg.trades < cfg.legTrades) {
+      leg.dead = null;
+      leg.deadAt = null;
+      leg.touchIndex = null;
+      leg.extremeIndex = null;
+      leg.flowNoData = false;
+    }
   }
 
   function openTrade(
@@ -1470,6 +1504,7 @@ export function runArStrategy(
       gamma,
     };
     trades.push(t);
+    tradeLegs.set(t.id, leg);
     leg.trades++;
     if (leg.noun !== 'swing' && leg.trades >= cfg.legTrades && !leg.dead) {
       leg.dead = 'used';

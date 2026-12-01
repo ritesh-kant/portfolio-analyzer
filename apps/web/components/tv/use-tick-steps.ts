@@ -7,12 +7,13 @@ import {
   type PackedStep,
   type TickSeries,
 } from '../../lib/tv/tick-footprint';
-import { isTickRecordable } from '../../lib/tv/tick-recorder';
+import { hasTickFiles } from '../../lib/tv/tick-recorder';
 
 const EMPTY: TickSeries = volumeSteps([]);
 
 /**
- * Volume per feed update recorded by capture_ticks.py for an NSE future or stock (see lib/tv/tick-footprint.ts), refreshed
+ * Volume per feed update recorded by capture_ticks.py for an NSE future or stock, or by capture_yahoo_futures_ticks.py
+ * for NQ (see lib/tv/tick-footprint.ts), refreshed
  * every 5 s while `live`. Empty for every other symbol, or when nothing was recorded.
  */
 export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
@@ -21,7 +22,7 @@ export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
     series: EMPTY,
     days: [],
   });
-  const wanted = enabled && isTickRecordable(symbol);
+  const wanted = enabled && hasTickFiles(symbol);
   useEffect(() => {
     if (!wanted) return;
     let dead = false;

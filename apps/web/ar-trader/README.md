@@ -163,3 +163,41 @@ Each trade shows:
 - **The checklist at the confirmation candle, the event log, and the settings it was taken with.**
 
 The chart is built from `ar_auto_sessions`, the same data the replay check uses. It needs that session's record, so do not prune sessions you want to look back at.
+
+## NQ paper trading (local only, 2026-11-30)
+
+The operator asked for NQ paper trading on the Mac only. Nothing here is deployed: the AWS trader stays NSE.
+
+```bash
+pnpm ticks:nq
+```
+
+```bash
+pnpm ar:nq
+```
+
+Run both from the repo root, with the dev server (`pnpm dev`, :3000) up.
+
+- **`pnpm ticks:nq`** (`apps/signal-engine/scripts/capture_yahoo_futures_ticks.py`) records Yahoo's live stream for
+  the NQ front month (NQZ26 until the 10 Dec roll) into `data/ticks/<IST day>/CME_FUT_NQ.jsonl`, in the Upstox
+  recorder's format. The chart reads it under `NQ=F` (footprint, Big Trades), like the NSE recordings.
+- **`pnpm ar:nq`** (`ar-trader/nq.ts`) runs the AR strategy exactly as the NQ=F 5-minute chart does, on the chart's
+  own data read from the dev server, and books the trades on the paper account **`nq-paper`** (Mongo; pick it on
+  `/ar-auto`). 1 contract, $20 a point, gross. Auto trading is on while it runs; Ctrl-C stops it. Settings: NQ's
+  defaults (America/New_York) + the AR settings shared by every chart. Status: `data/ticks/ar-trader/nq-paper-status.json`.
+- **Only recorded ticks confirm**, as on NSE. A candle the recorder did not fully cover never confirms a trade, so
+  nothing trades until the recorder has been running for a candle or two.
+
+What the data is (measured 2026-11-30):
+
+- ⚠ **Yahoo's CME data is exactly 10 minutes late**, ticks and candles alike (QQQ on the same socket is ~1 s). The
+  trader runs on the data's own clock (the newest tick), so its decisions and fills are what it would have done in
+  real time, but each happens 10 minutes after the market did. Its trades cannot be acted on live.
+- An update every ~2 s (last trade, size, day volume). The volume between two updates is exact.
+- **No bid/ask**: every update's buyer/seller side comes from the tick rule (price up = buyer). On NSE ~25–40 % of
+  the side comes from the quote.
+- The bars API appends Yahoo's live quote as an extra candle at an odd time (10:10:50); the trader drops it.
+
+Limits: the `/ar-auto` review chart is built from a recorded session, which this runner does not save, so an NQ
+trade's chart there is empty (the NQ=F chart shows the same trades). No Telegram alerts (they would be 10 minutes
+late). A real-time NQ feed (IBKR) would remove the delay and add the bid/ask.

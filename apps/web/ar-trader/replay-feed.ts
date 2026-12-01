@@ -45,10 +45,15 @@ export function synthesizeFeed(minutes: Bar[], opts: { ticks?: boolean; dayVolum
 
 /** Recorded ticks (the recorder's JSONL) + each minute's exchange candle delivered when the minute ends. */
 export function recordedFeed(file: string, minutes: Bar[], day: string): ReplayEvent[] {
+  const ticks: RawTick[] = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) if (line.trim()) ticks.push(JSON.parse(line) as RawTick);
+  return ticksFeed(ticks, minutes, day);
+}
+
+/** The same from ticks already in memory (the live trader's session in Mongo, `--recorded`). */
+export function ticksFeed(ticks: RawTick[], minutes: Bar[], day: string): ReplayEvent[] {
   const out: ReplayEvent[] = [];
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const k = JSON.parse(line) as RawTick;
+  for (const k of ticks) {
     if (istDay(k.t / 1000) !== day) continue;
     out.push({
       at: k.t,

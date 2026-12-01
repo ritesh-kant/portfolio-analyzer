@@ -111,6 +111,7 @@ test('environment: an unclear 1h trend or a sideways market takes no trade', () 
   assert.equal('candleRule' in AR_STRATEGY_DEFAULTS, false);
   assert.equal(AR_STRATEGY_DEFAULTS.flowRule, 'tree');
   assert.equal(AR_STRATEGY_DEFAULTS.sideways, 'block', 'no trade without a trend (2026-11-30)');
+  assert.equal(AR_STRATEGY_DEFAULTS.entry, 'lvn', 'his entry: the confirmation candle\'s LVN (2026-11-30)');
   assert.equal(AR_STRATEGY_DEFAULTS.sidewaysWhen, 'both');
   assert.equal(AR_STRATEGY_DEFAULTS.trendRule, 'swings');
   // the older break-of-structure rule is still there to compare against
@@ -740,12 +741,14 @@ test('gamma, Fib zone: a major level inside the zone is named (his "location wit
   assert.ok(loc.lines.some((l) => /inside the zone/.test(l.text)));
 });
 
-test('positive gamma: breakeven comes at half the usual distance (our number), negative keeps it', () => {
+test('gammaBreakeven 0.5: positive gamma brings breakeven at half the distance, negative keeps it; default 1 = no change', () => {
   const { bars, e, entryIndex } = afterLong((e) => [
     [e, e + 16, e + 1, e + 14], // +16: enough for breakeven 30 only at half the distance
     [e + 14, e + 15, e - 1, e + 2], // back through the entry
   ]);
-  const cfg = { gamma: 'targets', breakeven: 30, trail: 'off' };
+  const cfg = { gamma: 'targets', breakeven: 30, trail: 'off', gammaBreakeven: 0.5 };
+  assert.equal(arStrategyDefaults().gammaBreakeven, 1);
+  assert.equal(runG(bars, [snapOf(T0 - H, { callWalls: [300] })], { gamma: 'targets', breakeven: 30, trail: 'off' }).trades[0].breakevenAt, null);
   const pos = runG(bars, [snapOf(T0 - H, { callWalls: [300] })], cfg).trades[0];
   assert.deepEqual([pos.gamma.regime, pos.outcome, pos.breakevenAt], ['positive', 'breakeven', entryIndex + 1]);
   assert.ok(Math.abs(pos.exit - e) < 1e-9);

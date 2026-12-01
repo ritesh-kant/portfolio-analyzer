@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { type GammaSnap, parseSnapshots, snapFromResponse, snapshotFileName } from '../lib/tv/gamma-history.ts';
 import { nseLevels } from '../lib/tv/gex-nse.ts';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { type Contract, istDay, istMinute, marketOf, sessionOpen } from './core.
 import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
 import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
-import { recordedFeed, synthesizeFeed } from './replay-feed.ts';
+import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
 import { ArStore, closeMongo } from './store.ts';
 import { telegramFromEnv, telegramNotifier } from './telegram.ts';
 import { Trader } from './trader.ts';
@@ -25,12 +26,15 @@ import { Trader } from './trader.ts';
  *                    the 1-minute estimate, as the chart shows a day nobody recorded), or, with --ticks FILE, a
  *                    tick-recorder JSONL of the same contract and day (--synthetic-ticks: the old plumbing test with
  *                    made-up ticks; --footprint estimates: let those 1-minute estimates confirm, as before the
- *                    2026-11-30 ticks-only rule, for exploration; refused live). One future per replay (`--symbol`, default NIFTY1!.NFO). Writes to the 'replay'
+ *                    2026-11-30 ticks-only rule, for exploration; refused live). --recorded: the ticks recorded that
+ *                    day, from the live trader's session in Mongo, else the Mac recorder's file; exits 4 without
+ *                    replaying (clearing the day's replay trades: ticks-only could confirm none) when there are none. One future per replay (`--symbol`, default NIFTY1!.NFO). Writes to the 'replay'
  *                    account, never the live one.
  *
  *   node --experimental-strip-types --no-warnings ar-trader/main.ts [--replay 2026-11-26 [--speed 120]] [--no-mongo]
  *
- * Exit codes: 0 done / holiday, 2 setup failed (Mongo, contract, history), 3 Upstox refused the token.
+ * Exit codes: 0 done / holiday, 2 setup failed (Mongo, contract, history), 3 Upstox refused the token, 4 `--recorded`
+ * and no ticks were recorded that day.
  */
 
 const { values: args } = parseArgs({
@@ -49,6 +53,7 @@ const { values: args } = parseArgs({
     'pause-at': { type: 'string' },
     'synthetic-ticks': { type: 'boolean', default: false },
     footprint: { type: 'string' },
+    recorded: { type: 'boolean', default: false },
     'pause-secs': { type: 'string', default: '120' },
   },
 });
@@ -245,6 +250,21 @@ async function replay(day: string, account: string, store: ArStore | null, local
     log(`no NSE future for ${args.symbol}`);
     return 2;
   }
+  // --recorded: that day's recorded ticks, looked up before the history so a day without any is skipped quickly
+  let recorded: RawTick[] | null = null;
+  if (args.recorded) {
+    const fromLive = store ? await store.loadSession('live', day, marketOf(contract.symbol)).catch(() => null) : null;
+    if (fromLive?.data.contract.key === contract.key && fromLive.data.ticks.length) recorded = fromLive.data.ticks;
+    else {
+      const file = path.join(REPO_ROOT, 'apps/signal-engine/data/ticks', day, `${contract.key.replace('|', '_')}.jsonl`);
+      if (existsSync(file)) args.ticks = file;
+    }
+    if (!recorded && !args.ticks) {
+      if (store) await store.trades.deleteMany({ account, day, market: marketOf(contract.symbol) });
+      log(`no recorded ticks for ${contract.symbol} on ${day}: not replayed (ticks-only could confirm no trade); its replay trades cleared`);
+      return 4;
+    }
+  }
   const nowS = Math.floor(Date.now() / 1000);
   const history = await loadHistory(contract.key, nowS);
   const open = sessionOpen(day);
@@ -269,7 +289,11 @@ async function replay(day: string, account: string, store: ArStore | null, local
     await store.trades.deleteMany({ account, day, market });
     await store.sessions.deleteOne({ _id: `${account}:${market}:${day}` });
   }
-  const events = args.ticks ? recordedFeed(args.ticks, minutes, day) : synthesizeFeed(minutes, { ticks: args['synthetic-ticks'] });
+  const events = recorded
+    ? ticksFeed(recorded, minutes, day)
+    : args.ticks
+      ? recordedFeed(args.ticks, minutes, day)
+      : synthesizeFeed(minutes, { ticks: args['synthetic-ticks'] });
   const speed = Number(args.speed ?? 0);
   const startMs = open * 1000 - 5 * 60_000;
   const endMs = (open + (CLOSE_MIN - OPEN_MIN) * 60) * 1000 + 60_000;
@@ -283,7 +307,7 @@ async function replay(day: string, account: string, store: ArStore | null, local
     settleMs: 3000,
     heartbeatEveryMs: speed > 0 ? 2000 : 1000,
     saveEveryMs: 30_000,
-    tickSource: args.ticks ? 'recorded' : args['synthetic-ticks'] ? 'synthetic' : 'none',
+    tickSource: recorded || args.ticks ? 'recorded' : args['synthetic-ticks'] ? 'synthetic' : 'none',
     footprint: args.footprint === 'estimates' ? 'estimates' : undefined,
   });
   // gamma as it was known then: the Mac recorder's snapshots plus any the service stored (as-of each candle, no look-ahead)
@@ -294,10 +318,10 @@ async function replay(day: string, account: string, store: ArStore | null, local
   const used = `auto switch ${trader.enabled() ? 'on' : 'OFF (nothing will be booked)'} · gamma ${trader.cfg.gamma} · low volume ${trader.cfg.minVolume ? `${trader.cfg.minVolume}×` : 'off'}`;
   log(`settings from the chart: ${used}`);
   trader.notes.add(`replay settings from the chart: ${used}`);
-  trader.setFeed(`replay ${args.ticks ? 'recorded ticks' : 'synthetic ticks'}${speed > 0 ? ` · ${speed}×` : ''}`, 0);
+  trader.setFeed(`replay ${recorded || args.ticks ? 'recorded ticks' : 'synthetic ticks'}${speed > 0 ? ` · ${speed}×` : ''}`, 0);
   trader.notes.add(
-    args.ticks
-      ? `replay of ${day} from recorded ticks`
+    recorded || args.ticks
+      ? `replay of ${day} from recorded ticks (${recorded ? 'the live trader\'s session' : 'the recorder\'s file'})`
       : args['synthetic-ticks']
         ? `replay of ${day}: ticks SYNTHESIZED from 1-minute candles (4 per minute), so the footprints are not real order flow`
         : `replay of ${day}: no ticks, footprints estimated from 1-minute candles (as the chart shows that day)`,

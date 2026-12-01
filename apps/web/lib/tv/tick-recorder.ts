@@ -8,6 +8,15 @@
 export const isTickRecordable = (symbol: string) =>
   /\.NFO$/i.test(symbol) || /1!$/.test(symbol) || /\.NS$/i.test(symbol);
 
+/**
+ * CME futures recorded from Yahoo's stream by `capture_yahoo_futures_ticks.py` (run by hand, not by the chip): the
+ * front month under the root's key (`NQ=F` → `CME_FUT|NQ`). ⚠ Yahoo's CME data is 10 minutes late and has no bid/ask.
+ */
+export const YAHOO_TICK_ROOTS: Record<string, string> = { 'NQ=F': 'NQ' };
+
+/** Chart symbols that can have recorded ticks on disk: the Upstox ones, and the Yahoo-recorded CME futures. */
+export const hasTickFiles = (symbol: string) => isTickRecordable(symbol) || symbol.toUpperCase() in YAHOO_TICK_ROOTS;
+
 /** The shared recorder's list of instrument keys, in each day's folder (capture_ticks.py --watch). */
 export const RECORDER_LIST = 'recorder.json';
 

@@ -14,9 +14,11 @@ import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, STEPS } from '../../lib/tv/ar
  * the 4-step checklist at the confirmation candle, the event log and the settings it was taken with.
  */
 
-const money = (v: number | null | undefined) =>
-  v == null ? '—' : `₹${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-const signedMoney = (v: number | null | undefined) => (v == null ? '—' : `${v >= 0 ? '+' : '−'}${money(v)}`);
+/** ₹ for the NSE accounts; the local NQ account's trades carry '$' (ar-trader/nq.ts). */
+const money = (v: number | null | undefined, cur = '₹') =>
+  v == null ? '—' : `${cur}${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const signedMoney = (v: number | null | undefined, cur?: string) => (v == null ? '—' : `${v >= 0 ? '+' : '−'}${money(v, cur)}`);
+const currencyOf = (trades: { currency?: string }[]) => trades.find((t) => t.currency)?.currency;
 const pts = (v: number | null | undefined) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}`);
 const px = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(2));
 const hhmm = (t: number | null | undefined) => (t == null ? '—' : new Date((t + 19_800) * 1000).toISOString().slice(11, 16));
@@ -64,7 +66,7 @@ function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onC
           </p>
         </div>
         <div className={`shrink-0 text-right text-sm font-bold ${pnlClass(t.pnl)}`}>
-          {cancelled ? <span className="text-ink/45">—</span> : t.pnl == null ? 'Open' : signedMoney(t.pnl)}
+          {cancelled ? <span className="text-ink/45">—</span> : t.pnl == null ? 'Open' : signedMoney(t.pnl, t.currency)}
           <p className="mt-1 whitespace-nowrap text-[11px] font-medium text-ink/45">{cancelled ? 'cancelled' : `${t.outcome ?? 'working'} · ${pts(t.points)} pts`}</p>
         </div>
       </div>
@@ -108,7 +110,7 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <p className={`font-display text-xl ${pnlClass(t.pnl)}`}>{cancelled ? 'Cancelled' : t.pnl == null ? 'Open' : signedMoney(t.pnl)}</p>
+            <p className={`font-display text-xl ${pnlClass(t.pnl)}`}>{cancelled ? 'Cancelled' : t.pnl == null ? 'Open' : signedMoney(t.pnl, t.currency)}</p>
             <p className="text-xs text-ink/55">{cancelled ? t.cancelReason : `${pts(t.points)} pts · ${t.r == null ? '—' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`} · gross`}</p>
           </div>
         </div>
@@ -221,6 +223,8 @@ interface ReplayJob {
   days: string[];
   done: string[];
   failed: string[];
+  /** Days with no recorded ticks, not replayed in a ticks-only run (absent from an older server). */
+  skipped?: string[];
   log: string[];
   finishedAt: number | null;
   error?: string;
@@ -318,7 +322,7 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
           disabled={running}
           onChange={(e) => setFootprint(e.target.value as ArStrategyCfg['footprint'])}
           className="rounded-full border border-black/10 bg-transparent px-3 py-1.5 text-xs"
-          title="Which footprints may confirm a replayed trade. Nobody recorded ticks for these days, so 'recorded ticks only' books nothing; the live trader always uses recorded ticks only."
+          title="Which footprints may confirm a replayed trade. 'Recorded ticks only' (the live rule) replays just the days the live trader recorded, from their ticks, and skips the rest (clearing their trades). '1-minute estimates' replays every day, for exploration."
         >
           <option value="ticks">Footprint: recorded ticks only (live rule)</option>
           <option value="estimates">Footprint: 1-minute estimates (exploration)</option>
@@ -330,7 +334,7 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
           className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
           title="Replays every session on this page again with the switch and AR settings your chart has now"
         >
-          {running ? `Replaying ${job?.day ?? '…'} (${(job?.done.length ?? 0) + (job?.failed.length ?? 0) + 1} of ${job?.days.length || '…'})` : 'Re-run with my chart’s settings'}
+          {running ? `Replaying ${job?.day ?? '…'} (${(job?.done.length ?? 0) + (job?.failed.length ?? 0) + (job?.skipped?.length ?? 0) + 1} of ${job?.days.length || '…'})` : 'Re-run with my chart’s settings'}
         </button>
         </div>
       </div>
@@ -338,6 +342,9 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
       {!running && job?.finishedAt ? (
         <p className="mt-1 text-ink/55">
           Last re-run: {job.done.length} of {job.days.length} sessions replayed
+          {job.skipped?.length ? (
+            <span title={job.skipped.join(', ')}> · {job.skipped.length} skipped: no recorded ticks (their trades cleared)</span>
+          ) : null}
           {job.failed.length ? <span className="text-rose-600"> · failed: {job.failed.join(', ')}</span> : null}
           {job.log.some((l) => /token needs refreshing/.test(l)) ? <span className="text-rose-600"> · the Upstox access token needs refreshing</span> : null}
         </p>
@@ -435,7 +442,7 @@ export default function ArAutoPage() {
           </div>
           <div className={chip}>
             <p className="text-xs text-ink/55">Gross P&amp;L (before costs)</p>
-            <p className={`font-display text-xl ${pnlClass(gross)}`}>{signedMoney(gross)}</p>
+            <p className={`font-display text-xl ${pnlClass(gross)}`}>{signedMoney(gross, currencyOf(done))}</p>
           </div>
         </div>
       </section>
@@ -473,7 +480,7 @@ export default function ArAutoPage() {
                         {items.length > c.length ? ` (+${items.length - c.length} cancelled/open)` : ''}
                       </td>
                       <td className={`px-4 py-2 ${pnlClass(p)}`}>{pts(p)}</td>
-                      <td className={`px-4 py-2 font-semibold ${pnlClass(g)}`}>{signedMoney(g)}</td>
+                      <td className={`px-4 py-2 font-semibold ${pnlClass(g)}`}>{signedMoney(g, currencyOf(items))}</td>
                     </tr>
                   );
                 })}

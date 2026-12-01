@@ -33,7 +33,9 @@
     "gex": "cd apps/signal-engine && .venv/bin/python scripts/nifty_gex.py",
     "bt:import":"apps/signal-engine/.venv/bin/python research/backtests/import_trades_to_mongo.py",
     "ar:trader": "node --experimental-strip-types --no-warnings apps/web/ar-trader/main.ts",
-    "ar:check": "node --experimental-strip-types --no-warnings apps/web/ar-trader/replay-check.ts"
+    "ar:check": "node --experimental-strip-types --no-warnings apps/web/ar-trader/replay-check.ts",
+    "ar:nq": "node --experimental-strip-types --no-warnings apps/web/ar-trader/nq.ts",
+    "ticks:nq": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_yahoo_futures_ticks.py"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
