@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { ArTradeChart } from '../../components/ar-trade-chart';
 import { type ArTradeChartResponse, type ArTradesResponse, istClock } from '../../lib/tv/ar-auto';
+import { MARGIN_RATE, type MoneySum, type TradeMoney, sumMoney, tradeMoney } from '../../lib/tv/ar-money';
 import { readShared } from '../../lib/tv/ar-shared';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, STEPS } from '../../lib/tv/ar-strategy';
 
@@ -39,6 +40,7 @@ function DirBadge({ t }: { t: BookedTrade }) {
 
 function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onClick: () => void }) {
   const cancelled = t.status === 'cancelled';
+  const m = tradeMoney(t);
   return (
     <button
       type="button"
@@ -64,13 +66,207 @@ function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onC
               ? `Order ${px(t.limit)} at ${hhmm(t.confirmTime + 300)} · cancelled`
               : `${t.dir === 'long' ? 'Buy' : 'Sell'} ${px(t.entry)} at ${hhmm(t.entryTime)}${t.exit != null ? ` → ${px(t.exit)} at ${hhmm(t.exitTime)}` : ' · open'}`}
           </p>
+          {m ? (
+            <p className="mt-1 text-[11px] text-ink/55">
+              Value {money(m.invested, t.currency)} · margin ~{money(m.margin, t.currency)} · gross <span className={pnlClass(m.gross)}>{signedMoney(m.gross, t.currency)}</span> · charges {money(m.charges.total, t.currency)}
+            </p>
+          ) : null}
         </div>
-        <div className={`shrink-0 text-right text-sm font-bold ${pnlClass(t.pnl)}`}>
-          {cancelled ? <span className="text-ink/45">—</span> : t.pnl == null ? 'Open' : signedMoney(t.pnl, t.currency)}
-          <p className="mt-1 whitespace-nowrap text-[11px] font-medium text-ink/45">{cancelled ? 'cancelled' : `${t.outcome ?? 'working'} · ${pts(t.points)} pts`}</p>
+        <div className={`shrink-0 text-right text-sm font-bold ${pnlClass(m ? m.net : t.pnl)}`}>
+          {cancelled ? <span className="text-ink/45">—</span> : m ? signedMoney(m.net, t.currency) : 'Open'}
+          <p className="mt-1 whitespace-nowrap text-[11px] font-medium text-ink/45">
+            {cancelled ? 'cancelled' : m ? `net · ${t.outcome ?? 'working'}` : (t.outcome ?? 'working')}
+          </p>
         </div>
       </div>
     </button>
+  );
+}
+
+/** What one closed trade put in, earned and paid: gross → every charge → net. */
+function MoneyCard({ m, t }: { m: TradeMoney; t: BookedTrade }) {
+  const cur = t.currency;
+  const c = m.charges;
+  const lines: [string, number][] = [
+    ['Brokerage (2 orders)', c.commission],
+    ['STT (sell side)', c.stt],
+    ['Exchange charges', c.exchange],
+    ['SEBI fee', c.sebi],
+    ['Stamp duty (buy side)', c.stamp],
+    ['GST on brokerage + exchange + SEBI', c.gst],
+  ];
+  return (
+    <div className="rounded-xl border border-black/10 bg-panel p-4 shadow-card">
+      <h3 className="font-display text-lg">Money in, out and after charges</h3>
+      <div className="mt-3 grid gap-4 md:grid-cols-[1fr_1fr]">
+        <dl className="space-y-1.5 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-ink/60">Position value</dt>
+            <dd className="font-semibold">{money(m.invested, cur)}</dd>
+          </div>
+          <p className="text-xs text-ink/45">
+            {t.dir === 'long' ? 'Bought' : 'Sold'} {t.qty} × {px(t.entry)}.
+          </p>
+          <div className="flex justify-between gap-3">
+            <dt className="text-ink/60">Margin used (est. {MARGIN_RATE * 100}%)</dt>
+            <dd className="font-semibold">{money(m.margin, cur)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-t border-black/5 pt-1.5">
+            <dt className="text-ink/60">Gross P&amp;L ({pts(t.points)} pts × {t.qty})</dt>
+            <dd className={`font-semibold ${pnlClass(m.gross)}`}>{signedMoney(m.gross, cur)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-ink/60">Charges and taxes</dt>
+            <dd className="font-semibold text-rose-600">−{money(c.total, cur)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-t border-black/10 pt-1.5 text-base">
+            <dt className="font-semibold">Net P&amp;L</dt>
+            <dd className={`font-display text-lg ${pnlClass(m.net)}`}>{signedMoney(m.net, cur)}</dd>
+          </div>
+          <p className="text-xs text-ink/45">{m.netPct >= 0 ? '+' : '−'}{Math.abs(m.netPct).toFixed(3)}% of the position value</p>
+        </dl>
+        <dl className="space-y-1 text-sm">
+          <dt className="text-xs font-bold uppercase tracking-wide text-ink/50">Charges itemised</dt>
+          {lines.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
+              <dd className="text-ink/60">{k}</dd>
+              <dd className="tabular-nums">{cur && cur !== '₹' ? `${cur}${v.toFixed(2)}` : `₹${v.toFixed(2)}`}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
+const PART_LABELS: [keyof MoneySum['parts'], string][] = [
+  ['commission', 'Brokerage'],
+  ['stt', 'STT (sell side)'],
+  ['exchange', 'Exchange charges'],
+  ['sebi', 'SEBI fee'],
+  ['stamp', 'Stamp duty (buy side)'],
+  ['gst', 'GST'],
+];
+
+/** The net amount as a button; clicking it opens gross − each charge = net for whatever it sums (a day, the total). */
+function NetButton({ s, cur, title, className = '' }: { s: MoneySum; cur?: string; title: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [open]);
+  const sign = cur && cur !== '₹' ? cur : '₹';
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={`underline decoration-dotted underline-offset-4 hover:opacity-70 ${className}`} title="Click for the charges breakup">
+        {signedMoney(s.net, cur)}
+      </button>
+      {open ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => setOpen(false)} role="presentation">
+          <div role="dialog" aria-label="Charges breakup" onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-xl border border-black/10 bg-panel p-4 text-left text-sm font-normal shadow-card">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg">Charges breakup</h3>
+                <p className="text-xs text-ink/55">{title} · {s.trades} trade{s.trades === 1 ? '' : 's'}</p>
+              </div>
+              <button type="button" onClick={() => setOpen(false)} className="rounded-full px-2 text-lg leading-none text-ink/55 hover:bg-black/5" aria-label="Close">×</button>
+            </div>
+            <dl className="mt-3 space-y-1 tabular-nums">
+              <div className="flex justify-between gap-3">
+                <dt className="font-semibold">Gross P&amp;L</dt>
+                <dd className={`font-semibold ${pnlClass(s.gross)}`}>{signedMoney(s.gross, cur)}</dd>
+              </div>
+              {PART_LABELS.map(([k, label]) => (
+                <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
+                  <dt className="text-ink/60">{label}</dt>
+                  <dd>−{sign}{s.parts[k].toFixed(2)}</dd>
+                </div>
+              ))}
+              <div className="flex justify-between gap-3 pt-1">
+                <dt className="text-ink/60">Total charges</dt>
+                <dd className="font-semibold text-rose-600">−{money(s.charges, cur)}</dd>
+              </div>
+              <div className="flex justify-between gap-3 border-t border-black/10 pt-1.5 text-base">
+                <dt className="font-semibold">Net P&amp;L</dt>
+                <dd className={`font-display text-lg ${pnlClass(s.net)}`}>{signedMoney(s.net, cur)}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function Stat({ label, value, tone, sub }: { label: string; value: React.ReactNode; tone?: string; sub?: string }) {
+  return (
+    <div className="metric-chip text-right">
+      <p className="text-xs text-ink/55">{label}</p>
+      <p className={`font-display text-xl ${tone ?? ''}`}>{value}</p>
+      {sub ? <p className="text-[11px] text-ink/45">{sub}</p> : null}
+    </div>
+  );
+}
+
+function DailyTable({ groups, total }: { groups: (readonly [string, BookedTrade[]])[]; total: MoneySum }) {
+  const rows = groups.map(([d, items]) => {
+    const s = sumMoney(items.map(tradeMoney));
+    return { d, items, s, cur: currencyOf(items) };
+  });
+  const cur = currencyOf(groups.flatMap(([, i]) => i));
+  const th = 'px-4 py-2 text-right first:text-left';
+  const td = 'whitespace-nowrap px-3 py-2 text-right first:text-left';
+  return (
+    <details open className="overflow-hidden rounded-xl border border-black/10 bg-panel shadow-card">
+      <summary className="cursor-pointer px-4 py-3 font-semibold">Daily P&amp;L · {groups.length} sessions</summary>
+      <div className="max-h-[28rem] overflow-auto">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="sticky top-0 bg-panel text-xs font-bold uppercase tracking-wide text-ink/50">
+            <tr>
+              <th className={th}>Date</th>
+              <th className={th}>Trades</th>
+              <th className={th}>Position value</th>
+              <th className={th} title={`Estimated at ${MARGIN_RATE * 100}% of position value`}>Margin used (est.)</th>
+              <th className={th}>Gross</th>
+              <th className={th}>Charges</th>
+              <th className={th}>Net</th>
+              <th className={th}>Net %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ d, items, s, cur: c }) => (
+              <tr key={d} className="border-t border-black/5">
+                <td className={`${td} font-medium`}>{dateLabel(d)}</td>
+                <td className={`${td} text-ink/60`}>
+                  {s.trades}
+                  {items.length > s.trades ? ` (+${items.length - s.trades} cancelled/open)` : ''}
+                </td>
+                <td className={`${td} text-ink/70`}>{s.trades ? money(s.invested, c) : '—'}</td>
+                <td className={`${td} text-ink/70`}>{s.trades ? money(s.margin, c) : '—'}</td>
+                <td className={`${td} ${pnlClass(s.gross)}`}>{s.trades ? signedMoney(s.gross, c) : '—'}</td>
+                <td className={`${td} text-ink/60`}>{s.trades ? `−${money(s.charges, c)}` : '—'}</td>
+                <td className={`${td} font-semibold ${pnlClass(s.net)}`}>{s.trades ? <NetButton s={s} cur={c} title={dateLabel(d)} /> : '—'}</td>
+                <td className={`${td} ${pnlClass(s.net)}`}>{s.invested ? `${s.net >= 0 ? '+' : '−'}${Math.abs((s.net / s.invested) * 100).toFixed(2)}%` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="sticky bottom-0 border-t-2 border-black/10 bg-panel font-semibold">
+            <tr>
+              <td className={td}>Total</td>
+              <td className={td}>{total.trades}</td>
+              <td className={td}>{money(total.invested, cur)}</td>
+              <td className={td}>{money(total.margin, cur)}</td>
+              <td className={`${td} ${pnlClass(total.gross)}`}>{signedMoney(total.gross, cur)}</td>
+              <td className={td}>−{money(total.charges, cur)}</td>
+              <td className={`${td} ${pnlClass(total.net)}`}><NetButton s={total} cur={cur} title="All sessions shown" /></td>
+              <td className={`${td} ${pnlClass(total.net)}`}>{total.invested ? `${total.net >= 0 ? '+' : '−'}${Math.abs((total.net / total.invested) * 100).toFixed(2)}%` : '—'}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </details>
   );
 }
 
@@ -90,6 +286,7 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
     return () => ctl.abort();
   }, [t.key, account]);
   const cancelled = t.status === 'cancelled';
+  const m = tradeMoney(t);
   const s = t.settings;
   const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   return (
@@ -110,8 +307,8 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <p className={`font-display text-xl ${pnlClass(t.pnl)}`}>{cancelled ? 'Cancelled' : t.pnl == null ? 'Open' : signedMoney(t.pnl, t.currency)}</p>
-            <p className="text-xs text-ink/55">{cancelled ? t.cancelReason : `${pts(t.points)} pts · ${t.r == null ? '—' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`} · gross`}</p>
+            <p className={`font-display text-xl ${pnlClass(m ? m.net : t.pnl)}`}>{cancelled ? 'Cancelled' : m ? signedMoney(m.net, t.currency) : 'Open'}</p>
+            <p className="text-xs text-ink/55">{cancelled ? t.cancelReason : `net after charges · ${pts(t.points)} pts · ${t.r == null ? '—' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`}`}</p>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2 text-xs">
@@ -131,6 +328,8 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
           ))}
         </div>
       </div>
+
+      {m ? <MoneyCard m={m} t={t} /> : null}
 
       <div className="space-y-2">
         <div>
@@ -384,7 +583,7 @@ export default function ArAutoPage() {
   // every number on the page follows the future filter
   const trades = useMemo(() => (market ? allTrades.filter((t) => (t.market ?? 'NIFTY') === market) : allTrades), [allTrades, market]);
   const done = trades.filter((t) => t.status === 'closed');
-  const gross = done.reduce((a, t) => a + (t.pnl ?? 0), 0);
+  const total = sumMoney(done.map(tradeMoney));
   const points = done.reduce((a, t) => a + (t.points ?? 0), 0);
   const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
   const rs = done.map((t) => t.r ?? 0).sort((a, b) => a - b);
@@ -397,7 +596,7 @@ export default function ArAutoPage() {
   const matches = (t: BookedTrade) => outcome === 'all' || (outcome === 'cancelled' ? t.status === 'cancelled' : t.outcome === outcome);
   const shownGroups = groups.map(([d, items]) => [d, items.filter(matches)] as const).filter(([d, items]) => items.length && (!day || day === d));
   const trade = trades.find((t) => t.key === selected) ?? null;
-  const chip = 'metric-chip text-right';
+  const cur = currencyOf(done);
 
   return (
     <div className="space-y-5">
@@ -428,22 +627,11 @@ export default function ArAutoPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-3">
-          <div className={chip}>
-            <p className="text-xs text-ink/55">Closed trades · win rate</p>
-            <p className="font-display text-xl">
-              {done.length} · {done.length ? `${Math.round((wins / done.length) * 100)}%` : '—'}
-            </p>
-          </div>
-          <div className={chip}>
-            <p className="text-xs text-ink/55">Points · median R</p>
-            <p className={`font-display text-xl ${pnlClass(points)}`}>
-              {pts(points)} · {medianR == null ? '—' : `${medianR >= 0 ? '+' : ''}${medianR.toFixed(2)}R`}
-            </p>
-          </div>
-          <div className={chip}>
-            <p className="text-xs text-ink/55">Gross P&amp;L (before costs)</p>
-            <p className={`font-display text-xl ${pnlClass(gross)}`}>{signedMoney(gross, currencyOf(done))}</p>
-          </div>
+          <Stat label="Closed trades · win rate" value={`${done.length} · ${done.length ? `${Math.round((wins / done.length) * 100)}%` : '—'}`} sub={`${pts(points)} pts · median ${medianR == null ? '—' : `${medianR >= 0 ? '+' : ''}${medianR.toFixed(2)}R`}`} />
+          <Stat label="Position value" value={money(total.invested, cur)} sub={done.length ? `margin used ~${money(total.margin, cur)} (est.)` : undefined} />
+          <Stat label="Gross P&L" value={signedMoney(total.gross, cur)} tone={pnlClass(total.gross)} sub="before charges" />
+          <Stat label="Charges and taxes" value={`−${money(total.charges, cur)}`} tone="text-rose-600" sub="brokerage, STT, exchange, SEBI, stamp, GST" />
+          <Stat label="Net P&L" value={<NetButton s={total} cur={cur} title="All sessions shown" />} tone={pnlClass(total.net)} sub={total.invested ? `${total.net >= 0 ? '+' : '−'}${Math.abs((total.net / total.invested) * 100).toFixed(2)}% of position value` : undefined} />
         </div>
       </section>
 
@@ -454,41 +642,7 @@ export default function ArAutoPage() {
       ) : null}
       {account === 'replay' ? <ReplayBar trades={trades} onDone={refetch} /> : null}
 
-      {groups.length ? (
-        <details className="overflow-hidden rounded-xl border border-black/10 bg-panel shadow-card">
-          <summary className="cursor-pointer px-4 py-3 font-semibold">Daily P&amp;L · {groups.length} sessions</summary>
-          <div className="max-h-80 overflow-auto">
-            <table className="w-full text-left text-sm tabular-nums">
-              <thead className="sticky top-0 bg-panel text-xs font-bold uppercase tracking-wide text-ink/50">
-                <tr>
-                  <th className="px-4 py-2">Date</th>
-                  <th className="px-4 py-2">Trades</th>
-                  <th className="px-4 py-2">Points</th>
-                  <th className="px-4 py-2">Gross</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map(([d, items]) => {
-                  const c = items.filter((t) => t.status === 'closed');
-                  const g = c.reduce((a, t) => a + (t.pnl ?? 0), 0);
-                  const p = c.reduce((a, t) => a + (t.points ?? 0), 0);
-                  return (
-                    <tr key={d} className="border-t border-black/5">
-                      <td className="px-4 py-2 font-medium">{dateLabel(d)}</td>
-                      <td className="px-4 py-2 text-ink/60">
-                        {c.length}
-                        {items.length > c.length ? ` (+${items.length - c.length} cancelled/open)` : ''}
-                      </td>
-                      <td className={`px-4 py-2 ${pnlClass(p)}`}>{pts(p)}</td>
-                      <td className={`px-4 py-2 font-semibold ${pnlClass(g)}`}>{signedMoney(g, currencyOf(items))}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      ) : null}
+      {groups.length ? <DailyTable groups={groups} total={total} /> : null}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <label className="flex items-center gap-1.5">
