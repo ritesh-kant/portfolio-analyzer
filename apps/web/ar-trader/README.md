@@ -125,8 +125,15 @@ token and never stops the trader.
 
 Deployed 2026-11-28 (`ar-trader-prod`, schedule ENABLED, 09:05 IST Mon–Fri); the image was updated 2026-11-29 with
 gamma recording every 15 minutes, gamma fixed to "as he trades it" (the chart's switch was removed; a stored `gamma`
-setting is ignored) and replays that use the chart's settings. To update: build and push `:latest` (step 1, with `--provenance=false
---sbom=false`), then run the smoke test (step 3). The task definition pulls `:latest` at each start.
+setting is ignored) and replays that use the chart's settings. The task definition pulls `:latest` at each start.
+
+**Updates deploy from GitHub** (since 2026-12-03): a push to `main` that touches `apps/web/ar-trader/**`,
+`apps/web/lib/tv/**` or `lib/broker/upstox-instruments.ts` runs the `deploy-ar-trader` job in
+`.github/workflows/deploy.yml`. It builds the image, runs the trader tests inside it, pushes `:<sha>` and `:latest`, then
+smoke-tests one task run, but only when no trader task is running and it is after 15:35 IST on a weekday (or a weekend),
+so a test run never trades beside the real session. Otherwise the next 09:05 start is the test. A task already running
+keeps its old image until it restarts. The stack itself (`infrastructure/ecs-ar-trader.yml`) is still deployed by hand
+(step 2). The manual steps below still work.
 
 **Cost** (ap-south-1, ARM64 Fargate, ~6.5 h × ~21 sessions ≈ 140 h/month):
 

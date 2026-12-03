@@ -30,6 +30,7 @@ jobs:
       analytics-service: ${{ steps.filter.outputs.analytics-service }}
       signal-engine: ${{ steps.filter.outputs.signal-engine }}
       momentum-scanner: ${{ steps.filter.outputs.momentum-scanner }}
+      ar-trader: ${{ steps.filter.outputs.ar-trader }}
       web: ${{ steps.filter.outputs.web }}
       any-backend: ${{ steps.filter.outputs.any-backend }}
     steps:
@@ -61,6 +62,12 @@ jobs:
               - 'apps/signal-engine/pyproject.toml'
               - 'apps/signal-engine/uv.lock'
               - 'infrastructure/ecs-scanner.yml'
+            # the files the AR trader image copies (see apps/web/ar-trader/Dockerfile)
+            ar-trader:
+              - '.github/workflows/deploy.yml'
+              - 'apps/web/ar-trader/**'
+              - 'apps/web/lib/tv/**'
+              - 'apps/web/lib/broker/upstox-instruments.ts'
             web:
               - 'apps/web/**'
               - 'packages/**'
@@ -384,6 +391,123 @@ jobs:
               Memory=${{ steps.stack.outputs.memory }} \
             --region ${{ env.AWS_REGION }} \
             --no-fail-on-empty-changeset
+
+  # The AR auto paper trader (apps/web/ar-trader): a Fargate task started by EventBridge at 09:05 IST, Mon–Fri.
+  # Its task definition (stack ar-trader-prod) pulls :latest at every start, so a deploy is: build the image,
+  # run the trader tests inside it, push :<sha> and :latest. A task already running keeps its old image until
+  # its next start. Then one smoke run (exit code + log), but only when it cannot trade beside the real session.
+  deploy-ar-trader:
+    name: Deploy AR auto trader (ECS)
+    needs: [changes]
+    if: inputs.force_deploy == true || needs.changes.outputs.ar-trader == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      STACK: ar-trader-prod
+      REPOSITORY: portfolio-analyzer-ar-trader
+      LOCAL_TAG: ar-trader:ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve ECR repository and stack settings
+        id: cfg
+        run: |
+          URI=$(aws ecr describe-repositories --repository-names "$REPOSITORY" \
+            --query 'repositories[0].repositoryUri' --output text)
+          echo "uri=$URI" >> "$GITHUB_OUTPUT"
+          PARAMETERS=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query 'Stacks[0].Parameters' --output json)
+          value() { jq -r --arg key "$1" '.[] | select(.ParameterKey == $key) | .ParameterValue' <<<"$PARAMETERS"; }
+          for KEY in ClusterName SubnetIds SecurityGroupId; do
+            VALUE=$(value "$KEY")
+            if [[ -z "$VALUE" || "$VALUE" == "null" ]]; then
+              echo "Missing $STACK parameter: $KEY" >&2
+              exit 1
+            fi
+            echo "${KEY,,}=$VALUE" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build trader image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/ar-trader/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: ${{ env.LOCAL_TAG }}
+          cache-from: type=gha,scope=ar-trader
+          cache-to: type=gha,mode=max,scope=ar-trader
+          provenance: false
+
+      - name: Run the trader tests inside the image
+        run: |
+          docker run --rm --platform linux/arm64 "$LOCAL_TAG" \
+            node --experimental-strip-types --no-warnings --test \
+            lib/tv/ar-trader.test.mjs lib/tv/ar-strategy.test.mjs lib/tv/ar-shared.test.mjs
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push :sha and :latest
+        run: |
+          URI="${{ steps.cfg.outputs.uri }}"
+          for TAG in "${{ github.sha }}" latest; do
+            docker tag "$LOCAL_TAG" "${URI}:${TAG}"
+            docker push "${URI}:${TAG}"
+          done
+
+      - name: Smoke test (one task run, outside market hours)
+        run: |
+          CLUSTER="${{ steps.cfg.outputs.clustername }}"
+          RUNNING=$(aws ecs list-tasks --cluster "$CLUSTER" --family "$STACK" --desired-status RUNNING \
+            --query 'length(taskArns)' --output text)
+          DOW=$(TZ=Asia/Kolkata date +%u)
+          HHMM=$(TZ=Asia/Kolkata date +%H%M)
+          if [[ "$RUNNING" != "0" ]]; then
+            echo "::notice::Smoke test skipped: a trader task is running; it picks up the new image at its next start."
+            exit 0
+          fi
+          # Before 15:35 IST on a weekday a started task would trade the session beside the scheduled one.
+          # Weekends and holidays exit at once ("not an NSE trading day"); after the close it exits "session over".
+          if [[ "$DOW" -le 5 && "$((10#$HHMM))" -lt 1535 ]]; then
+            echo "::notice::Smoke test skipped: ${HHMM} IST on a weekday is before the close; the 09:05 run is the test."
+            exit 0
+          fi
+          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE --task-definition "$STACK" \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ steps.cfg.outputs.subnetids }}],securityGroups=[${{ steps.cfg.outputs.securitygroupid }}],assignPublicIp=ENABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "started $TASK"
+          if ! aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"; then
+            aws ecs stop-task --cluster "$CLUSTER" --task "$TASK" --reason "smoke test did not finish" > /dev/null
+            echo "::error::The smoke-test task did not stop within 10 minutes; it was stopped."
+            exit 1
+          fi
+          read -r STOP_CODE EXIT_CODE DIGEST <<<"$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
+            --query 'tasks[0].[stopCode,containers[0].exitCode,containers[0].imageDigest]' --output text)"
+          echo "stopCode=$STOP_CODE exitCode=$EXIT_CODE image=$DIGEST"
+          aws logs get-log-events --log-group-name "/ecs/portfolio-analyzer/${STACK}" \
+            --log-stream-name "ar-trader/ar-trader/${TASK##*/}" --query 'events[].message' --output text \
+            | tr '\t' '\n' | tail -25 || true
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            echo "::error::The trader task exited with code ${EXIT_CODE} (${STOP_CODE})."
+            exit 1
+          fi
 
   deploy-analytics-service:
     name: Deploy analytics-service (AWS)
