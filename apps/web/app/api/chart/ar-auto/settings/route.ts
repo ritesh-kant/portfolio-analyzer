@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AR_PER_MARKET, sharedPart } from '../../../../../lib/tv/ar-shared';
+import { AR_PER_MARKET, traderPart } from '../../../../../lib/tv/ar-shared';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
 import { ArStore } from '../../../../../ar-trader/store';
 
@@ -11,6 +11,7 @@ import { ArStore } from '../../../../../ar-trader/store';
  * Only known settings with the default's type are kept.
  */
 export const dynamic = 'force-dynamic';
+
 
 function clean(cfg: Record<string, unknown>): Partial<ArStrategyCfg> {
   const out: Record<string, unknown> = {};
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'bad JSON' }, { status: 400 });
   }
   const cfg = clean(body.cfg ?? {});
-  const patch: { shared: Partial<ArStrategyCfg>; nse?: Partial<ArStrategyCfg> } = { shared: sharedPart(cfg) };
+  const patch: { shared: Partial<ArStrategyCfg>; nse?: Partial<ArStrategyCfg> } = { shared: traderPart(cfg) };
   if (body.nse) {
     const nse: Record<string, unknown> = {};
     for (const k of AR_PER_MARKET) if ((cfg as Record<string, unknown>)[k] !== undefined) nse[k] = (cfg as Record<string, unknown>)[k];

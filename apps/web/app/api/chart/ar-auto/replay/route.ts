@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { ArStore } from '../../../../../ar-trader/store';
-import { sharedPart } from '../../../../../lib/tv/ar-shared';
+import { traderPart } from '../../../../../lib/tv/ar-shared';
 import type { ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
 
 /**
@@ -53,7 +53,7 @@ export async function POST(req: Request) {
   }
   try {
     const store = await ArStore.open();
-    if (body.shared && typeof body.shared === 'object') await store.writeControl({ shared: sharedPart(body.shared) });
+    if (body.shared && typeof body.shared === 'object') await store.writeControl({ shared: traderPart(body.shared) });
     const ids = (await store.sessions.find({ _id: { $regex: '^replay:' } }, { projection: { _id: 1 } }).toArray()).map((d) => String(d._id));
     // recorded ticks only: also every day the live trader recorded, so each recorded session gets replayed
     const live =

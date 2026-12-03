@@ -1,11 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ArMarket, AvrDay, Bias, EnvironmentRead, RangeFib } from '../../lib/tv/ar';
 import { type ArStrategyCfg, type ArStrategyResult, type ArTrade, type CheckState, STEPS, arSummary } from '../../lib/tv/ar-strategy';
 import type { GammaDiff } from '../../lib/tv/ar-gamma-diff';
 import type { StackZone } from '../../lib/tv/stacked-imbalance';
 import { wallClock } from '../../lib/tv/timeframes';
+import { load, save } from '../../lib/tv/storage';
+
+const WIDTH_KEY = 'tv.arPanelWidth';
+const MIN_WIDTH = 220;
+const MAX_WIDTH = 640;
+const DEFAULT_WIDTH = 256;
+const clampWidth = (w: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(w)));
 
 /** What the panel reads from the chart's AR state (tv-chart.tsx `arState`). */
 export interface ArPanelState {
@@ -164,6 +171,26 @@ export function ArPanel({
   const [pinnedTrade, setPinnedTrade] = useState<number | null>(null);
   /** The pin icon on a trade: the checklist stays on that trade while you move around the chart. */
   const [locked, setLocked] = useState(false);
+  // Drag the left edge to resize (moving left widens it); the width is remembered. Double-click resets.
+  const [width, setWidth] = useState(() => clampWidth(load<number>(WIDTH_KEY, DEFAULT_WIDTH)));
+  const [dragging, setDragging] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = widthRef.current;
+    setDragging(true);
+    const move = (ev: MouseEvent) => setWidth(clampWidth(startWidth + (startX - ev.clientX)));
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setDragging(false);
+      save(WIDTH_KEY, widthRef.current);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
   const setOpen = (v: boolean) => {
     setOpenState(v);
     try {
@@ -215,9 +242,25 @@ export function ArPanel({
   const sum = strat ? arSummary(strat.trades) : null;
   const fmtR = (r: number | null) => (r == null ? '—' : `${r >= 0 ? '+' : ''}${r.toFixed(2)}R`);
   return (
+    <div className="relative flex shrink-0" style={{ width }} data-tv-ui>
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize AR model panel"
+      title="Drag to resize · double-click to reset"
+      onMouseDown={startResize}
+      onDoubleClick={() => {
+        setWidth(DEFAULT_WIDTH);
+        save(WIDTH_KEY, DEFAULT_WIDTH);
+      }}
+      className={`absolute -left-[3px] top-0 z-20 h-full w-[6px] cursor-col-resize transition-colors hover:bg-[#2962ff]/60 ${
+        dragging ? 'bg-[#2962ff]/80' : ''
+      }`}
+    />
+    {dragging ? <div className="fixed inset-0 z-50 cursor-col-resize" /> : null}
     <aside
       data-tv-ui
-      className="w-64 shrink-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
+      className="w-full min-w-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
     >
       <div className="flex items-center justify-between px-2.5 py-2">
         <span className="font-semibold text-[#d1d4dc]">
@@ -674,6 +717,7 @@ export function ArPanel({
         </div>
       ) : null}
     </aside>
+    </div>
   );
 }
 

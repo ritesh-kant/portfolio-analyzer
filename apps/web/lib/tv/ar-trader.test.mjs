@@ -125,6 +125,26 @@ test('ar-trader book: declines trades confirmed before the start or with the swi
   assert.equal(t.cancelReason, 'pull-back to 100.00 never came');
 });
 
+test('ar-trader book: a setup confirmed before a mid-session settings change is not booked; one after it is', () => {
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  // candle 2 closes at OPEN + 900; settings changed an hour later: the setup was not taken under the old settings
+  const book = new Book();
+  let r = book.apply(fakeRun({ n: 3, pending }), ctx({ settingsFromS: OPEN + 900 + 3600 }));
+  assert.deepEqual(r.declined, [{ key: `NIFTY:${OPEN + 600}:long`, reason: 'confirmed before the settings changed' }]);
+  assert.equal(book.list().length, 0);
+  // and it stays declined on later runs
+  r = book.apply(fakeRun({ n: 4, pending }), ctx({ settingsFromS: OPEN + 900 + 3600 }));
+  assert.equal(book.list().length, 0);
+  // a change seconds after the candle closed (within the grace) still books it
+  const book2 = new Book();
+  book2.apply(fakeRun({ n: 3, pending }), ctx({ settingsFromS: OPEN + 900 + 30 }));
+  assert.equal(book2.list().length, 1);
+  // no change since the start: booked as before
+  const book3 = new Book();
+  book3.apply(fakeRun({ n: 3, pending }), ctx({ settingsFromS: 0 }));
+  assert.equal(book3.list().length, 1);
+});
+
 test('ar-trader replay check: flags a booked trade that differs from the batch replay', () => {
   // no candles today → the replay takes nothing: a booked trade is reported as extra
   const data = { day: DAY, contract, step: 1, bars5: [], bars1: [], daily: [], minutes: [], ticks: [] };

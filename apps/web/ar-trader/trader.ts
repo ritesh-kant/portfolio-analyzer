@@ -86,6 +86,8 @@ export class Trader {
   cfg: ArStrategyCfg = resolveCfg(null);
   startedAtMs = 0;
   bookFromS = 0;
+  /** When the settings last changed during the session (unix s): setups confirmed before then are not booked. */
+  settingsFromS = 0;
   status: Heartbeat['status'] = 'starting';
   detail = '';
   feedStatus = '—';
@@ -182,7 +184,10 @@ export class Trader {
     const next = resolveCfg({ ...this.control.nse, ...this.control.shared });
     if (this.deps.mode === 'replay' && this.deps.footprint) next.footprint = this.deps.footprint;
     if (JSON.stringify(next) !== JSON.stringify(this.cfg)) {
-      if (this.data) this.deps.log('settings changed: the next run uses them');
+      if (this.data) {
+        this.settingsFromS = Math.floor(this.wall() / 1000);
+        this.deps.log('settings changed: the next run uses them; setups confirmed before now are not booked');
+      }
       this.cfg = next;
       this.dirty = true;
     }
@@ -356,6 +361,7 @@ export class Trader {
       lots: Math.max(1, Math.round(this.control.lots || 1)),
       enabled: this.enabled(),
       bookFromS: this.bookFromS,
+      settingsFromS: this.settingsFromS,
     });
     for (const d of declined) {
       this.declined.push(d);

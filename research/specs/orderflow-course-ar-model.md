@@ -571,3 +571,34 @@ live; the replay days have no gamma snapshots, so their 28 trades are identical 
 
 One day decides nothing. Note for the plan rule: the 09:05 pre-open snapshot's level prices sit ~650 points below the
 09:20 one on BANKNIFTY (the basis/scale before the open), so plan by strike (as coded), never by price.
+
+## Absorption reversal over stretches of candles (tested 2026-12-02, not adopted)
+
+Source `[O]`: "I Make A Living Day Trading This ONE Orderflow Strategy (2026)" (YouTube `eFWFD_fpW1Q`, 26 Sep 2026),
+17:36–23:18, transcript + frames. An absorption reversal needs **two things**: (1) the aggressive side is absorbed
+(effort, no result), and (2) **dominance shifts**: the other side steps in aggressively *and gets a result*. Absorption
+alone is predicting ("pause before continuation"); waiting for both is reacting. If sellers in the zone keep getting
+rewarded with lower prices: pass. MNQ example 25 Sep 09:19–09:25, zone 30,866.50–30,833.25.
+
+`flowRule: 'tree'` (the default) reads both steps **one candle at a time**: the heaviest single failed-selling candle,
+then any single candle with delta our way and a green close. So a +910 candle after −9,295 confirmed NIFTY 1 Dec 13:15.
+
+`flowRule: 'range'` (ours) reads both over stretches: selling summed from the touch to the low; buying summed from
+the candle after the low to now, ≥ `rangeShare` × that selling (optional `rangePast`: close above the low candle's high).
+21 recorded-tick sessions (30 Nov–2 Dec), `footprint: 'ticks'`:
+
+| Rule | Trades | Total R | Median | Stops | Breakevens |
+|---|---|---|---|---|---|
+| tree (live) | 9 | +4.10 | 0.00 | 1 | 6 |
+| range, share 0 | 7 | −0.69 | 0.00 | 2 | 3 |
+| **range, share 0.25** | 5 | **+6.64** | 1.19 | 1 | 1 |
+| range, share 0.5 / 1 | 1 | +2.58 | — | 0 | 0 |
+| range + close past the low candle (any share) | 1–4 | −0.07 to +0.93 | | | |
+| confirmWithin 12 instead of 6 | no gain on either rule | | | | |
+
+What it changed (share 0.25): skipped NIFTY 09:40 (−1R: sellers kept making new lows), NIFTY 13:15 (net −13,000 after
+the 12:50 low), both BANKNIFTY breakevens (+570 / +300 after −6,690 / −16,350); took RELIANCE 11:50 (+3.87R, buying
++66,000 after −253,500) and NIFTY 2 Dec 12:20 (+2.58R); added one stop (RELIANCE 10:10). Not adopted: 16 variants on
+~9 trades, and 0.25 → 0.5 collapses to one trade, so the threshold is fit to these days. Re-test as recorded days
+accumulate. The tree's single-candle strength settings (`flipVsAgg`, `flipPastAgg`) were also tried and cut both
+RELIANCE winners (4.10R → 0–0.19R); they stay off.

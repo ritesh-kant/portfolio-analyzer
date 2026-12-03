@@ -208,6 +208,22 @@ export interface ArStrategyCfg {
    */
   flowRule: FlowRule;
   /**
+   * 'tree' only, ours to test 2026-12-02 (his "shift of dominance: the other party steps in aggressively and gets a
+   * result" [O 18:04–19:00]): the flip candle's delta on our side must be at least this × the failed aggression's
+   * pushing delta. 0 = any delta our way (the default).
+   */
+  flipVsAgg: number;
+  /** 'tree' only, ours to test 2026-12-02: the flip candle must also close past the failed-aggression candle's close (above it for a long). */
+  flipPastAgg: boolean;
+  /**
+   * `flowRule: 'range'`, ours to test 2026-12-02 (his two steps read over stretches of candles, not single ones
+   * [O 18:04–19:00]): the buying summed from the candle after the low to now must be at least this × the net selling
+   * summed from the touch to the low.
+   */
+  rangeShare: number;
+  /** `flowRule: 'range'`: the confirming candle must also close past the low candle's high (the result). */
+  rangePast: boolean;
+  /**
    * Which footprints may confirm: 'ticks' (default, the base rule since 2026-11-30) only those built from recorded
    * ticks; 'estimates' also those estimated from 1-minute bars, whose delta mostly repeats the candle's colour (an
    * exploration switch for symbols nobody records, e.g. NQ; such trades say `flow.source: 'estimated'`). The live
@@ -370,6 +386,10 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   absorbVol: 1.5,
   flipShare: 0.1,
   flowRule: 'tree',
+  flipVsAgg: 0,
+  flipPastAgg: false,
+  rangeShare: 0.25,
+  rangePast: false,
   footprint: 'ticks',
   absorbAt: 'extreme',
   zone: 'fib',
@@ -1358,8 +1378,16 @@ export function runArStrategy(
       return { flow: null, text: `${aggText}; ${noFp} for this candle` };
     }
     if (!flip.ok) return { flow: null, text: `${aggText}; waiting for the flip: ${flip.why}` };
-    const ticks = fps?.[j]?.source === 'ticks' && fps[i]?.source === 'ticks';
     const fd = Math.round(fps![i]!.delta);
+    const ours = long ? fd : -fd;
+    const pushed = Math.abs(r.agg.delta);
+    if (cfg.flipVsAgg > 0 && ours < cfg.flipVsAgg * pushed) {
+      return { flow: null, text: `${aggText}; waiting for the flip: delta ${fd >= 0 ? '+' : '−'}${Math.abs(fd).toLocaleString('en-US')} is under ${cfg.flipVsAgg}× the failed ${who} (${Math.round(pushed).toLocaleString('en-US')})` };
+    }
+    if (cfg.flipPastAgg && (long ? !(bars[i]!.close > bars[j]!.close) : !(bars[i]!.close < bars[j]!.close))) {
+      return { flow: null, text: `${aggText}; waiting for the flip: delta flipped but the candle did not close ${long ? 'above' : 'below'} the ${who} candle's close` };
+    }
+    const ticks = fps?.[j]?.source === 'ticks' && fps[i]?.source === 'ticks';
     const usual = usualVolume(bars, j);
     return {
       flow: {
@@ -1370,6 +1398,65 @@ export function runArStrategy(
         flipShare: flip.share,
       },
       text: `${aggText}, delta flipped ${fd >= 0 ? '+' : '−'}${Math.abs(fd).toLocaleString('en-US')} at ${fmtTime(bars[i]!.time, shownTz)} (${ticks ? 'recorded ticks' : 'estimated footprint'})`,
+    };
+  }
+
+  /**
+   * `flowRule: 'range'`: both steps over stretches. Absorption = the candles from the touch to the lowest low since
+   * (highest high for a short), whose summed delta is selling: effort that ended without a lower low after it. The
+   * shift = the candles after that low up to this one: summed delta on our side, at least `rangeShare` × that selling,
+   * and (`rangePast`) this candle closes past the low candle's high: the other side is aggressive and gets a result.
+   */
+  function rangeRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
+    const long = side === 'long';
+    const who = long ? 'selling' : 'buying';
+    const t0 = leg.touchIndex!;
+    let e = t0;
+    for (let k = t0 + 1; k <= i; k++) if (long ? bars[k]!.low <= bars[e]!.low : bars[k]!.high >= bars[e]!.high) e = k;
+    let missing = 0;
+    for (let k = t0; k <= i; k++) if (!fps?.[k]) missing++;
+    if (missing) {
+      leg.flowNoData = true;
+      return { flow: null, text: `in the zone; ${noFp} for ${missing} of the candles since the touch` };
+    }
+    leg.flowNoData = false;
+    let push = 0;
+    let pushVol = 0;
+    for (let k = t0; k <= e; k++) {
+      push += long ? -fps![k]!.delta : fps![k]!.delta;
+      pushVol += bars[k]!.volume;
+    }
+    const sgn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+    const span = (a: number, b: number) => (a === b ? fmtTime(bars[a]!.time, shownTz) : `${fmtTime(bars[a]!.time, shownTz)}–${fmtTime(bars[b]!.time, shownTz)}`);
+    const extText = long ? 'low' : 'high';
+    if (!(push > 0)) return { flow: null, text: `in the zone; no net ${who} into the ${extText} (${span(t0, e)}: delta ${sgn(long ? -push : push)})` };
+    const aggText = `${who} ${span(t0, e)} (delta ${sgn(long ? -push : push)} on ${Math.round(pushVol).toLocaleString('en-US')}) held the ${extText} ${(long ? bars[e]!.low : bars[e]!.high).toFixed(2)}`;
+    if (i === e) return { flow: null, text: `in the zone; ${who} ${span(t0, e)} still making a new ${extText}` };
+    let shift = 0;
+    let total = 0;
+    for (let k = e + 1; k <= i; k++) {
+      shift += long ? fps![k]!.delta : -fps![k]!.delta;
+      total += fps![k]!.total;
+    }
+    const after = span(e + 1, i);
+    if (!(shift > 0) || shift < cfg.rangeShare * push) {
+      return { flow: null, text: `${aggText}; waiting for the shift: ${after} delta ${sgn(long ? shift : -shift)}, needs ${cfg.rangeShare}× the ${who} (${Math.round(cfg.rangeShare * push).toLocaleString('en-US')})` };
+    }
+    const lvl = long ? bars[e]!.high : bars[e]!.low;
+    if (cfg.rangePast && (long ? !(bars[i]!.close > lvl) : !(bars[i]!.close < lvl))) {
+      return { flow: null, text: `${aggText}; ${after} delta ${sgn(long ? shift : -shift)}, waiting for a close ${long ? 'above' : 'below'} ${lvl.toFixed(2)}` };
+    }
+    const ticks = fps![e]!.source === 'ticks' && fps![i]!.source === 'ticks';
+    const usual = usualVolume(bars, e);
+    return {
+      flow: {
+        source: ticks ? 'ticks' : 'estimated',
+        absorbIndex: e,
+        absorbPrice: long ? bars[e]!.low : bars[e]!.high,
+        volRatio: usual > 0 ? bars[e]!.volume / usual : 0,
+        flipShare: total > 0 ? shift / total : 0,
+      },
+      text: `${aggText}, then ${after} delta ${sgn(long ? shift : -shift)} (${ticks ? 'recorded ticks' : 'estimated footprint'})`,
     };
   }
 
@@ -1519,6 +1606,7 @@ export function runArStrategy(
    */
   function flowRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
     if (cfg.flowRule === 'tree') return treeRead(i, leg, side);
+    if (cfg.flowRule === 'range') return rangeRead(i, leg, side);
     const e = absorbIndex(i, leg, side);
     const end = side === 'long' ? 'low' : 'high';
     const at = fmtTime(bars[e]!.time, shownTz);

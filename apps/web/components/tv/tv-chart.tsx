@@ -239,7 +239,7 @@ import {
   type TradingPrefs,
 } from './paper-panel';
 import { ArAutoLevels, PaperOverlay, type QuickOrder } from './paper-overlay';
-import { useArAuto, useArAutoSettingsSync } from './use-ar-auto';
+import { useArAuto, markArSettingsEdited, useArAutoSettingsSync } from './use-ar-auto';
 import { arAutoStatusLine, chartMarket } from '../../lib/tv/ar-auto';
 import { BrokerPanel } from './broker-panel';
 import { TradeDialog } from './trade-dialog';
@@ -5787,11 +5787,12 @@ export function TvChart({
                     : null
                 }
                 minVolume={arStratCfg ? (arStratCfg.arStrat?.minVolume ?? AR_STRATEGY_DEFAULTS.minVolume) : null}
-                onMinVolume={(n) =>
+                onMinVolume={(n) => {
+                  markArSettingsEdited();
                   setIndicators((list) =>
                     list.map((i) => (i.type === 'arstrat' ? { ...i, arStrat: { ...i.arStrat, minVolume: n } } : i)),
                   )
-                }
+                }}
                 auto={
                   arStratCfg
                     ? {
@@ -6204,9 +6205,10 @@ export function TvChart({
         <IndicatorSettings
           timeZone={timeZone}
           cfg={indicators.find((i) => i.id === settingsId)!}
-          onChange={(next) =>
-            setIndicators((list) => list.map((i) => (i.id === next.id ? next : i)))
-          }
+          onChange={(next) => {
+            if (next.type === 'arstrat') markArSettingsEdited();
+            setIndicators((list) => list.map((i) => (i.id === next.id ? next : i)));
+          }}
           onClose={() => setSettingsId(null)}
         />
       ) : null}

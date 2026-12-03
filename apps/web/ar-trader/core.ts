@@ -111,7 +111,9 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined): Ar
   const { gamma: _old, ...rest } = saved ?? {};
   void _old;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
-  return { ...arStrategyDefaults(NSE_TZ), ...rest, footprint: 'ticks' };
+  // 'range' is a chart-only test rule (2026-12-02): the trader keeps the decision tree
+  const flowRule = rest.flowRule === 'range' ? 'tree' : rest.flowRule;
+  return { ...arStrategyDefaults(NSE_TZ), ...rest, ...(flowRule ? { flowRule } : {}), footprint: 'ticks' };
 }
 
 export interface Run {
@@ -265,7 +267,17 @@ export interface BookCtx {
   enabled: boolean;
   /** Trades confirmed on candles that closed before this (unix s) are not booked: the service was not running. */
   bookFromS: number;
+  /**
+   * When the settings last changed mid-session (unix s; 0 = not since the start). A setup confirmed on a candle that
+   * closed before then is not booked: the settings running at the time had not taken it, so booking it now would
+   * fill and exit on old candles (2026-12-03: a chart opened at 14:49 switched the low-volume rule and booked an 11:45
+   * HDFCBANK setup, fill and stop in the same second).
+   */
+  settingsFromS?: number;
 }
+
+/** A candle that closed this close to a settings change still counts as decided under the new ones. */
+export const SETTINGS_GRACE_S = 60;
 
 
 export { marketOf };
@@ -311,7 +323,14 @@ export class Book {
       if (this.trades.has(key)) return true;
       if (this.declined.has(key)) return false;
       const closeS = bars[confirmIndex]!.time + CANDLE_SECS;
-      const reason = closeS < ctx.bookFromS ? 'confirmed before the service started' : !ctx.enabled ? 'auto paper trading was off' : null;
+      const reason =
+        closeS < ctx.bookFromS
+          ? 'confirmed before the service started'
+          : ctx.settingsFromS && closeS + SETTINGS_GRACE_S < ctx.settingsFromS
+            ? 'confirmed before the settings changed'
+            : !ctx.enabled
+              ? 'auto paper trading was off'
+              : null;
       if (reason) {
         this.declined.set(key, reason);
         declinedNow.push({ key, reason });

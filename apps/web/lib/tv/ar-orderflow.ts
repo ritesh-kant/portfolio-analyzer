@@ -37,7 +37,7 @@ export type FlowSide = 'long' | 'short';
  * 'tree' (default): his decision tree, aggression at the level failed, then the pressure flipped (`failedAggression`);
  * 'video': absorption must show on one candle (POC in the wick, close against the push); 'ours': our thresholds.
  */
-export type FlowRule = 'ours' | 'video' | 'tree';
+export type FlowRule = 'ours' | 'video' | 'tree' | 'range';
 
 /** A candle of aggression at the level that failed to produce a result (`failedAggression`). */
 export interface FailedAggression {

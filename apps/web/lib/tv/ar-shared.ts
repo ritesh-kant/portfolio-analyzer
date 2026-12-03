@@ -28,6 +28,16 @@ export function sharedPart(cfg: Cfg | undefined): Cfg {
   return out as Cfg;
 }
 
+/** Order-flow rules the AR auto trader confirms with; others (e.g. 'range', 2026-12-02) are chart-only tests. */
+export const TRADER_FLOW_RULES: readonly string[] = ['tree', 'video', 'ours'];
+
+/** The shared part as the AR auto trader may receive it: a chart-only `flowRule` is left out (the trader's default applies). */
+export function traderPart(cfg: Cfg | undefined): Cfg {
+  const out = sharedPart(cfg) as Record<string, unknown>;
+  if (out.flowRule !== undefined && !TRADER_FLOW_RULES.includes(out.flowRule as string)) delete out.flowRule;
+  return out as Cfg;
+}
+
 /** A chart's settings with the shared ones replaced: its own per-market settings kept, every other one from `shared`. */
 export function withShared(own: Cfg | undefined, shared: Cfg): Cfg {
   const out: Record<string, unknown> = { ...sharedPart(shared) };

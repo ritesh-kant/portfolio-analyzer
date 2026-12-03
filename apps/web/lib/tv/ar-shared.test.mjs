@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_PER_MARKET, sameCfg, sharedPart, withShared } from './ar-shared.ts';
+import { AR_PER_MARKET, sameCfg, sharedPart, traderPart, withShared } from './ar-shared.ts';
 
 test('ar-shared: per-market settings stay with the chart, every other one is shared', () => {
   const nifty = { windowStart: 555, windowEnd: 915, flatAt: 915, sessionLegs: true, breakeven: 0.6, breakevenUnit: 'R', minVolume: 1, flowRule: 'tree' };
@@ -32,4 +32,9 @@ test('gamma is fixed: a saved gamma is never shared and is dropped from saved se
   assert.deepEqual(sharedPart({ gamma: 'off', minVolume: 1 }), { minVolume: 1 });
   assert.deepEqual(dropGamma({ gamma: 'off', minVolume: 1 }), { minVolume: 1 });
   assert.deepEqual(dropGamma(null), {});
+});
+
+test('traderPart leaves a chart-only flowRule out of what the AR auto trader receives', () => {
+  assert.deepEqual(traderPart({ flowRule: 'range', rangeShare: 0.25, minVolume: 1, windowStart: 555 }), { rangeShare: 0.25, minVolume: 1 });
+  assert.deepEqual(traderPart({ flowRule: 'tree', minVolume: 1 }), { flowRule: 'tree', minVolume: 1 });
 });

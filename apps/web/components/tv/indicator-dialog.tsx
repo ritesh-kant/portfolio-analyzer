@@ -668,6 +668,7 @@ export function ArStrategyFields({
               className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
             >
               <option value="tree">His decision tree: aggression fails, delta flips</option>
+              <option value="range">Over stretches: selling into the low fails, buying after it wins (test)</option>
               <option value="video">One absorption candle (POC in the wick)</option>
               <option value="ours">Our thresholds</option>
             </select>
@@ -683,6 +684,22 @@ export function ArStrategyFields({
               <option value="estimates">Also 1-minute estimates (exploration)</option>
             </select>
           </label>
+          {v.flowRule === 'range' && (
+            <>
+              <NumberField
+                label="Buying after the low (% of the selling into it)"
+                value={Math.round((v.rangeShare ?? 0.25) * 100)}
+                min={0}
+                onChange={(n) => set({ rangeShare: Math.min(500, n) / 100 })}
+              />
+              <Check label="Also close above the low candle's high" checked={v.rangePast ?? false} onChange={(on) => set({ rangePast: on })} />
+              <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+                Test rule, chart only: the AR auto trader keeps his decision tree. Absorption = the selling summed from the
+                touch to the low; the shift = the buying summed from the candle after the low (mirror for shorts). Tested
+                2026-12-02 on 21 recorded-tick sessions: 25% was best, on ~9 trades.
+              </div>
+            </>
+          )}
           {v.flowRule === 'ours' && (
             <>
           <NumberField
