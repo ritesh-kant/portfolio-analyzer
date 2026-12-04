@@ -77,7 +77,10 @@ import {
   computeCvd,
   nseClosingPrints,
 } from '../../lib/tv/cvd';
-import { SYNC_KEY } from '../../lib/tv/layout';
+import { type LayoutSync, loadSync, SYNC_KEY } from '../../lib/tv/layout';
+
+/** A crosshair shared with the other charts of the layout: its moment (unix s), and price for charts of `symbol`. */
+type XhairMsg = { t: number; price: number; symbol: string };
 import { load, save } from '../../lib/tv/storage';
 import { resolveDisplayTz, setDisplayTz, useDisplayTzSetting } from '../../lib/tv/display-tz';
 
@@ -196,7 +199,8 @@ import { SessionProfilePrimitive } from './session-profile-primitive';
 import { GexPanel } from './gex-panel';
 import { ArPrimitive } from './ar-primitive';
 import { ArPanel } from './ar-panel';
-import { StrategyTesterPanel } from './strategy-tester-panel';
+import { StrategyTesterPanel, loadCosts } from './strategy-tester-panel';
+import { contractSpec, costPoints as testerCostPoints, roundTripCost } from '../../lib/tv/strategy-tester';
 import {
   avrDays,
   biasLadder,
@@ -1206,6 +1210,12 @@ export function TvChart({
   const goToTimeRef = useRef<(t: number, sym: string) => void>(() => {});
   const showTradeRef = useRef<(f: TradeFocus, broadcast?: boolean) => void>(() => {});
   const goLiveRef = useRef<(broadcast?: boolean) => void>(() => {});
+  /** the crosshair moved: its candle (null: it left the chart) and whether the mouse moved it (or another chart did) */
+  const xhairOutRef = useRef<(logical: number | null, y: number | null, fromMouse: boolean) => void>(() => {});
+  // the layout menu's crosshair / time / date-range sync (see the handlers next to the crosshair and range code)
+  const xhairInRef = useRef<(m: XhairMsg | null) => void>(() => {});
+  const viewInRef = useRef<(m: { from: number; to: number }) => void>(() => {});
+  const rangeInRef = useRef<(id: RangeId) => void>(() => {});
   const syncedOnce = useRef(false);
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -1220,8 +1230,24 @@ export function TvChart({
         goTo?: number;
         trade?: TradeFocus;
         live?: boolean;
+        xhair?: XhairMsg | null;
+        view?: { from: number; to: number };
+        range?: RangeId;
       }>,
     ) => {
+      const sync = loadSync(() => load<Partial<LayoutSync>>(SYNC_KEY, {}));
+      if (e.data.xhair !== undefined) {
+        if (sync.crosshair) xhairInRef.current(e.data.xhair);
+        return;
+      }
+      if (e.data.view) {
+        if (sync.time) viewInRef.current(e.data.view);
+        return;
+      }
+      if (e.data.range) {
+        if (sync.dateRange) rangeInRef.current(e.data.range);
+        return;
+      }
       // a trade was picked in another pane's trade list: this pane shows the same trade (symbol, moment, gamma)
       if (e.data.trade) {
         showTradeRef.current(e.data.trade, false);
@@ -1236,14 +1262,9 @@ export function TvChart({
         goToTimeRef.current(e.data.goTo, e.data.symbol);
         return;
       }
-      const flags = {
-        symbol: true,
-        interval: false,
-        ...load<{ symbol?: boolean; interval?: boolean }>(SYNC_KEY, {}),
-      };
       const m = e.data;
-      if (flags.symbol && m.symbolChanged) setSymbol(m.symbol);
-      if (flags.interval && m.tfChanged && TIMEFRAMES.some((t) => t.id === m.tfId)) setTfId(m.tfId);
+      if (sync.symbol && m.symbolChanged) setSymbol(m.symbol);
+      if (sync.interval && m.tfChanged && TIMEFRAMES.some((t) => t.id === m.tfId)) setTfId(m.tfId);
     };
     return () => ch.close();
   }, []);
@@ -1726,8 +1747,13 @@ export function TvChart({
     // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
     const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
     const volumeSince = expiry ? nseFrontMonthSince(expiry) : null;
+    // breakeven past the charges (`breakevenCosts`): the Strategy Tester's own cost settings, so its net agrees
+    const costCfg = arStratCfg?.arStrat?.breakevenCosts ? loadCosts(symbol) : null;
+    const contract = meta?.lotSize ? { lotSize: meta.lotSize, tickSize: meta.tickSize } : undefined;
+    const costPts = costCfg ? (price: number) => testerCostPoints(costCfg, price, contract) : undefined;
     const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
       runArStrategy(bars, {
+        costPoints: costPts,
         timeZone,
         displayTimeZone: displayTz,
         chartSecs: tf.secs,
@@ -1846,6 +1872,8 @@ export function TvChart({
     arGamma,
     symbol,
     meta?.name,
+    meta?.lotSize,
+    meta?.tickSize,
     replayEnd,
   ]);
 
@@ -2161,6 +2189,7 @@ export function TvChart({
 
     chart.subscribeCrosshairMove((param) => {
       setHoverIdx(param.logical == null ? null : Math.round(param.logical));
+      xhairOutRef.current(param.point ? (param.logical ?? null) : null, param.point?.y ?? null, !!param.sourceEvent);
     });
 
     return () => {
@@ -2473,8 +2502,18 @@ export function TvChart({
     const evs = ['wheel', 'pointerdown', 'keydown'] as const;
     evs.forEach((e) => el.addEventListener(e, touch, { capture: true, passive: true }));
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
     const onRange = () => {
       if (Date.now() - userMoveRef.current > 3000) return;
+      // Sync in layout → Time: the other charts show the same moments (not while this chart follows one of them)
+      if (!frame && Date.now() - remoteViewAtRef.current > 250 && loadSync(() => load<Partial<LayoutSync>>(SYNC_KEY, {})).time)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const r = chart.timeScale().getVisibleLogicalRange();
+          const from = r ? timeAtRef.current(r.from) : null;
+          const to = r ? timeAtRef.current(r.to) : null;
+          if (from != null && to != null) chanRef.current?.postMessage({ view: { from, to } });
+        });
       clearTimeout(timer);
       timer = setTimeout(() => {
         const { wall: w, symbol: sym, tfId: tf } = viewCtxRef.current;
@@ -2493,6 +2532,7 @@ export function TvChart({
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
       clearTimeout(timer);
+      cancelAnimationFrame(frame);
       evs.forEach((e) => el.removeEventListener(e, touch, { capture: true }));
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
     };
@@ -2932,8 +2972,87 @@ export function TvChart({
     chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     setAutoScale(true);
   };
-  goToTimeRef.current = (t, sym) => {
-    if (sym !== symbol || !bars.length) return;
+  // ── Sync in layout: crosshair and time (the layout menu's switches; each chart maps moments onto its own candles) ──
+  /** A moment (unix s) as a logical index on this chart: inside a candle, past the last, or before the first. */
+  const indexAt = (t: number): number | null => {
+    const n = bars.length;
+    if (!n) return null;
+    const first = bars[0]!.time as number;
+    const last = bars[n - 1]!.time as number;
+    if (t >= last) return n - 1 + (t - last) / tf.secs;
+    if (t < first) return (t - first) / tf.secs;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((bars[mid]!.time as number) <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + Math.min(0.999, (t - (bars[lo]!.time as number)) / tf.secs);
+  };
+  /** The moment (unix s) at a logical index, the inverse of indexAt. */
+  const timeAt = (i: number): number | null => {
+    const n = bars.length;
+    if (!n) return null;
+    if (i >= n - 1) return (bars[n - 1]!.time as number) + (i - (n - 1)) * tf.secs;
+    if (i < 0) return (bars[0]!.time as number) + i * tf.secs;
+    const k = Math.floor(i);
+    return (bars[k]!.time as number) + (i - k) * tf.secs;
+  };
+  const xhairMineRef = useRef(false);
+  const horzHiddenRef = useRef(false);
+  const showHorzLine = (on: boolean) => {
+    if (horzHiddenRef.current === !on) return;
+    horzHiddenRef.current = !on;
+    chartRef.current?.applyOptions({ crosshair: { horzLine: { visible: on, labelVisible: on } } });
+  };
+  xhairOutRef.current = (logical, y, fromMouse) => {
+    if (fromMouse && logical != null) {
+      showHorzLine(true);
+      const k = Math.round(logical);
+      const t = bars[k]?.time;
+      const price = y != null ? mainRef.current?.series.coordinateToPrice(y) : null;
+      if (typeof t !== 'number' || price == null) return;
+      xhairMineRef.current = true;
+      chanRef.current?.postMessage({ xhair: { t, price, symbol } });
+    } else if (logical == null && xhairMineRef.current) {
+      xhairMineRef.current = false;
+      chanRef.current?.postMessage({ xhair: null });
+    }
+  };
+  // Another chart's crosshair: the candle holding that moment, at its price on the same symbol; on another symbol
+  // only the time line shows (that price means nothing here), like TradingView.
+  xhairInRef.current = (m) => {
+    const chart = chartRef.current;
+    const series = mainRef.current?.series;
+    xhairMineRef.current = false;
+    if (!chart || !series) return;
+    const i = m ? indexAt(m.t) : null;
+    if (!m || i == null || i < 0 || i > bars.length - 1 + 1e-9) {
+      chart.clearCrosshairPosition();
+      return;
+    }
+    const k = Math.floor(i);
+    const same = m.symbol === symbol;
+    showHorzLine(same);
+    chart.setCrosshairPosition(same ? m.price : bars[k]!.close, wall[k]!, series);
+  };
+  // Time: another chart was scrolled or zoomed; show the same moments here (see the range subscription below).
+  const remoteViewAtRef = useRef(0);
+  viewInRef.current = (m) => {
+    const ts = chartRef.current?.timeScale();
+    const from = indexAt(m.from);
+    const to = indexAt(m.to);
+    if (!ts || from == null || to == null || to <= from) return;
+    remoteViewAtRef.current = Date.now();
+    ts.setVisibleLogicalRange({ from, to });
+  };
+  const timeAtRef = useRef(timeAt);
+  timeAtRef.current = timeAt;
+
+  // Every open chart goes to the moment, whatever its symbol (a NIFTY trade also centres a BANKNIFTY pane on its time).
+  goToTimeRef.current = (t) => {
+    if (!bars.length) return;
     // last bar starting at or before t
     let lo = 0;
     let hi = bars.length - 1;
@@ -4104,8 +4223,13 @@ export function TvChart({
   }, [tool]);
 
   // ── toolbar actions ───────────────────────────────────────────────────
-  const rangeTo = (id: RangeId) => {
-    userMoveRef.current = Date.now();
+  const rangeTo = (id: RangeId, broadcast = true) => {
+    // Sync in layout → Date range: every chart applies the same button (each on its own candles). A range applied
+    // for another chart is not this chart's own move, so it is neither remembered nor sent on as a Time sync.
+    if (broadcast) {
+      userMoveRef.current = Date.now();
+      chanRef.current?.postMessage({ range: id });
+    }
     const chart = chartRef.current;
     if (!chart || !bars.length) return;
     const n = bars.length;
@@ -4141,6 +4265,8 @@ export function TvChart({
     const idx = wall.findIndex((t) => t >= fromTime);
     chart.timeScale().setVisibleLogicalRange({ from: Math.max(-2, idx - 1), to: n + 5 });
   };
+
+  rangeInRef.current = (id) => rangeTo(id, false);
 
   /**
    * Show bars [from, to] (logical indices) for a side-list click. The price scale goes back to auto-fit as well:
@@ -5273,6 +5399,28 @@ export function TvChart({
                 </button>
               </div>
             ) : null}
+            {!pastTradeShown && tradeGammaPinned && arGammaPin ? (
+              <div
+                data-tv-ui
+                role="status"
+                className="absolute left-1/2 top-2 z-20 flex max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-md border border-[#ffb74d]/60 bg-[#2a2215] py-1 pl-2 pr-1 text-[12px] text-[#e0e3eb] shadow-lg"
+                title="Today's gamma levels are hidden while a clicked AR trade's gamma is shown (its levels may be outside the visible prices). Click the trade again, or the button, to bring today's back."
+              >
+                <span className="shrink-0 rounded bg-[#ffb74d] px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-[#1e1a10]">Trade γ</span>
+                <span className="truncate text-[#b2b5be]">
+                  {arGammaPin.none
+                    ? 'no gamma snapshot covers that trade'
+                    : `levels as read ${new Date(wallClock(arGammaPin.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}${arGammaPin.fresh ? '' : ' (stale)'}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setArGammaPin(null)}
+                  className="ml-1 shrink-0 rounded bg-[#2962ff] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#1e53e5]"
+                >
+                  Today&apos;s γ
+                </button>
+              </div>
+            ) : null}
             {status === 'loading' ? (
               <div className="pointer-events-none absolute right-16 top-2 z-10 rounded bg-[#1e222d] px-2 py-1 text-xs text-[#b2b5be]">
                 Loading {symbol}…
@@ -5714,7 +5862,7 @@ export function TvChart({
                   setPaperOpen(next);
                   save('tv:paperOpen', next);
                 }}
-                onRange={rangeTo}
+                onRange={(r) => rangeTo(r)}
                 lastBarEnd={bars.length ? bars[bars.length - 1]!.time + tf.secs : null}
                 updatedAt={updatedAt}
                 live={replayEnd == null}
@@ -5758,13 +5906,28 @@ export function TvChart({
                 onFocusTrade={setArFocus}
                 onGoTo={goToBar}
                 chartSecs={tf.secs}
+                tradeMoney={(t) => {
+                  if (t.exit == null) return null;
+                  // the Strategy Tester's cost settings for this symbol, so the box agrees with its net
+                  const costs = loadCosts(symbol);
+                  const spec = contractSpec(costs, testerContract);
+                  const perPoint = spec.pointValue * costs.contracts;
+                  const charges = roundTripCost(costs, t.dir, t.entry, t.exit, testerContract);
+                  const gross = (t.points ?? 0) * perPoint;
+                  const qty = spec.ins.id === 'NSEFUT' || spec.ins.id === 'custom' ? perPoint : costs.contracts;
+                  const currency = spec.ins.currency === 'INR' ? '₹' : spec.ins.currency === 'USD' ? '$' : '';
+                  return { qty, perPoint, currency, invested: t.entry * perPoint, gross, charges, net: gross - charges.total, chargesPts: perPoint > 0 ? charges.total / perPoint : 0 };
+                }}
                 onTradeGamma={(t) =>
-                  setArGammaPin(
-                    t.gamma
+                  setArGammaPin((cur) => {
+                    const close = (bars[t.confirmIndex]?.time ?? 0) + tf.secs;
+                    // the same trade clicked again: back to today's gamma levels
+                    if (cur && cur.symbol === symbol && cur.close === close && cur.asOf === (t.gamma?.asOf ?? 0)) return null;
+                    return t.gamma
                       ? { symbol, asOf: t.gamma.asOf, scope: t.gamma.scope, fresh: t.gamma.fresh, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs }
                       : // no snapshot covered that trade: still hide today's levels (23 Nov: a 1 Dec level read as resistance)
-                        { symbol, asOf: 0, scope: 'nearest', fresh: false, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs, none: true },
-                  )
+                        { symbol, asOf: 0, scope: 'nearest', fresh: false, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs, none: true };
+                  })
                 }
                 gammaPin={
                   arGammaPin?.none && arGammaPin.symbol === symbol

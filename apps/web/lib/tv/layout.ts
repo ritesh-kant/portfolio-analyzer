@@ -103,11 +103,23 @@ export const LAYOUTS: ChartLayout[] = LAYOUT_GROUPS.flatMap((g) => g.layouts);
 export const LAYOUT_KEY = 'tv:layout';
 export const SYNC_KEY = 'tv:layoutSync';
 
+/** TradingView's "Sync in layout" switches (same names, same defaults: symbol and crosshair on). */
 export interface LayoutSync {
+  /** a symbol change applies to every chart */
   symbol: boolean;
+  /** an interval change applies to every chart */
   interval: boolean;
+  /** the crosshair's moment shows on every chart (its price line only on charts of the same symbol) */
+  crosshair: boolean;
+  /** scrolling / zooming one chart in time moves every chart to the same moments */
+  time: boolean;
+  /** a date-range button on the bottom bar (1D, 5D, 1M …) applies to every chart */
+  dateRange: boolean;
 }
-export const SYNC_DEFAULTS: LayoutSync = { symbol: true, interval: false };
+export const SYNC_DEFAULTS: LayoutSync = { symbol: true, interval: false, crosshair: true, time: false, dateRange: false };
+export function loadSync(read: () => Partial<LayoutSync>): LayoutSync {
+  return { ...SYNC_DEFAULTS, ...read() };
+}
 
 const LEGACY: Record<string, string> = {
   '2v': 'c:1,1',

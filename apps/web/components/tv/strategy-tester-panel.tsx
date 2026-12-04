@@ -81,7 +81,8 @@ const ymd = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1
 const when = (wall: number | undefined) =>
   wall == null ? '' : new Date(wall * 1000).toISOString().slice(5, 16).replace('T', ' ');
 
-function loadCosts(symbol: string): CostCfg {
+/** The Strategy Tester's cost settings for a symbol (saved per symbol), or the instrument's defaults. */
+export function loadCosts(symbol: string): CostCfg {
   const fallback = { ...COST_DEFAULTS, instrument: instrumentFor(symbol).id };
   try {
     const all = JSON.parse(localStorage.getItem(COSTS_KEY) ?? '{}') as Record<string, CostCfg>;
@@ -152,6 +153,12 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   legTrades: 'Trades per week range',
   breakeven: 'Breakeven after',
   breakevenUnit: 'Breakeven unit',
+  breakevenRule: 'Breakeven when',
+  breakevenCosts: 'Breakeven covers charges',
+  breakevenExtraR: 'Breakeven profit cushion (R)',
+  targetR: 'Fixed target (R)',
+  targetCap: 'Fixed target only when nearer',
+  runner: 'Run past the target',
   gammaBreakeven: 'Positive gamma: breakeven share',
   swingRearm: 'Swing leg: re-arm after breakeven',
   trail: 'Trailing stop',
@@ -806,12 +813,13 @@ function Compare({
     ['Net without the best 3', (s) => s.netWithoutTop3, (x) => money(x), true],
   ];
   return (
-    <div className="flex flex-wrap gap-x-8 p-3">
-      <div className="w-[340px]">
+    // Two panes that scroll on their own: the settings on the left, the result on the right stays in view.
+    <div className="flex h-full min-h-0">
+      <div className="w-[364px] shrink-0 overflow-y-auto overscroll-contain border-r border-[#1e222d] p-3">
         <div className="mb-1 text-[11px] uppercase tracking-wide text-[#787b86]">B: change any setting</div>
         {editor}
       </div>
-      <div className="min-w-[340px] flex-1">
+      <div className="min-w-[340px] flex-1 overflow-y-auto overscroll-contain p-3 pl-5">
         <div className="mb-1 text-[12px] text-[#b2b5be]">
           {changed.length ? (
             <>

@@ -602,3 +602,95 @@ the 12:50 low), both BANKNIFTY breakevens (+570 / +300 after −6,690 / −16,35
 ~9 trades, and 0.25 → 0.5 collapses to one trade, so the threshold is fit to these days. Re-test as recorded days
 accumulate. The tree's single-candle strength settings (`flipVsAgg`, `flipPastAgg`) were also tried and cut both
 RELIANCE winners (4.10R → 0–0.19R); they stay off.
+
+## Breakeven on breaking the previous candle, then hold to target (tested 2026-12-04, not adopted)
+
+Source: Christopher Creamer, "2 Continuation Entry Models I Trade Using Orderflow" (YouTube `raCTiS4RNno`), 13:09–13:35
+and 22:31–23:14. Stop behind the aggression; ONE move to breakeven when a candle takes out the previous 5-minute
+candle's low (short) / high (long), or on a fresh push of aggression; then "let it run to full TP" (2R in both
+examples), maybe trailing only near the target. This differs from the course's own live trades (trail behind each
+candle, our default `trail: 'candle'`). Built as `breakevenRule: 'prevCandle'` (default `'distance'`), chart option
+"Breakeven when". 28 recorded-tick sessions (30 Nov–3 Dec), live settings (minVolume 1, LVN entry):
+
+| Arm | tree: n / total R / median | range 0.25: n / total R / median |
+|---|---|---|
+| A 0.6R BE + candle trail (now) | 10 / **+4.75** / 0.00 | 5 / **+6.64** / 1.19 |
+| B 0.6R BE, hold to target | 10 / −1.00 / 0.00 | 3 / +5.06 / 1.95 |
+| C prev-candle BE, hold (his) | 10 / −1.00 / 0.00 | 3 / +5.06 / 1.95 |
+| D prev-candle BE + candle trail | 10 / +4.81 / 0.00 | 5 / +6.64 / 1.19 |
+
+Holding to our targets gives back every RELIANCE winner (+3.91R, +1.19R → breakeven) and BANKNIFTY 3 Dec (+0.65R →
+0); it only wins NIFTY 2 Dec 12:20 (2.58R → 4.12R target) and holds RELIANCE 11:50 to the close (+1.95R), which then
+blocks two later trades. Our targets are far (week-range / swing ends, often 3–12R) where his are 2R; a fixed 2R target
+is not built, so his full management is not tested. The breakeven trigger alone (D vs A) is a wash (+0.06R, one trade).
+Not adopted; re-test as recorded days accumulate, and with a fixed-R target if one is built.
+
+### With his fixed 2R target (tested 2026-12-04, not adopted)
+
+Built `targetR` (0 = off) and `targetCap` (nearer of fixed-R and the level target); `minRR` is still checked against the
+level target, so every arm takes the same setups. Same 28 sessions:
+
+| Arm | tree: n / total R | range 0.25: n / total R |
+|---|---|---|
+| A now: 0.6R BE, candle trail, level target | 10 / +4.75 | 5 / **+6.64** |
+| B his: prev-candle BE, hold, 2R | 10 / +5.16 | 5 / +3.00 |
+| C 0.6R BE, hold, 2R | 10 / +5.16 | 5 / +3.00 |
+| D B, but nearer of 2R and level | 10 / +5.16 | 5 / +3.00 |
+| E 0.6R BE, candle trail, 2R cap | 10 / **+5.80** | 5 / +4.19 |
+| his with 1.5R / 3R | 10 / +4.16 / +5.00 | 5 / +2.00 / +5.00 |
+
+Median 0.00 in every tree arm. 2R turns RELIANCE 1 Dec 10:00 and 13:00 into +2R targets but caps 12:05 (3.91R → 2.16R)
+and NIFTY 2 Dec (2.58 → 2.00); holding loses the trailed BANKNIFTY 3 Dec / RELIANCE 13:05 gains. The breakeven trigger
+never mattered (B = C), nor did the cap (our level targets were always beyond 2R). Differences are one or two trades
+and flip sign between the two confirmation rules: noise at n = 10. Kept as chart options, defaults unchanged.
+
+## Runner: past the target, stop to the target and trail (tested 2026-12-04, not adopted as default)
+
+User's idea. `runner: true`: a candle that reaches the target AND closes beyond it keeps the trade; the stop moves to
+the target (its profit locked) and trails behind each candle from then on, whatever `trail` says. A candle that reaches
+the target but closes back inside still exits at the target. 35 recorded-tick sessions (30 Nov–4 Dec), live settings:
+
+| Arm | tree: total R (n 10) | range 0.25: total R (n 5) |
+|---|---|---|
+| level target (default) ± runner, any stop management | unchanged | unchanged |
+| 2R target, no trail → + runner | +5.16 → **+6.91** | +3.00 → **+4.79** |
+| 2R target, candle trail → + runner | +5.80 → **+7.56** | +4.19 → **+5.99** |
+| 1.5R target, no trail → + runner | +4.16 → +5.91 | +2.00 → +4.37 |
+| for reference: default (level target, 0.6R BE, candle trail) | +4.75 | +6.64 |
+
+With the level targets it never fires: the only target hit (NIFTY 2 Dec 12:15, 25,754) came on a candle that closed
+back below it (12:45 close 25,729). With 2R targets it fires on RELIANCE 1 Dec 12:00 / 11:45 (2.16 → 3.91R, 2.00 →
+3.87R) and on smaller targets RELIANCE 09:55 / 12:55; NIFTY 2 Dec at 2R gave 2.00 → 1.92R (the next candle opened below
+the locked target). So it is near-free (worst −0.08R) and helps only when targets are close; all the gain is three
+RELIANCE trades on one day. Chart option "Run past the target"; default off.
+
+## Breakeven that covers the charges (built 2026-12-04, off by default)
+
+User's ask: a "breakeven" exit nets −charges (₹20×2 brokerage + STT 0.05% of the sell + exchange, SEBI, stamp, GST:
+~₹440 a RELIANCE lot, ~₹1,000–1,100 a NIFTY/BANKNIFTY lot). `breakevenCosts: true` puts the breakeven stop at
+entry ± round-trip charges in points (`opts.costPoints`: the trader uses the NSE charges without slippage, as /ar-auto
+prices trades; the chart uses the Strategy Tester's cost settings for the symbol). 35 recorded sessions, net ₹ after
+charges:
+
+| Rule · settings | now | covers charges |
+|---|---|---|
+| tree · live (LVN, 0.6R BE, candle trail) | 10 trades, −₹3,419 | 10, −₹3,612 |
+| tree · user's chart (close entry, 0.9R BE, no trail) | 5, −₹14,145 | 7, −₹13,335 |
+| range · live | 5, +₹4,254 | 5, +₹4,691 |
+| range · user's chart | 5, +₹3,089 | 5, −₹1 |
+
+Every breakeven exit now nets ~₹0 (RELIANCE 3 × −₹437 → ₹0), but the stop sits higher: on RELIANCE the charges are
+~0.9 pts, 0.3–1.2R of the risk, so it is often not placeable until later, and a dip to just above the entry now
+stops the trade. That turned BANKNIFTY 1 Dec 13:05 from breakeven (−₹1,142) into a full stop (−₹4,406) and NIFTY 2 Dec
+12:15 from its +4.03R target (+₹3,992) into +0.80R (−₹1). Sum over the four rows −₹2,036: the same trade-off as BT43's
+cost-aware stop (saves scratches, cuts winners). Kept as a chart option.
+
+### Breakeven profit cushion (tested 2026-12-04)
+
+`breakevenExtraR`: the breakeven stop goes this many R past entry + charges. Net ₹ over the four rule × settings rows
+(35 sessions): stop at entry −₹10,221 · at charges −₹12,257 · +0.1R −₹10,567 · **+0.2R −₹2,588 · +0.3R −₹385** ·
++0.5R −₹5,465. Not monotonic, and the gain is mostly NOT the cushion's profit: a higher breakeven price is often above
+the candle's close, so it is placed later and the trade survives the dip that a lower stop would have taken
+(NIFTY 1 Dec 13:05 breakeven → target, NIFTY 2 Dec 12:15 back to its target, RELIANCE 11:35 → trail +₹3,336).
+NIFTY's charges alone are ~15 pts ≈ 0.8R of its risk, so with breakeven at 0.6–0.9R the charges-covering stop is
+already only just placeable. Three trades decide it: chart option, default 0, re-test as days accumulate.

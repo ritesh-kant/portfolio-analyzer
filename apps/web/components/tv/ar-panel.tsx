@@ -1,12 +1,14 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ArMarket, AvrDay, Bias, EnvironmentRead, RangeFib } from '../../lib/tv/ar';
 import { type ArStrategyCfg, type ArStrategyResult, type ArTrade, type CheckState, STEPS, arSummary } from '../../lib/tv/ar-strategy';
 import type { GammaDiff } from '../../lib/tv/ar-gamma-diff';
 import type { StackZone } from '../../lib/tv/stacked-imbalance';
 import { wallClock } from '../../lib/tv/timeframes';
 import { load, save } from '../../lib/tv/storage';
+import type { CostBreakdown } from '../../lib/tv/strategy-tester';
 
 const WIDTH_KEY = 'tv.arPanelWidth';
 const MIN_WIDTH = 220;
@@ -142,6 +144,7 @@ export function ArPanel({
   onTradeGamma,
   gammaPin,
   chartSecs = 300,
+  tradeMoney,
 }: {
   state: ArPanelState;
   price: number | undefined;
@@ -165,10 +168,14 @@ export function ArPanel({
   gammaPin?: { text: string; stale: boolean; onClear: () => void } | null;
   /** The chart's candle length in seconds (a candle's close = its time + this). */
   chartSecs?: number;
+  /** A trade's money at the Strategy Tester's costs (size, gross, every charge, net); null when it cannot be priced. */
+  tradeMoney?: (t: ArTrade) => TradeMoneyView | null;
 }) {
   const [open, setOpenState] = useState(readOpen);
   /** A trade clicked in the list: the checklist shows its confirmation candle until the cursor is on the chart. */
   const [pinnedTrade, setPinnedTrade] = useState<number | null>(null);
+  /** The trade whose money breakdown is open (₹ button or double-click on its row). */
+  const [moneyOpen, setMoneyOpen] = useState<number | null>(null);
   /** The pin icon on a trade: the checklist stays on that trade while you move around the chart. */
   const [locked, setLocked] = useState(false);
   // Drag the left edge to resize (moving left widens it); the width is remembered. Double-click resets.
@@ -489,6 +496,7 @@ export function ArPanel({
                     onGoTo(t.entryIndex);
                     onTradeGamma?.(t);
                   }}
+                  onDoubleClick={() => setMoneyOpen((cur) => (cur === t.id ? null : t.id))}
                   title={[
                     t.warnings.length ? `Taken with warnings:\n${t.warnings.join('\n')}` : 'All four steps passed',
                     t.stack ? `Stacked-imbalance zone at the fill: ${t.stack === 'zone' ? 'yes' : t.stack === 'none' ? 'no' : 'no footprint data'}` : '',
@@ -513,6 +521,21 @@ export function ArPanel({
                     <span style={{ color: t.r == null ? MUTED : t.r >= 0 ? UP : DOWN }}>{fmtR(t.r)}</span>
                   </span>
                 </button>
+                {tradeMoney ? (
+                  <button
+                    type="button"
+                    aria-pressed={moneyOpen === t.id}
+                    title="Money breakdown: size, gross, every charge, net (or double-click the trade)"
+                    onClick={() => setMoneyOpen((cur) => (cur === t.id ? null : t.id))}
+                    className={`shrink-0 px-1 py-0.5 text-[11px] ${
+                      moneyOpen === t.id
+                        ? 'text-[#2962ff]'
+                        : 'text-[#5d606b] opacity-0 hover:text-[#d1d4dc] focus-visible:opacity-100 group-hover:opacity-100'
+                    }`}
+                  >
+                    ₹
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   aria-pressed={lockedOn && pinned?.id === t.id}
@@ -544,6 +567,12 @@ export function ArPanel({
               </li>
             ))}
           </ul>
+          {moneyOpen != null && tradeMoney
+            ? (() => {
+                const t = strat.trades.find((x) => x.id === moneyOpen);
+                return t ? <TradeMoneyBox t={t} m={tradeMoney(t)} times={times} decimals={decimals} onClose={() => setMoneyOpen(null)} /> : null;
+              })()
+            : null}
           {gammaPin ? (
             <div className="mt-1 flex items-center justify-between gap-1 rounded bg-[#1e222d] px-1.5 py-1 text-[11px]">
               <span style={{ color: gammaPin.stale ? GAMMA_OLD : GAMMA_FRESH }}>γ</span>
@@ -869,5 +898,126 @@ function GammaEffect({
         before it closed.
       </div>
     </div>
+  );
+}
+
+export interface TradeMoneyView {
+  /** Units traded (lots × lot size; contracts for NQ). */
+  qty: number;
+  /** What one price point is worth for the whole position. */
+  perPoint: number;
+  currency: string;
+  /** Position value at entry. */
+  invested: number;
+  gross: number;
+  charges: CostBreakdown;
+  net: number;
+  /** The charges as price points per unit (what breakeven would need to cover them). */
+  chargesPts: number;
+}
+
+/**
+ * One AR trade's money in a modal over the page: prices, size, gross, each charge, net. Opened by the ₹ button or a
+ * double-click on the trade; closed by ✕, Esc or a click outside. Portalled to <body> so the panel's scroll and
+ * overflow cannot clip it.
+ */
+function TradeMoneyBox({ t, m, times, decimals, onClose }: { t: ArTrade; m: TradeMoneyView | null; times: number[]; decimals: number; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const px = (v: number | null) => (v == null ? '–' : v.toFixed(decimals));
+  const cur = m?.currency ?? '';
+  const money = (v: number) => `${v < 0 ? '−' : ''}${cur}${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
+  const at = (i: number | null) => {
+    const w = i == null ? undefined : times[i];
+    return w == null ? '–' : new Date(w * 1000).toISOString().slice(5, 16).replace('T', ' ');
+  };
+  const row = (k: string, v: string, opts?: { tone?: string; bold?: boolean; sub?: string }) => (
+    <div className={`flex items-baseline justify-between gap-4 py-0.5 ${opts?.bold ? 'font-semibold' : ''}`}>
+      <span className={opts?.bold ? 'text-[#d1d4dc]' : 'text-[#9598a1]'}>
+        {k}
+        {opts?.sub ? <span className="ml-1 text-[11px] text-[#5d606b]">{opts.sub}</span> : null}
+      </span>
+      <span className="tabular-nums" style={opts?.tone ? { color: opts.tone } : undefined}>
+        {v}
+      </span>
+    </div>
+  );
+  const c = m?.charges;
+  const UPC = '#26a69a';
+  const DNC = '#ef5350';
+  const section = (title: string) => <div className="mb-1 mt-3 text-[10px] font-semibold uppercase tracking-wide text-[#787b86]">{title}</div>;
+  return createPortal(
+    <div
+      data-tv-ui
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/55 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Trade money breakdown" className="max-h-[90vh] w-full max-w-[420px] overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-4 text-[13px] text-[#d1d4dc] shadow-2xl">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="text-[15px] font-semibold">
+              <span style={{ color: t.dir === 'long' ? UPC : DNC }}>{t.dir === 'long' ? '▲ Long' : '▼ Short'}</span> · {at(t.entryIndex)}
+            </div>
+            <div className="text-[12px] text-[#9598a1]">
+              exit {at(t.exitIndex)} · {t.outcome}
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="rounded px-2 py-0.5 text-[#9598a1] hover:bg-[#2a2e39] hover:text-[#d1d4dc]" title="Close (Esc)" autoFocus>
+            ✕
+          </button>
+        </div>
+        {m ? (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded bg-[#131722] px-3 py-2">
+              <div className="text-[11px] text-[#787b86]">Gross</div>
+              <div className="text-[16px] font-semibold tabular-nums" style={{ color: m.gross >= 0 ? UPC : DNC }}>{money(m.gross)}</div>
+            </div>
+            <div className="rounded bg-[#131722] px-3 py-2">
+              <div className="text-[11px] text-[#787b86]">Net after charges</div>
+              <div className="text-[16px] font-semibold tabular-nums" style={{ color: m.net >= 0 ? UPC : DNC }}>{money(m.net)}</div>
+            </div>
+          </div>
+        ) : null}
+        {section('Trade')}
+        {row('Entry', px(t.entry))}
+        {row('Initial stop', px(t.stop))}
+        {row('Target', px(t.target))}
+        {t.stopMoves.length ? row('Stop moved', `${t.stopMoves.length}× · last ${px(t.stopNow)}`) : null}
+        {row('Exit', px(t.exit))}
+        {row('Result', `${t.points == null ? '–' : `${t.points >= 0 ? '+' : ''}${t.points.toFixed(2)} pts`} · ${t.r == null ? '–' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`}`)}
+        {m && c ? (
+          <>
+            {section('Size')}
+            {row('Quantity', `${m.qty.toLocaleString('en-IN')} units`, { sub: `${money(m.perPoint)} a point` })}
+            {row('Position value', money(m.invested))}
+            {section('Charges')}
+            {row('Brokerage', money(-c.commission), { sub: 'both sides' })}
+            {c.stt ? row('STT', money(-c.stt), { sub: 'on the sell' }) : null}
+            {c.exchange ? row('Exchange charge', money(-c.exchange)) : null}
+            {c.sebi ? row('SEBI fee', money(-c.sebi)) : null}
+            {c.stamp ? row('Stamp duty', money(-c.stamp), { sub: 'on the buy' }) : null}
+            {c.gst ? row('GST', money(-c.gst), { sub: '18% of brokerage + fees' }) : null}
+            {c.slippage ? row('Slippage', money(-c.slippage), { sub: 'Strategy Tester setting' }) : null}
+            <div className="my-1 border-t border-[#2a2e39]" />
+            {row('Total charges', money(-c.total), { bold: true, sub: `${m.chargesPts.toFixed(2)} pts` })}
+            <div className="mt-3 border-t border-[#2a2e39] pt-2">
+              {row('Gross', money(m.gross))}
+              {row('− Charges', money(-c.total))}
+              {row('Net', money(m.net), { bold: true, tone: m.net >= 0 ? UPC : DNC })}
+            </div>
+          </>
+        ) : (
+          <div className="mt-3 text-[#787b86]">{t.exit == null ? 'Still open: no result to price yet.' : 'No cost model for this symbol.'}</div>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }

@@ -15,6 +15,7 @@ import { buildFootprints } from '../lib/tv/footprint.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { bucketStart } from '../lib/tv/futures-live.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
+import { costPoints } from '../lib/tv/strategy-tester.ts';
 import { buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
 
@@ -166,7 +167,11 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
   const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: 3, minRows: 3 }), covered } : undefined;
   const boxes = sessionBoxes(bars, NSE_TZ);
   const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
+  // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
+  const nse = data.contract.currency == null || data.contract.currency === '₹';
+  const costCfg = { instrument: nse ? 'NSEFUT' : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
   const result = runArStrategy(bars, {
+    costPoints: (price) => costPoints(costCfg, price),
     timeZone: NSE_TZ,
     displayTimeZone: NSE_TZ,
     chartSecs: CANDLE_SECS,

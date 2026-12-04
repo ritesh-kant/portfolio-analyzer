@@ -24,6 +24,12 @@ export const dynamic = 'force-dynamic';
 /** Most recent capture days returned, and a cap on trades so a busy stock cannot flood the browser. */
 const MAX_DAYS = 3;
 const MAX_TRADES = 60_000;
+/**
+ * The footprint's volume steps (`?view=steps`) go back further: the AR strategy confirms only on recorded-tick
+ * footprints, so a trade drops off the chart once its day leaves this window (it was 3 days: 1 Dec RELIANCE trades
+ * vanished on 4 Dec). ~0.3–0.45 MB a day for NIFTY. The chart's 5-minute candles only reach back ~65 days anyway.
+ */
+const STEPS_MAX_DAYS = 30;
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -49,18 +55,19 @@ export async function GET(req: Request) {
     }
   }
   const fromTrader: string[] = [];
-  for (const [day, ticks] of await traderTicks(key, MAX_DAYS)) {
+  const stepsView = searchParams.get('view') === 'steps';
+  const maxDays = stepsView ? STEPS_MAX_DAYS : MAX_DAYS;
+  for (const [day, ticks] of await traderTicks(key, maxDays)) {
     if (byDay.has(day)) continue;
     byDay.set(day, ticks);
     fromTrader.push(day);
   }
-  const stepsView = searchParams.get('view') === 'steps';
   const trades: Trade[] = [];
   const steps: PackedStep[] = [];
   const segments: [number, number][] = [];
   const have: string[] = [];
   const cov: number[] = [];
-  for (const day of [...byDay.keys()].sort().slice(-MAX_DAYS)) {
+  for (const day of [...byDay.keys()].sort().slice(-maxDays)) {
     try {
       const ticks = byDay.get(day)!;
       have.push(day);

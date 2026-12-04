@@ -32,14 +32,32 @@ function Thumb({ layout, selected = false }: { layout: ChartLayout; selected?: b
   );
 }
 
-function Switch({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+function Switch({ on, onClick, label, hint }: { on: boolean; onClick: () => void; label: string; hint: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between px-4 py-2.5 text-[15px] text-[#d1d4dc] hover:bg-[#2a2e39]"
+      aria-pressed={on}
+      aria-description={hint}
+      className="relative flex w-full items-center justify-between px-4 py-2.5 text-[15px] text-[#d1d4dc] hover:bg-[#2a2e39]"
     >
-      {label}
+      <span className="flex items-center gap-2">
+        {label}
+        {/* the "i" shows the hint above the row on hover, like TradingView's */}
+        <span className="group/hint flex">
+          <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 text-[#787b86] group-hover/hint:text-[#d1d4dc]">
+            <circle cx="8" cy="8" r="7.5" fill="currentColor" />
+            <circle cx="8" cy="4.6" r="1.1" fill="#141414" />
+            <rect x="7" y="6.8" width="2" height="5.6" rx="1" fill="#141414" />
+          </svg>
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 hidden w-max max-w-[340px] whitespace-normal rounded bg-[#2a2e39] px-2 py-1 text-left text-[13px] leading-snug text-[#d1d4dc] shadow-lg group-hover/hint:block"
+          >
+            {hint}
+          </span>
+        </span>
+      </span>
       <span
         className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-[#2962ff]' : 'bg-[#4c525e]'}`}
       >
@@ -128,13 +146,33 @@ export function LayoutPicker({
           </div>
           <Switch
             label="Symbol"
+            hint="Symbol changes on all charts within the layout"
             on={sync.symbol}
             onClick={() => onSync({ symbol: !sync.symbol })}
           />
           <Switch
             label="Interval"
+            hint="Interval changes on all charts within the layout"
             on={sync.interval}
             onClick={() => onSync({ interval: !sync.interval })}
+          />
+          <Switch
+            label="Crosshair"
+            hint="The crosshair's time shows on all charts within the layout (its price line only on charts of the same symbol)"
+            on={sync.crosshair}
+            onClick={() => onSync({ crosshair: !sync.crosshair })}
+          />
+          <Switch
+            label="Time"
+            hint="Scrolling or zooming one chart in time moves all charts within the layout to the same moments"
+            on={sync.time}
+            onClick={() => onSync({ time: !sync.time })}
+          />
+          <Switch
+            label="Date range"
+            hint="A date range picked on the bottom bar (1D, 5D, 1M …) applies to all charts within the layout"
+            on={sync.dateRange}
+            onClick={() => onSync({ dateRange: !sync.dateRange })}
           />
         </div>
       ) : null}

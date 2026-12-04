@@ -181,6 +181,20 @@ export interface ArStrategyCfg {
   /** Skip setups whose reward ÷ risk to the target is below this. */
   minRR: number;
   /**
+   * Fixed target at this many R from the entry (0 = off: the level target). Creamer's continuation videos target a plain
+   * 2R ("target whatever you're targeting … let's say 2R", raCTiS4RNno 12:37). `minRR` is still checked against the level
+   * target, so the same setups are taken. OURS to test (2026-12-04).
+   */
+  targetR: number;
+  /** With `targetR`: the nearer of the fixed-R and the level target, instead of always the fixed one. */
+  targetCap: boolean;
+  /**
+   * Runner: when a candle reaches the target AND closes beyond it, keep the trade, move the stop to the target (the
+   * target's profit locked) and trail behind each candle from then on (whatever `trail` says). A candle that reaches
+   * the target but closes back inside still exits at the target. OURS to test (2026-12-04, user's idea).
+   */
+  runner: boolean;
+  /**
    * How to enter after confirmation: 'lvn' (default since 2026-11-30, his "entry candle pulls back into the
    * confirmation candle's low-volume node" [S+V 3:21–3:22]; the middle of the candle when its footprint has no usable
    * row), 'pullback' (before: the middle of the confirmation candle, ours), or the close.
@@ -345,6 +359,20 @@ export interface ArStrategyCfg {
   /** … in price points (his "25 points" on NQ) or in R (multiples of the initial risk). */
   breakevenUnit: 'points' | 'R';
   /**
+   * What arms breakeven: 'distance' (default), a completed candle `breakeven` points/R past the entry; 'prevCandle', a
+   * completed candle after the fill that takes out the previous candle's high (long) / low (short), as Creamer does
+   * ("continuation entry models" video raCTiS4RNno 13:09: "wait until we actually take the lows of the previous
+   * 5-minute candle"). With 'prevCandle', `breakeven` 0 still turns breakeven off.
+   */
+  breakevenRule: 'distance' | 'prevCandle';
+  /**
+   * The breakeven stop covers the round trip's charges: entry + charges (long) / entry − charges (short), in points
+   * (`opts.costPoints`), so a "breakeven" exit nets about ₹0 instead of −charges. User's ask (2026-12-04).
+   */
+  breakevenCosts: boolean;
+  /** A profit cushion on top: the breakeven stop goes this many R past the entry (after the charges). 0 = none. */
+  breakevenExtraR: number;
+  /**
    * A swing leg allows one trade ('never', the default); 'breakeven' re-arms it when that trade ends at breakeven,
    * up to `legTrades` trades, as the week range and gamma levels re-arm. OURS to test (2026-12-01): he re-takes an idea
    * after a stop-out, but never says how often a swing leg can be traded.
@@ -376,6 +404,9 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   windowEnd: 16 * 60,
   flatAt: 16 * 60,
   minRR: 1.5,
+  targetR: 0,
+  targetCap: false,
+  runner: false,
   entry: 'lvn',
   entryWait: 3,
   confirmWithin: 6,
@@ -418,6 +449,9 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   legTrades: 3,
   breakeven: 25,
   breakevenUnit: 'points',
+  breakevenRule: 'distance',
+  breakevenCosts: false,
+  breakevenExtraR: 0,
   swingRearm: 'never',
   gammaBreakeven: POSITIVE_GAMMA_BREAKEVEN,
   trail: 'candle',
@@ -809,6 +843,11 @@ export function runArStrategy(
      * expiry: before it the contract was the quiet next-month one.
      */
     volumeSince?: number;
+    /**
+     * Round-trip charges (brokerage, taxes, fees; plus slippage if the caller counts it) in price points per unit, at
+     * a price. With `breakevenCosts`, the breakeven stop sits this far past the entry so a breakeven exit nets ~₹0.
+     */
+    costPoints?: (price: number) => number;
     cfg?: Partial<ArStrategyCfg>;
   },
 ): ArStrategyResult {
@@ -910,6 +949,8 @@ export function runArStrategy(
   let nextId = 1;
   /** Trades whose breakeven distance has been reached (applied once the entry is a placeable stop). */
   const beArmed = new Set<number>();
+  /** Trades that passed their target with a close beyond it (`runner`): no target any more, the stop trails. */
+  const runners = new Set<number>();
 
   const lastDecidable = opts.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -963,9 +1004,22 @@ export function runArStrategy(
         exit = long ? Math.min(stopPx, b.open) : Math.max(stopPx, b.open);
         if (onEntryBar) exit = stopPx;
         open.outcome = open.stopMoves.length ? open.stopMoves[open.stopMoves.length - 1]!.why : 'stop';
-      } else if (hitTarget && !onEntryBar) {
-        exit = long ? Math.max(open.target, b.open) : Math.min(open.target, b.open);
-        open.outcome = 'target';
+      } else if (hitTarget && !onEntryBar && !runners.has(open.id)) {
+        if (cfg.runner && (long ? b.close > open.target : b.close < open.target)) {
+          // closed beyond the target: lock it in as the stop and let the trade run (manageStop trails from here)
+          runners.add(open.id);
+          if (long ? open.target > open.stopNow : open.target < open.stopNow) {
+            open.stopNow = open.target;
+            open.stopMoves.push({ index: i, price: open.target, why: 'trail' });
+          }
+          if (closesAt >= cfg.flatAt) {
+            exit = b.close;
+            open.outcome = 'time';
+          }
+        } else {
+          exit = long ? Math.max(open.target, b.open) : Math.min(open.target, b.open);
+          open.outcome = 'target';
+        }
       } else if (closesAt >= cfg.flatAt) {
         exit = b.close;
         open.outcome = 'time';
@@ -1311,12 +1365,14 @@ export function runArStrategy(
           const why = gamma?.level ? ` (target ${gamma.level} ${target.toFixed(2)}: ${gamma.regime} gamma)` : '';
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'entry', reason: `reward ÷ risk ${rr.toFixed(2)} below ${cfg.minRR}${why}` });
         } else if (cfg.entry === 'close') {
+          if (cfg.targetR > 0) target = fixedTarget(dir, b.close, stop, target);
           // market order at this (complete) close: managed from the next candle
           const flag = stackAt(dir, b.close, i, i);
           const why = stackSkip(flag);
           if (why) skips.push({ index: i, price: b.close, dir, step: 'entry', reason: why });
           else open = openTrade(leg, touch, dir, b.close, stop, target, i, i, decision.warnings, flag, rule, flow, gamma);
         } else {
+          if (cfg.targetR > 0) target = fixedTarget(dir, entryPx, stop, target);
           pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch };
         }
       }
@@ -1520,18 +1576,35 @@ export function runArStrategy(
       const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? cfg.gammaBreakeven : 1;
       const need = (cfg.breakevenUnit === 'R' ? cfg.breakeven * Math.abs(t.entry - t.stop) : cfg.breakeven) * tight;
       // armed by any completed candle since the fill that went far enough; applied once the entry is placeable
-      if (!beArmed.has(t.id) && (long ? b.high - t.entry : t.entry - b.low) >= need) beArmed.add(t.id);
-      if (beArmed.has(t.id) && placeable(t.entry)) {
+      const prev = bars[i - 1];
+      const armedNow =
+        cfg.breakevenRule === 'prevCandle'
+          ? i > t.entryIndex && !!prev && (long ? b.high > prev.high : b.low < prev.low)
+          : (long ? b.high - t.entry : t.entry - b.low) >= need;
+      if (!beArmed.has(t.id) && armedNow) beArmed.add(t.id);
+      // with `breakevenCosts`, past the entry by the round trip's charges so the exit nets ~0
+      const fee =
+        (cfg.breakevenCosts && opts.costPoints ? Math.max(0, opts.costPoints(t.entry)) : 0) +
+        Math.max(0, cfg.breakevenExtraR) * Math.abs(t.entry - t.stop);
+      const be = long ? t.entry + fee : t.entry - fee;
+      if (beArmed.has(t.id) && placeable(be)) {
         t.breakevenAt = i;
-        if (tighter(t.entry)) move(t.entry, 'breakeven');
+        if (tighter(be)) move(be, 'breakeven');
       }
     }
-    const trailing = cfg.trail !== 'off' && (cfg.breakeven <= 0 || t.breakevenAt != null);
+    const trailing = runners.has(t.id) || (cfg.trail !== 'off' && (cfg.breakeven <= 0 || t.breakevenAt != null));
     if (!trailing) return;
     const buf = (a14[i] ?? 0) * cfg.stopBuffer;
     const poc = cfg.trail === 'poc15' ? poc15(i) : null;
     const p = poc != null ? (long ? poc - buf : poc + buf) : long ? b.low - buf : b.high + buf;
     if (tighter(p) && placeable(p)) move(p, 'trail');
+  }
+
+  /** `targetR`: entry ± targetR × risk; with `targetCap`, the nearer of that and the level target. */
+  function fixedTarget(dir: 'long' | 'short', entry: number, stop: number, level: number): number {
+    const fixed = dir === 'long' ? entry + cfg.targetR * Math.abs(entry - stop) : entry - cfg.targetR * Math.abs(entry - stop);
+    if (!cfg.targetCap) return fixed;
+    return dir === 'long' ? Math.min(fixed, level) : Math.max(fixed, level);
   }
 
   function closeTrade(t: ArTrade, index: number, exit: number, outcome: ArTrade['outcome']) {

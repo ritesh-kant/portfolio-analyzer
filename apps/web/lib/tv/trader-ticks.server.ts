@@ -35,7 +35,7 @@ export async function traderTicks(key: string, maxDays: number): Promise<Map<str
         const s = await store.loadSession('live', m.day, id.split(':')[1]!);
         if (!s) continue;
         hit = { updatedAt: m.updatedAt, ticks: s.data.ticks ?? [] };
-        if (cache.size > 40) cache.delete(cache.keys().next().value!);
+        if (cache.size > 250) cache.delete(cache.keys().next().value!);
         cache.set(id, hit);
       }
       if (hit.ticks.length) out.set(m.day, hit.ticks);

@@ -749,6 +749,29 @@ export function ArStrategyFields({
         </span>
       </label>
       <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+        Breakeven when
+        <select
+          value={v.breakevenRule ?? 'distance'}
+          onChange={(e) => set({ breakevenRule: e.target.value as ArStrategyCfg['breakevenRule'] })}
+          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+        >
+          <option value="distance">Price goes that far our way</option>
+          <option value="prevCandle">A candle breaks the previous candle (test)</option>
+        </select>
+      </label>
+      <Check
+        label="Breakeven covers charges: stop at entry ± the round trip's brokerage, taxes and fees (Strategy Tester costs)"
+        checked={v.breakevenCosts ?? false}
+        onChange={(breakevenCosts) => set({ breakevenCosts })}
+      />
+      <NumberField
+        label="Breakeven profit cushion (R past the entry, after charges; test)"
+        value={v.breakevenExtraR ?? 0}
+        min={0}
+        step={0.1}
+        onChange={(n) => set({ breakevenExtraR: Math.min(2, n) })}
+      />
+      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
         Trailing stop
         <select
           value={v.trail}
@@ -760,6 +783,12 @@ export function ArStrategyFields({
           <option value="off">Off</option>
         </select>
       </label>
+      <NumberField label="Fixed target in R (0 = level target, test)" value={v.targetR ?? 0} min={0} step={0.5} onChange={(n) => set({ targetR: Math.min(10, n) })} />
+      <Check
+        label="Run past the target: if a candle closes beyond it, stop to the target and trail (test)"
+        checked={v.runner ?? false}
+        onChange={(runner) => set({ runner })}
+      />
       <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
         His live trades: at +25 points the stop goes to breakeven, then it trails just past each 5-minute candle. Both use
         completed candles only and apply from the next candle. 0 = no breakeven (the trail then starts right after the
