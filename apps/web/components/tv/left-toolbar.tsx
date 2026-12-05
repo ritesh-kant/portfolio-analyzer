@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type DrawingKind, KIND_LABEL } from '../../lib/tv/drawings';
 import { Icons } from './icons';
 
@@ -129,6 +129,9 @@ const btn = (active: boolean) =>
     active ? 'bg-[#2a2e39] text-[#2962ff]' : 'text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white'
   }`;
 
+const FLYOUT =
+  'fixed z-50 w-60 max-w-[calc(100vw-60px)] overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] py-1 shadow-xl';
+
 function Sep() {
   return <div className="my-1.5 h-px w-8 bg-[#2a2e39]" />;
 }
@@ -141,6 +144,10 @@ export function LeftToolbar(p: Props) {
   const [flyTop, setFlyTop] = useState(0);
   const [flyLeft, setFlyLeft] = useState(52);
   const root = useRef<HTMLDivElement>(null);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
+  const optionsId = useId();
+  const optionsOpen = open === 'drawing-options';
 
   // Keep the visible tool of a group in step with a tool chosen by keyboard.
   useEffect(() => {
@@ -149,12 +156,13 @@ export function LeftToolbar(p: Props) {
   }, [p.tool]);
 
   useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(null);
+    const close = (event: PointerEvent) => {
+      const container = optionsOpen ? optionsRef.current : root.current;
+      if (container && !container.contains(event.target as Node)) setOpen(null);
     };
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, []);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [optionsOpen]);
 
   const choose = (group: string, tool: Tool) => {
     setPicked((s) => ({ ...s, [group]: tool }));
@@ -166,6 +174,15 @@ export function LeftToolbar(p: Props) {
     setOpen(null);
     if (action === 'svp') p.onToggleSvp();
   };
+  const closeOptions = () => {
+    setOpen(null);
+    optionsTrigger.current?.focus();
+  };
+  const drawingOptions = [
+    { label: 'Stay in drawing mode', Icon: Icons.keep, pressed: p.keepDrawing, onClick: p.onKeepDrawing },
+    { label: 'Lock all drawings', Icon: Icons.lock, pressed: p.lockAll, onClick: p.onLockAll },
+    { label: 'Hide all drawings', Icon: Icons.eyeOff, pressed: p.hideAll, onClick: p.onHideAll },
+  ];
 
   return (
     <div
@@ -220,7 +237,7 @@ export function LeftToolbar(p: Props) {
             </div>
             {multi && open === g.id ? (
               <div
-                className="fixed z-50 max-h-[calc(100vh-24px)] w-60 max-w-[calc(100vw-60px)] overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] py-1 shadow-xl"
+                className={`${FLYOUT} max-h-[calc(100vh-24px)]`}
                 style={{ left: flyLeft, top: flyTop }}
               >
                 {(SECTIONS[g.id] ?? [{ title: GROUP_TITLE[g.id] ?? 'Tools', tools: g.tools }]).map((sec, si) => (
@@ -273,50 +290,85 @@ export function LeftToolbar(p: Props) {
         );
       })}
       <Sep />
-      <button type="button" title={`Zoom in (${ZOOM_IN_KEY.label})`} className={btn(false)} onClick={p.onZoomIn}>
+      <button type="button" title={`Zoom in (${ZOOM_IN_KEY.label})`} className={`${btn(false)} shrink-0`} onClick={p.onZoomIn}>
         <Icons.zoom size={22} />
       </button>
       <div className="flex-1" />
       <button
         type="button"
         title="Weak magnet — snap to OHLC"
-        className={btn(p.magnet)}
+        aria-pressed={p.magnet}
+        className={`${btn(p.magnet)} shrink-0`}
         onClick={p.onMagnet}
       >
         <Icons.magnet size={22} />
       </button>
-      <button
-        type="button"
-        title="Stay in drawing mode"
-        className={btn(p.keepDrawing)}
-        onClick={p.onKeepDrawing}
+      <div
+        ref={optionsRef}
+        className="shrink-0"
+        onKeyDown={(event) => {
+          if (!optionsOpen || event.key !== 'Escape') return;
+          event.stopPropagation();
+          closeOptions();
+        }}
       >
-        <Icons.keep size={22} />
-      </button>
-      <button
-        type="button"
-        title="Lock all drawings"
-        className={btn(p.lockAll)}
-        onClick={p.onLockAll}
-      >
-        {p.lockAll ? <Icons.lock size={22} /> : <Icons.unlock size={22} />}
-      </button>
-      <button
-        type="button"
-        title="Hide all drawings"
-        className={btn(p.hideAll)}
-        onClick={p.onHideAll}
-      >
-        {p.hideAll ? <Icons.eyeOff size={22} /> : <Icons.eye size={22} />}
-      </button>
-      <button
-        type="button"
-        title="Remove all drawings"
-        className={btn(false)}
-        onClick={p.onRemoveAll}
-      >
-        <Icons.trash size={22} />
-      </button>
+        <button
+          ref={optionsTrigger}
+          type="button"
+          title="Drawing options"
+          aria-expanded={optionsOpen}
+          aria-controls={optionsOpen ? optionsId : undefined}
+          className={btn(optionsOpen || drawingOptions.some(({ pressed }) => pressed))}
+          onClick={(event) => {
+            if (optionsOpen) {
+              closeOptions();
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setFlyTop(Math.max(8, Math.min(rect.top, window.innerHeight - 170)));
+            setFlyLeft(root.current?.getBoundingClientRect().right ?? 52);
+            setOpen('drawing-options');
+          }}
+        >
+          <Icons.gear size={22} />
+        </button>
+        {optionsOpen && (
+          <div
+            id={optionsId}
+            className={FLYOUT}
+            style={{ left: flyLeft, top: flyTop, maxHeight: `calc(100dvh - ${flyTop + 8}px)` }}
+          >
+            {drawingOptions.map(({ label, Icon, pressed, onClick }) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={pressed}
+                onClick={onClick}
+                className="flex min-h-8 w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[#d1d4dc] hover:bg-[#2a2e39]"
+              >
+                <Icon size={16} />
+                <span className="flex-1">{label}</span>
+                <span aria-hidden="true" className={pressed ? 'text-[#a3baff]' : 'text-[#9598a1]'}>
+                  {pressed ? 'On' : 'Off'}
+                </span>
+              </button>
+            ))}
+            <div className="mt-1 border-t border-[#363a45] pt-1">
+              <button
+                type="button"
+                className="flex min-h-8 w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[#f58b92] hover:bg-[#2a2e39]"
+                onClick={() => {
+                  closeOptions();
+                  p.onRemoveAll();
+                }}
+              >
+                <Icons.trash size={16} />
+                Remove all drawings
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -126,6 +126,7 @@ export function ChartLayout() {
   const [layoutId, setLayoutId] = useState('1');
   const [sync, setSync] = useState<LayoutSync>(SYNC_DEFAULTS);
   const [active, setActive] = useState(0);
+  const [focused, setFocused] = useState(false);
   const [topSlot, setTopSlot] = useState<HTMLElement | null>(null);
   const [leftSlot, setLeftSlot] = useState<HTMLElement | null>(null);
   const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
@@ -141,7 +142,10 @@ export function ChartLayout() {
   }, []);
 
   const layout = layoutById(layoutId);
+  const multi = layout.cells.length > 1;
+  const chartFocused = multi && focused;
   const change = (id: string) => {
+    setFocused(false);
     setLayoutId(id);
     save(LAYOUT_KEY, id);
     setActive((a) => (a < layoutById(id).cells.length ? a : 0));
@@ -151,7 +155,16 @@ export function ChartLayout() {
     setSync(next);
     save(SYNC_KEY, next);
   };
-  const picker = <LayoutPicker layout={layout} onChange={change} sync={sync} onSync={changeSync} />;
+  const picker = (
+    <LayoutPicker
+      layout={layout}
+      onChange={change}
+      sync={sync}
+      onSync={changeSync}
+      focused={chartFocused}
+      onFocus={setFocused}
+    />
+  );
   const sizes: Sizes = (() => {
     const saved = allSizes[layout.id];
     const c = ones(layout.cols);
@@ -165,7 +178,6 @@ export function ChartLayout() {
     setAllSizes(all);
     save(SIZES_KEY, all);
   };
-  const multi = layout.cells.length > 1;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#131722] text-[#d1d4dc]">
@@ -175,19 +187,22 @@ export function ChartLayout() {
         <div
           ref={gridRef}
           className="relative grid min-h-0 min-w-0 flex-1 gap-[3px] bg-[#2a2e39]"
-          style={{ gridTemplateColumns: track(sizes.cols), gridTemplateRows: track(sizes.rows) }}
+          style={{
+            gridTemplateColumns: chartFocused ? track([1]) : track(sizes.cols),
+            gridTemplateRows: chartFocused ? track([1]) : track(sizes.rows),
+          }}
         >
-          {multi ? (
+          {multi && !chartFocused ? (
             <Gutters layout={layout} sizes={sizes} onSizes={setSizes} box={gridRef} />
           ) : null}
           {ready
             ? layout.cells.map((cell, i) => (
                 <div
                   key={`${layout.id}-${i}`}
-                  className="min-h-0 min-w-0"
+                  className={chartFocused && i !== active ? 'hidden' : 'min-h-0 min-w-0'}
                   style={{
-                    gridColumn: `${cell.col} / span ${cell.colSpan ?? 1}`,
-                    gridRow: `${cell.row} / span ${cell.rowSpan ?? 1}`,
+                    gridColumn: chartFocused ? 1 : `${cell.col} / span ${cell.colSpan ?? 1}`,
+                    gridRow: chartFocused ? 1 : `${cell.row} / span ${cell.rowSpan ?? 1}`,
                   }}
                 >
                   <TvChart
@@ -196,7 +211,7 @@ export function ChartLayout() {
                       pane: i,
                       active: i === active,
                       onActivate: () => setActive(i),
-                      multi,
+                      multi: multi && !chartFocused,
                       topSlot,
                       leftSlot,
                       railSlot,

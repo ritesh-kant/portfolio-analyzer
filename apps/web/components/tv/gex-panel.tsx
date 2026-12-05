@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import {
   CR as CALL,
   type GexResponse,
@@ -35,18 +34,8 @@ interface Row {
   strike?: number;
 }
 
-const OPEN_KEY = 'tv:gexPanelOpen';
-function readOpen(): boolean {
-  try {
-    return localStorage.getItem(OPEN_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
 /**
- * The gamma read-out in its own column right of the chart, so it never covers candles; collapses to a thin
- * strip. The read-out (Tanuki's "Net exposure / Gamma profile / Chain activity" panels):
+ * The gamma read-out in its own column right of the chart, so it never covers candles. The read-out (Tanuki's "Net exposure / Gamma profile / Chain activity" panels):
  * regime and what it means, net GEX and net delta, every key level with its distance from price, and the
  * put/call open-interest and volume ratios. Levels are drawn on the chart's scale (futures premium applied);
  * `price` is the chart's last price.
@@ -55,21 +44,14 @@ export function GexPanel({
   res,
   price,
   symbol,
+  onClose,
 }: {
   res: GexResponse;
   price: number | undefined;
   /** The chart's symbol, labelling the price row (a future, not its underlying). */
   symbol: string;
+  onClose: () => void;
 }) {
-  const [open, setOpenState] = useState(readOpen);
-  const setOpen = (v: boolean) => {
-    setOpenState(v);
-    try {
-      localStorage.setItem(OPEN_KEY, v ? '1' : '0');
-    } catch {
-      /* private window */
-    }
-  };
   const all = res.all;
   if (!all) return null;
   const scale = res.scale ?? 1;
@@ -127,32 +109,9 @@ export function GexPanel({
     .sort((a, b) => b.labels.length - a.labels.length || Math.abs(a.price - px) - Math.abs(b.price - px))
     .slice(0, 6);
 
-  if (!open) {
-    return (
-      <aside
-        data-tv-ui
-        className="flex w-7 shrink-0 flex-col items-center border-l border-[#2a2e39] bg-[#131722]"
-      >
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          title="Show the gamma panel"
-          className="mt-2 flex flex-col items-center gap-2 rounded px-1 py-2 text-[11px] text-[#787b86] hover:bg-[#2a2e39] hover:text-[#d1d4dc]"
-        >
-          <span>◂</span>
-          <span className="[writing-mode:vertical-rl]">
-            GEX ·{' '}
-            <span style={{ color: positive ? UP : DOWN }}>
-              {positive ? 'positive' : 'negative'}
-            </span>
-          </span>
-        </button>
-      </aside>
-    );
-  }
-
   return (
     <aside
+      aria-label="Live gamma"
       data-tv-ui
       className="w-60 shrink-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
     >
@@ -165,7 +124,7 @@ export function GexPanel({
         </span>
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={onClose}
           title="Hide the gamma panel"
           className="rounded px-1 text-[#787b86] hover:bg-[#2a2e39] hover:text-[#d1d4dc]"
         >

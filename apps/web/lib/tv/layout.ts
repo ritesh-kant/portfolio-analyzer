@@ -100,7 +100,7 @@ export const LAYOUT_GROUPS: { count: number; layouts: ChartLayout[] }[] = [
 
 export const LAYOUTS: ChartLayout[] = LAYOUT_GROUPS.flatMap((g) => g.layouts);
 
-export const LAYOUT_KEY = 'tv:layout';
+export const LAYOUT_KEY = 'tv:workspaceLayout';
 export const SYNC_KEY = 'tv:layoutSync';
 
 /** TradingView's "Sync in layout" switches (same names, same defaults: symbol and crosshair on). */

@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AreaSeries,
@@ -86,6 +86,19 @@ import { resolveDisplayTz, setDisplayTz, useDisplayTzSetting } from '../../lib/t
 
 const VIEW_KEY = 'tv:view';
 const REPLAY_KEY = 'tv:replay';
+const PRICE_LEGEND_KEY = 'tv:priceLegendOpen';
+const GAMMA_AXIS_LABELS_KEY = 'tv:allGammaAxisLabels';
+const UTILITY_PANEL_KEY = 'tv:workspaceUtilityPanel';
+const OLD_UTILITY_PANELS: [UtilityPanel, string][] = [
+  ['delta', 'tv:deltaOpen'],
+  ['cvd', 'tv:cvdOpen'],
+  ['fvg', 'tv:fvgOpen'],
+  ['poc', 'tv:pocOpen'],
+  ['screener', 'tv:screenerOpen'],
+  ['notes', 'tv:notesOpen'],
+  ['watchlist', 'tv:watchOpen'],
+];
+
 
 /** The pieces of the chart that a multi-chart layout hosts once for all panes (see chart-layout.tsx). */
 export interface TvEmbed {
@@ -138,11 +151,11 @@ import {
   wallClock,
 } from '../../lib/tv/timeframes';
 import type { Bar, BarsResponse, SymbolMeta } from '../../lib/tv/types';
-import { RightRail } from './right-rail';
+import { RightRail, type UtilityPanel } from './right-rail';
 import { NotesPanel } from './notes-panel';
 import { WatchlistPanel, type WatchItem } from './watchlist-panel';
 import { useCompact } from '../../lib/tv/use-compact';
-import { BottomBar, type RangeId } from './bottom-bar';
+import { BottomBar, type PriceScale, type RangeId } from './bottom-bar';
 import { ScreenerPanel } from '../screener/screener-panel';
 import type { ScreenerRow } from '../../lib/screener/types';
 import {
@@ -173,8 +186,8 @@ import { DeltaPanel } from './delta-panel';
 import { CvdPanel, type CvdFilter, type CvdItem } from './cvd-panel';
 import { FvgPrimitive, type FvgMark } from './fvg-primitive';
 import { PocPrimitive } from './poc-primitive';
-import { BigTradesPrimitive } from './big-trades-primitive';
-import { BigTradesControl, type BigTradesUi } from './big-trades-control';
+import { BigTradesPrimitive, type BigTradeDot } from './big-trades-primitive';
+import type { BigTradesUi } from './big-trades-control';
 import {
   aggregate as aggregateTrades,
   estimateFromBars,
@@ -197,10 +210,11 @@ import {
 import { SessionsPrimitive } from './sessions-primitive';
 import { SessionProfilePrimitive } from './session-profile-primitive';
 import { GexPanel } from './gex-panel';
+import { GexHistogramProbe } from './gex-histogram';
 import { ArPrimitive } from './ar-primitive';
 import { ArPanel } from './ar-panel';
-import { StrategyTesterPanel, loadCosts } from './strategy-tester-panel';
-import { contractSpec, costPoints as testerCostPoints, roundTripCost } from '../../lib/tv/strategy-tester';
+import { StrategyTesterPanel, type StrategyTesterTab, loadCosts, saveCosts } from './strategy-tester-panel';
+import { contractSpec, costPoints as testerCostPoints, type CostCfg, roundTripCost } from '../../lib/tv/strategy-tester';
 import {
   avrDays,
   biasLadder,
@@ -218,7 +232,7 @@ import {
   arMarket,
   nseFrontMonthSince,
 } from '../../lib/tv/ar';
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, runArStrategy } from '../../lib/tv/ar-strategy';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, type ArTrade, runArStrategy } from '../../lib/tv/ar-strategy';
 import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
 import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
 import { type GammaScope, type GammaSnap, gammaLevelInfo } from '../../lib/tv/gamma-history';
@@ -277,8 +291,9 @@ import { DEFAULT_ROWS } from '../../lib/tv/volume-profile';
 import { completedCount, formingCandle, nextReplayEnd, startReplayEnd } from '../../lib/tv/replay';
 import { groupByBar } from '../../lib/tv/news-markers';
 import type { NewsItem, NewsResponse } from '../../lib/tv/news-types';
-import { GEX_LINES, type GexResponse, fmtGex, gexLineColor, gexLineOn } from '../../lib/tv/gex';
+import { GEX_LINES, type GexResponse, fmtGex, gexHistogramMode, gexLineColor, gexLineOn } from '../../lib/tv/gex';
 import { FootprintView, STRIP_ROW, type FootprintData } from './footprint-series';
+import { FootprintCoverage } from './footprint-coverage';
 import { useTickSteps } from './use-tick-steps';
 import { Icons } from './icons';
 import { IndicatorPicker, IndicatorSettings } from './indicator-dialog';
@@ -575,6 +590,19 @@ export function TvChart({
   // persisted settings
   const [ready, setReady] = useState(false);
   const [symbol, setSymbol] = useState(DEFAULT_SETTINGS.symbol);
+  const [localTesterCosts, setLocalTesterCosts] = useState<{ symbol: string; costs: CostCfg } | null>(null);
+  const testerCosts = useMemo(
+    () => localTesterCosts?.symbol === symbol ? localTesterCosts.costs : loadCosts(symbol),
+    [localTesterCosts, symbol],
+  );
+  useEffect(() => {
+    if (embed && !embed.active) setLocalTesterCosts(null);
+    else setLocalTesterCosts({ symbol, costs: loadCosts(symbol) });
+  }, [symbol, embed?.active]);
+  const updateTesterCosts = (costs: CostCfg) => {
+    setLocalTesterCosts({ symbol, costs });
+    saveCosts(symbol, costs);
+  };
   const [tfId, setTfId] = useState(DEFAULT_SETTINGS.tfId);
   const [chartType, setChartType] = useState<ChartType>(DEFAULT_SETTINGS.chartType);
   const [indicators, setIndicators] = useState<IndicatorCfg[]>(DEFAULT_SETTINGS.indicators);
@@ -584,27 +612,9 @@ export function TvChart({
   const [news, setNews] = useState<{ symbol: string; res: NewsResponse } | null>(null);
   const [newsHover, setNewsHover] = useState<number | null>(null);
   const [newsPinned, setNewsPinned] = useState<number | null>(null);
+  const [bigTradeTip, setBigTradeTip] = useState<BigTradeDot | null>(null);
   const [deltaTip, setDeltaTip] = useState<number | null>(null);
   const [newsExpanded, setNewsExpanded] = useState(false);
-  // "News unavailable" notice: the reason is the same for every unsupported
-  // symbol, so one dismissal hides it everywhere (remembered per browser).
-  const [newsNoticeHidden, setNewsNoticeHidden] = useState(false);
-  useEffect(() => {
-    try {
-      if (localStorage.getItem('tv.newsNoticeHidden') === '1') setNewsNoticeHidden(true);
-    } catch {
-      /* storage unavailable */
-    }
-  }, []);
-  const dismissNewsNotice = useCallback(() => {
-    setNewsNoticeHidden(true);
-    try {
-      localStorage.setItem('tv.newsNoticeHidden', '1');
-    } catch {
-      /* storage unavailable */
-    }
-  }, []);
-
   // replay: `replayEnd` is the cut-off instant (unix s); null = live chart
   const [replayEnd, setReplayEnd] = useState<number | null>(null);
   const [replayPick, setReplayPick] = useState(false);
@@ -622,8 +632,7 @@ export function TvChart({
   const tfSecsRef = useRef(300);
 
   // scale
-  const [log, setLog] = useState(false);
-  const [percent, setPercent] = useState(false);
+  const [priceScale, setPriceScale] = useState<PriceScale>('linear');
   const [autoScale, setAutoScale] = useState(true);
 
   // data
@@ -672,21 +681,16 @@ export function TvChart({
   // dialogs / panes
   const [showSearch, setShowSearch] = useState<false | 'chart' | 'watchlist'>(false);
   const compact = useCompact();
-  const [watchOpen, setWatchOpen] = useState(true);
+  const [utilityPanel, setUtilityPanel] = useState<UtilityPanel | null>('watchlist');
+  const [compactWatchOpen, setCompactWatchOpen] = useState(false);
+  const watchOpen = compact ? compactWatchOpen : utilityPanel === 'watchlist';
+  const screenerOpen = utilityPanel === 'screener';
+  const pocOpen = utilityPanel === 'poc';
+  const deltaOpen = utilityPanel === 'delta';
+  const cvdOpen = utilityPanel === 'cvd';
+  const fvgOpen = utilityPanel === 'fvg';
   const [pendingWatch, setPendingWatch] = useState<WatchItem | null>(null);
   const clearPendingWatch = useCallback(() => setPendingWatch(null), []);
-  const [screenerOpen, setScreenerOpen] = useState(false);
-  useEffect(() => {
-    setScreenerOpen(load<boolean>('tv:screenerOpen', false));
-  }, []);
-  const [pocOpen, setPocOpen] = useState(false);
-  useEffect(() => {
-    setPocOpen(load<boolean>('tv:pocOpen', false));
-  }, []);
-  const closePoc = () => {
-    setPocOpen(false);
-    save('tv:pocOpen', false);
-  };
   /** The setup picked in the POC scanner: drawn on the chart while its symbol is shown and the panel is open. */
   const [pocPick, setPocPick] = useState<ScreenerRow | null>(null);
   /** With a pick from the Tracked tab: that setup's fill and exit, drawn over its zone. */
@@ -708,19 +712,10 @@ export function TvChart({
     setPocCfg({ ...POC_DEFAULTS, ...load<Partial<PocConfig>>('tv:pocCfg', {}) });
     setPocView({ ...POC_VIEW_DEFAULTS, ...load<Partial<PocView>>('tv:pocView', {}) });
   }, []);
-  useEffect(() => {
-    // A docked watchlist would swallow a phone screen; there it is an on-demand drawer, closed to start.
-    const phone = window.matchMedia('(max-width: 767px)').matches;
-    setWatchOpen(phone ? false : load<boolean>('tv:watchOpen', true));
-  }, []);
-  // Delta divergence shares the docked right slot with the watchlist (one open at a time).
-  const [deltaOpen, setDeltaOpen] = useState(false);
   const [deltaCfg, setDeltaCfg] = useState<DeltaConfig>(DELTA_DEFAULTS);
   const [deltaMarks, setDeltaMarks] = useState(true);
   const [deltaView, setDeltaView] = useState<DeltaView>(DELTA_VIEW_DEFAULTS);
   const [deltaPick, setDeltaPick] = useState<number | null>(null);
-  // CVD divergence list: docked in the same right slot (one panel open at a time).
-  const [cvdOpen, setCvdOpen] = useState(false);
   const [cvdFilter, setCvdFilter] = useState<CvdFilter>('all');
   const [cvdShowFailed, setCvdShowFailed] = useState(true);
   const [cvdPick, setCvdPick] = useState<number | null>(null);
@@ -729,8 +724,6 @@ export function TvChart({
   // While everything is hidden, the indicators the user brought back one by one (indicator ids, 'delta-div', 'fvg').
   const [revealed, setRevealed] = useState<string[]>([]);
   const hiddenAll = (id: string) => hideDivs && !revealed.includes(id);
-  // Fair value gap list: docked in the same right slot (one panel open at a time).
-  const [fvgOpen, setFvgOpen] = useState(false);
   // "On chart" (the indicator is listed in the legend and keeps drawing) is separate from its side panel being open.
   const [deltaOn, setDeltaOn] = useState(false);
   const [fvgOn, setFvgOn] = useState(false);
@@ -750,12 +743,22 @@ export function TvChart({
   useEffect(() => {
     setBtUi((u) => ({ ...u, ...load<Partial<BigTradesUi>>('tv:bigTrades', {}) }));
   }, []);
-  // Text notes: docked at the bottom of the right column, under whichever panel is open.
-  const [notesOpen, setNotesOpen] = useState(false);
   useEffect(() => {
-    setNotesOpen(load<boolean>('tv:notesOpen', false));
-  }, []);
-  useEffect(() => {
+    const savedPanel = load<UtilityPanel | null | undefined>(UTILITY_PANEL_KEY, undefined);
+    if (savedPanel === undefined) {
+      const previous = load<UtilityPanel | null | undefined>('tv:utilityPanel', undefined);
+      const migrated = previous === undefined
+        ? OLD_UTILITY_PANELS.find(([, key]) => load<boolean>(key, false))?.[0] ?? null
+        : previous;
+      const active = migrated === 'watchlist' ? null : migrated;
+      setUtilityPanel(active);
+      save(UTILITY_PANEL_KEY, active);
+      if (load<boolean>('tv:deltaOpen', false)) save('tv:deltaOn', true);
+      if (load<boolean>('tv:fvgOpen', false)) save('tv:fvgOn', true);
+    } else {
+      setUtilityPanel(savedPanel);
+    }
+
     const saved = load<Partial<DeltaConfig>>('tv:deltaCfg', {});
     setDeltaCfg({
       delta: saved.delta ?? DELTA_DEFAULTS.delta,
@@ -768,14 +771,11 @@ export function TvChart({
     });
     setDeltaView({ ...DELTA_VIEW_DEFAULTS, ...load<Partial<DeltaView>>('tv:deltaView', {}) });
     setDeltaMarks(load<boolean>('tv:deltaMarks', true));
-    setDeltaOpen(load<boolean>('tv:deltaOpen', false));
-    setCvdOpen(load<boolean>('tv:cvdOpen', false));
     setCvdFilter(load<CvdFilter>('tv:cvdFilter', 'all'));
     setCvdShowFailed(load<boolean>('tv:cvdShowFailed', true));
     setHideDivs(load<boolean>('tv:hideDivs', false));
-    setFvgOpen(load<boolean>('tv:fvgOpen', false));
-    setDeltaOn(load<boolean>('tv:deltaOn', false) || load<boolean>('tv:deltaOpen', false));
-    setFvgOn(load<boolean>('tv:fvgOn', false) || load<boolean>('tv:fvgOpen', false));
+    setDeltaOn(load<boolean>('tv:deltaOn', false));
+    setFvgOn(load<boolean>('tv:fvgOn', false));
     setFvgCfg({ ...FVG_DEFAULTS, ...load<Partial<FvgConfig>>('tv:fvgCfg', {}) });
     setFvgView({ ...FVG_VIEW_DEFAULTS, ...load<Partial<FvgView>>('tv:fvgView', {}) });
     setFvgMarks(load<boolean>('tv:fvgMarks', true));
@@ -784,8 +784,11 @@ export function TvChart({
   const [settingsId, setSettingsId] = useState<string | null>(null);
   /** Indicator whose pane is maximized (every other pane shrunk to its legend row); not persisted. */
   const [maxPaneId, setMaxPaneId] = useState<string | null>(null);
-  const [fpNoteClosed, setFpNoteClosed] = useState(false);
   const [paneEls, setPaneEls] = useState<(HTMLElement | null)[]>([]);
+  const [priceLegendOpen, setPriceLegendOpen] = useState(false);
+  useEffect(() => setPriceLegendOpen(load<boolean>(paneKey(PRICE_LEGEND_KEY, pane), false)), [pane]);
+  const [candleDetailsOpen, setCandleDetailsOpen] = useState(false);
+  const candleDetailsId = useId();
   /** The price pane's legend (title, OHLC, ticket, indicator rows); canvas labels keep clear of its rows. */
   const legendRef = useRef<HTMLDivElement>(null);
 
@@ -1109,13 +1112,17 @@ export function TvChart({
     () => (drawState.symbol === symbol ? drawState.list : []),
     [drawState, symbol],
   );
-  const footprintCoverage =
-    fp.on && footprints.length ? footprints.filter(Boolean).length / footprints.length : 1;
+  const footprintCoverage = useMemo(() => ({
+    candles: bars.length,
+    recorded: tickFpStats.n,
+    estimated: footprints.filter((f) => f && f.source !== 'ticks').length,
+    quoteShare: tickFpStats.quoteShare,
+  }), [bars.length, footprints, tickFpStats]);
 
   const listOpen = {
     deltaOpen: deltaOpen && !compact,
-    cvdOpen: cvdOpen && !deltaOpen && !screenerOpen && !compact,
-    fvgOpen: fvgOpen && !screenerOpen && !compact,
+    cvdOpen: cvdOpen && !compact,
+    fvgOpen: fvgOpen && !compact,
   };
   const latest = useRef<Latest>({
     tool,
@@ -1436,6 +1443,9 @@ export function TvChart({
     [],
   );
 
+  const refreshKey = `${symbol}|${tf.source}|${tf.range}`;
+  const [lastRefresh, setLastRefresh] = useState<{ key: string; at: number } | null>(null);
+  const updatedAt = lastRefresh?.key === refreshKey ? lastRefresh.at : null;
   useEffect(() => {
     if (!ready) return;
     const ctl = new AbortController();
@@ -1443,10 +1453,11 @@ export function TvChart({
     setError('');
     fetchBars(symbol, tf.source, tf.range, ctl.signal, wantPrepost)
       .then((res) => {
-        setRaw({ key: `${symbol}|${tf.source}|${tf.range}`, bars: res.bars });
+        if (ctl.signal.aborted) return;
+        setRaw({ key: refreshKey, bars: res.bars });
         setMeta(res.meta);
         setStatus('ok');
-        setUpdatedAt(Date.now());
+        setLastRefresh({ key: refreshKey, at: Date.now() });
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
@@ -1454,7 +1465,7 @@ export function TvChart({
         setError(e instanceof Error ? e.message : 'Failed to load');
       });
     return () => ctl.abort();
-  }, [ready, symbol, tf.source, tf.range, wantPrepost, fetchBars]);
+  }, [ready, symbol, tf.source, tf.range, wantPrepost, fetchBars, refreshKey]);
 
   // Footprint needs 1-minute bars underneath coarser candles; so do volume profiles, the POC retest's included.
   const svpOn =
@@ -1606,7 +1617,7 @@ export function TvChart({
 
   // Live: re-pull the tail and merge it in. Yahoo caches each reply ~10 s, so polling faster than
   // every few seconds gains nothing; intraday polls at 3 s, longer timeframes at 30 s.
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const refreshIntervalMs = tf.intraday ? 3000 : 30000;
   useEffect(() => {
     if (!ready || replayEnd != null) return;
     let stopped = false;
@@ -1614,7 +1625,7 @@ export function TvChart({
     // Consecutive failures (e.g. Upstox throttling the IP): wait 3 s, 6 s … up to 60 s between tries instead of hammering.
     let fails = 0;
     let nextAt = 0;
-    const base = tf.intraday ? 3000 : 30000;
+    const base = refreshIntervalMs;
     const timer = setInterval(
       async () => {
         if (document.hidden || busy || Date.now() < nextAt) return;
@@ -1629,7 +1640,7 @@ export function TvChart({
           );
           if (stopped) return;
           fails = 0;
-          setUpdatedAt(Date.now());
+          setLastRefresh({ key: refreshKey, at: Date.now() });
           setRaw((cur) => {
             if (!cur.key.startsWith(`${symbol}|`)) return cur;
             const merged = mergeBars(cur.bars, res.bars);
@@ -1667,7 +1678,7 @@ export function TvChart({
       stopped = true;
       clearInterval(timer);
     };
-  }, [ready, replayEnd, symbol, tf.source, tf.intraday, wantPrepost, fetchBars, fineOn, deltaActive]);
+  }, [ready, replayEnd, symbol, tf.source, tf.intraday, wantPrepost, fetchBars, fineOn, deltaActive, refreshKey, refreshIntervalMs]);
 
   // ── Auction Resolution (AR) model ─────────────────────────────────────
   // Sessions, Asia-range levels, range fib zone, structure and environment (lib/tv/ar.ts). Intraday charts only.
@@ -1723,6 +1734,7 @@ export function TvChart({
       ctl.abort();
     };
   }, [ready, arStratOn, symbol]);
+  const breakevenCosts = arStratCfg?.arStrat?.breakevenCosts ? testerCosts : null;
   const arState = useMemo(() => {
     if (!arAny || !tf.intraday || bars.length < 2) return null;
     const needSessions = !!(arSessCfg || arAvrCfg || arStratCfg);
@@ -1748,9 +1760,8 @@ export function TvChart({
     const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
     const volumeSince = expiry ? nseFrontMonthSince(expiry) : null;
     // breakeven past the charges (`breakevenCosts`): the Strategy Tester's own cost settings, so its net agrees
-    const costCfg = arStratCfg?.arStrat?.breakevenCosts ? loadCosts(symbol) : null;
     const contract = meta?.lotSize ? { lotSize: meta.lotSize, tickSize: meta.tickSize } : undefined;
-    const costPts = costCfg ? (price: number) => testerCostPoints(costCfg, price, contract) : undefined;
+    const costPts = breakevenCosts ? (price: number) => testerCostPoints(breakevenCosts, price, contract) : undefined;
     const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
       runArStrategy(bars, {
         costPoints: costPts,
@@ -1862,6 +1873,7 @@ export function TvChart({
     arStratCfg,
     arStackCfg,
     arDpdCfg,
+    breakevenCosts,
     footprints,
     tf.intraday,
     tf.secs,
@@ -1920,12 +1932,14 @@ export function TvChart({
     fresh: boolean;
     close: number;
     snap?: GammaSnap;
+    /** Gamma levels used by the trade's location and target. */
+    tradeLevels?: string[];
     /** The trade had no gamma snapshot: nothing to draw, but today's levels still go (they did not exist then). */
     none?: boolean;
   } | null>(null);
   const [tradeFocus, setTradeFocus] = useState<TradeFocus | null>(null);
   const pastTradeShown = !!tradeFocus && tradeFocus.symbol === symbol;
-  // a trade clicked in the AR panel's list pins its gamma too: today's levels must go, or the chart mixes two reads
+  // a trade selected in Strategy Tester pins its gamma too: today's levels must go, or the chart mixes two reads
   // (1 Dec: the 13:05 trade's C3/HVL beside an HVL·Ab3 line from the 18:36 read)
   const tradeGammaPinned = !!arGammaPin && arGammaPin.symbol === symbol;
   const gexShown =
@@ -2188,6 +2202,9 @@ export function TvChart({
     arPrimRef.current = new ArPrimitive();
 
     chart.subscribeCrosshairMove((param) => {
+      const dot = param.point && param.sourceEvent ? btPrimRef.current?.dotAt(param.point.x, param.point.y) ?? null : null;
+      setBigTradeTip((previous) => previous?.x === dot?.x && previous?.y === dot?.y && previous?.quantity === dot?.quantity
+        && previous?.buyQuantity === dot?.buyQuantity && previous?.count === dot?.count ? previous : dot);
       setHoverIdx(param.logical == null ? null : Math.round(param.logical));
       xhairOutRef.current(param.point ? (param.logical ?? null) : null, param.point?.y ?? null, !!param.sourceEvent);
     });
@@ -2268,6 +2285,8 @@ export function TvChart({
   }, [chartType, fp.on]);
 
   // Gamma levels as price lines on the main series (after it is built, so a rebuild re-attaches them).
+  const [allGammaAxisLabels, setAllGammaAxisLabels] = useState(false);
+  useEffect(() => setAllGammaAxisLabels(load<boolean>(paneKey(GAMMA_AXIS_LABELS_KEY, pane), false)), [pane]);
   /** TanukiTrade chips at the strike lines' left ends (on by default). */
   const chipsOn = gexCfg?.gexChips !== false;
   const gexLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(
@@ -2289,7 +2308,7 @@ export function TvChart({
     // Same price for two levels → one line, both labels (e.g. "CR 0DTE | GW 0DTE").
     const byPrice = new Map<
       number,
-      { titles: string[]; color: string; style: LineStyle; width: number }
+      { titles: string[]; primaryTitles: string[]; color: string; style: LineStyle; width: number }
     >();
     // Futures charts: strikes are cash prices, so move them up by the futures premium.
     const scale = gexRes.scale ?? 1;
@@ -2299,14 +2318,16 @@ export function TvChart({
       color: string,
       style: LineStyle,
       width: number,
+      primary: boolean,
     ) => {
       if (price == null || !Number.isFinite(price)) return;
       const k = Math.round(price * scale * 100) / 100;
       const hit = byPrice.get(k);
       if (hit) {
         hit.titles.push(title);
+        if (primary) hit.primaryTitles.push(title);
         hit.width = Math.max(hit.width, width);
-      } else byPrice.set(k, { titles: [title], color, style, width });
+      } else byPrice.set(k, { titles: [title], primaryTitles: primary ? [title] : [], color, style, width });
     };
     const { all, nearest } = gexRes;
     const lineStyle = {
@@ -2322,6 +2343,7 @@ export function TvChart({
         gexLineColor(def, gexStyle),
         lineStyle[def.style],
         def.width ?? 1,
+        def.key === 'hvl' || def.key === 'cr' || def.key === 'ps',
       );
     }
     // TanukiTrade confluence: how many labels share the strike (hidden ones included), shown as "5×".
@@ -2335,14 +2357,16 @@ export function TvChart({
         color: l.color,
         lineWidth: l.width as LineWidth,
         lineStyle: l.style,
-        axisLabelVisible: true,
+        axisLabelVisible: allGammaAxisLabels || l.primaryTitles.length > 0,
         // With the chips on, the labels already sit at the line's left end; a second copy at the right end ran
         // across the legend's OHLC row whenever a strike was near the top of the pane.
-        title: chipsOn ? '' : `${l.titles.join(' | ')}${n >= 2 ? `  ${n}×` : ''}`,
+        title: chipsOn ? '' : allGammaAxisLabels
+          ? `${l.titles.join(' | ')}${n >= 2 ? `  ${n}×` : ''}`
+          : l.primaryTitles.join(' | '),
       });
     });
     gexLinesRef.current = { series: main.series, lines };
-  }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn]);
+  }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn, allGammaAxisLabels]);
 
   const arGammaPinSnap =
     arGammaPin && arGammaPin.symbol === symbol && !arGammaPin.none
@@ -2363,42 +2387,45 @@ export function TvChart({
     const main = mainRef.current;
     if (!main || !arGammaPin || !arGammaPinSnap) return;
     const color = { flip: '#ffb74d', wall: '', wall2: '', stack: '#b388ff', 'gamma wall': '#7e57c2' } as const;
+    const tradeLevels = new Set(arGammaPin.tradeLevels);
     const lines = gammaLevelInfo(arGammaPinSnap, arGammaPin.scope, arGammaStack).map((l) => {
       const major = l.kind === 'flip' || l.kind === 'wall' || l.kind === 'stack';
+      const relevant = l.kind === 'flip' || l.kind === 'wall' || tradeLevels.has(l.name) || l.labels.some((label) => tradeLevels.has(label));
       const c = color[l.kind] || (l.name.startsWith('C') ? UP : DOWN);
       return main.series.createPriceLine({
         price: l.price,
         color: c,
         lineWidth: (major ? 2 : 1) as LineWidth,
         lineStyle: arGammaPin.fresh ? (major ? LineStyle.Solid : LineStyle.Dashed) : LineStyle.Dotted,
-        axisLabelVisible: true,
+        axisLabelVisible: allGammaAxisLabels || relevant,
         title: `γ ${l.name}`,
       });
     });
     arGammaLinesRef.current = { series: main.series, lines };
-  }, [arGammaPin, arGammaPinSnap, arGammaStack, chartType, fp.on]);
+  }, [arGammaPin, arGammaPinSnap, arGammaStack, chartType, fp.on, allGammaAxisLabels]);
 
   // Net GEX by strike, as a histogram on the right edge (all expiries in the window).
-  const gexProfileOn = gexCfg?.gexProfile !== false;
-  // It lives in a strip of the price axis, so widen the axis while it is drawn.
+  const histogramMode = gexHistogramMode(gexCfg?.gexProfile);
+  const visibleHistogramMode = gexShown && gexRes?.all?.strikes.length ? histogramMode : 'off';
+  const histogramAxisWidth = PRICE_AXIS_WIDTH + GEX_STRIP_WIDTH[visibleHistogramMode];
   useEffect(() => {
     const prim = gexPrimRef.current;
     if (!prim) return;
     const all = gexRes?.all;
-    const on = gexShown && gexProfileOn && !!all;
     chartRef.current
       ?.priceScale('right')
-      .applyOptions({ minimumWidth: PRICE_AXIS_WIDTH + (on ? GEX_STRIP_WIDTH : 0) });
-    if (!on) {
-      prim.setState([]);
+      .applyOptions({ minimumWidth: histogramAxisWidth });
+    if (visibleHistogramMode === 'off' || !all) {
+      prim.setHistogram([], 'off');
       return;
     }
     const scale = gexRes.scale ?? 1;
-    prim.setState(
-      all.strikes.map((k) => ({ price: k.strike * scale, net: k.net })),
+    prim.setHistogram(
+      all.strikes.map((k) => ({ strike: k.strike, price: k.strike * scale, net: k.net })),
+      visibleHistogramMode,
       gexRes.currency ?? 'INR',
     );
-  }, [gexShown, gexProfileOn, gexRes, chartType, fp.on]);
+  }, [histogramAxisWidth, visibleHistogramMode, gexRes, chartType, fp.on]);
 
   // TanukiTrade label chips at the left edge, with a band where two or more stack (confluence).
   const gexChipsOn = gexCfg?.gexChips !== false;
@@ -2428,7 +2455,9 @@ export function TvChart({
     const main = mainRef.current;
     if (!chart || !main || !bars.length) return;
     const shown = chartType === 'ha' && !fp.on ? heikinAshi(bars) : bars;
-    const isValue = chartType === 'line' || chartType === 'area';
+    // Footprint builds a candlestick series even if the underlying chart style is Line or Area.
+    const seriesType = main.series.seriesType();
+    const isValue = seriesType === 'Line' || seriesType === 'Area';
     const data = shown.map((b, i) =>
       isValue
         ? { time: wall[i]!, value: b.close }
@@ -2436,7 +2465,6 @@ export function TvChart({
     );
     main.series.applyOptions({
       priceFormat: { type: 'price', precision: decimals, minMove: 1 / 10 ** decimals },
-      title: symbol.replace(/\.(NS|BO)$/, ''),
     });
     const viewKey = `${raw.key}|${tfId}`;
     // Earlier bars arriving in front of the same series shift every logical index: carry the view over by as many
@@ -2881,14 +2909,13 @@ export function TvChart({
 
   // Price scale mode.
   useEffect(() => {
-    chartRef.current?.priceScale('right').applyOptions({
-      mode: percent
-        ? PriceScaleMode.Percentage
-        : log
-          ? PriceScaleMode.Logarithmic
-          : PriceScaleMode.Normal,
-    });
-  }, [percent, log]);
+    const modes = {
+      linear: PriceScaleMode.Normal,
+      log: PriceScaleMode.Logarithmic,
+      percent: PriceScaleMode.Percentage,
+    };
+    chartRef.current?.priceScale('right').applyOptions({ mode: modes[priceScale] });
+  }, [priceScale]);
 
   // Session volume profile indicator → primitive: one candle range per trading session (intraday only).
   useEffect(() => {
@@ -2955,8 +2982,15 @@ export function TvChart({
     );
   }, [sessionsOn, tf.intraday, tf.secs, bars, exWall, sessionInfo, chartType, fp.on]);
 
-  // AR model layers → primitive. `arFocus`: the trade hovered in the AR panel.
+  // AR model layers → primitive. `arFocus`: the trade hovered in the Strategy Tester.
   const [arFocus, setArFocus] = useState<number | null>(null);
+  const [arReview, setArReview] = useState<{ symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir'] } | null>(null);
+  const selectedArTrade = arReview?.symbol === symbol && arReview.tfId === tfId
+    ? arState?.strat?.trades.find((trade) => trade.dir === arReview.dir && bars[trade.entryIndex]?.time === arReview.entryTime) ?? null
+    : null;
+  useEffect(() => setArReview(null), [symbol, tfId]);
+
+  const focusedArTrade = selectedArTrade?.id ?? arFocus;
   /** Centre the chart on candle `index` and re-fit prices to it (AR panel and Strategy Tester trade lists). */
   const goToBar = (index: number, broadcast = true) => {
     const ts = chartRef.current?.timeScale();
@@ -3070,6 +3104,8 @@ export function TvChart({
   const pendingTradeRef = useRef<TradeFocus | null>(null);
   showTradeRef.current = (f, broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ trade: f, symbol: f.symbol, tfId, symbolChanged: false, tfChanged: false });
+    setArReview(null);
+    setArGammaPin(null);
     setTradeFocus(f);
     pendingTradeRef.current = f;
     if (f.symbol !== symbol) setSymbol(f.symbol);
@@ -3080,6 +3116,7 @@ export function TvChart({
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
     pendingTradeRef.current = null;
     setTradeFocus(null);
+    setArReview(null);
     setArGammaPin(null);
     chartRef.current?.timeScale().scrollToRealTime();
     chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
@@ -3101,6 +3138,7 @@ export function TvChart({
     const ctl = new AbortController();
     const at = tradeFocus.entryTime ?? tradeFocus.t;
     const pick = (snaps: GammaSnap[]) => {
+      if (ctl.signal.aborted) return;
       let best: GammaSnap | null = null;
       // an AR trade names the snapshot it was taken with; otherwise the last one read at or before the entry
       if (tradeFocus.gammaAsOf != null) best = snaps.find((g) => g.asOf === tradeFocus.gammaAsOf) ?? null;
@@ -3180,12 +3218,12 @@ export function TvChart({
             skips: arState.strat?.skips ?? [],
             stacks: arState.stack?.zones ?? [],
             stackUsed: arState.stack?.showUsed ?? false,
-            focusTrade: arFocus,
+            focusTrade: focusedArTrade,
             decimals,
           }
         : null,
     );
-  }, [arState, arFocus, bars.length, decimals, chartType, fp.on]);
+  }, [arState, focusedArTrade, bars.length, decimals, chartType, fp.on]);
 
   // News badges → primitive.
   useEffect(() => {
@@ -4364,7 +4402,9 @@ export function TvChart({
   const prevClose = idx > 0 ? bars[idx - 1]!.close : (meta?.prevClose ?? bar?.open ?? 0);
   const change = bar ? bar.close - prevClose : 0;
   const changePct = prevClose ? (change / prevClose) * 100 : 0;
-  const candleColor = bar && bar.close >= bar.open ? UP : DOWN;
+  const changeText = `${change > 0 ? '+' : ''}${change.toFixed(decimals)}`;
+  const changePctText = `${changePct > 0 ? '+' : ''}${changePct.toFixed(2)}%`;
+  const changeColor = change > 0 ? 'text-[#5dd5bd]' : change < 0 ? 'text-[#ff8a93]' : 'text-[#b2b5be]';
 
   const valueText = (c: Computed, line: Line) => {
     const v = line.values[idx];
@@ -4457,7 +4497,7 @@ export function TvChart({
           })}
       {c.cfg.type === 'gex' && !c.cfg.hidden && !hiddenAll(c.cfg.id) ? gexStatus() : null}
       <span
-        className={`flex gap-1 transition-opacity group-hover:opacity-100 ${c.cfg.hidden || hiddenAll(c.cfg.id) ? 'opacity-100' : 'opacity-0'}`}
+        className={`flex gap-1 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 ${c.cfg.hidden || hiddenAll(c.cfg.id) ? 'opacity-100' : 'opacity-0'}`}
       >
         <button
           type="button"
@@ -4499,38 +4539,23 @@ export function TvChart({
     </div>
   );
 
-  const toggleDelta = () => {
-    const next = !deltaOpen;
-    setDeltaOpen(next);
-    save('tv:deltaOpen', next);
-    if (next) {
+  const showUtilityPanel = (panel: UtilityPanel | null) => {
+    setUtilityPanel(panel);
+    save(UTILITY_PANEL_KEY, panel);
+  };
+  const toggleUtilityPanel = (panel: UtilityPanel) => {
+    const next = utilityPanel === panel ? null : panel;
+    showUtilityPanel(next);
+    if (next === 'delta') {
       setDeltaOn(true);
       save('tv:deltaOn', true);
-      setScreenerOpen(false);
-      save('tv:screenerOpen', false);
-      closePoc();
-      setCvdOpen(false);
-      save('tv:cvdOpen', false);
-      setFvgOpen(false);
-      save('tv:fvgOpen', false);
-    }
-  };
-  const toggleFvg = () => {
-    const next = !fvgOpen;
-    setFvgOpen(next);
-    save('tv:fvgOpen', next);
-    if (next) {
+    } else if (next === 'fvg') {
       setFvgOn(true);
       save('tv:fvgOn', true);
-      setScreenerOpen(false);
-      save('tv:screenerOpen', false);
-      closePoc();
-      setDeltaOpen(false);
-      save('tv:deltaOpen', false);
-      setCvdOpen(false);
-      save('tv:cvdOpen', false);
     }
   };
+  const toggleDelta = () => toggleUtilityPanel('delta');
+  const toggleFvg = () => toggleUtilityPanel('fvg');
 
   const panelLegendRow = (
     key: string,
@@ -4551,7 +4576,7 @@ export function TvChart({
       >
         <span className={shown ? 'text-[#b2b5be]' : 'text-[#5d606b]'}>{label}</span>
         <span
-          className={`flex gap-1 transition-opacity group-hover:opacity-100 ${shown ? 'opacity-0' : 'opacity-100'}`}
+          className={`flex gap-1 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 ${shown ? 'opacity-0' : 'opacity-100'}`}
         >
           <button
             type="button"
@@ -4637,41 +4662,76 @@ export function TvChart({
       : null,
   ];
 
+  const priceIndicators = computed.filter((c) => c.pane === 0);
+  const hasPriceLegend = maxPane == null && (priceIndicators.length > 0 || panelLegendRows.some(Boolean));
   // A function: the ticket row reads paper state declared further down.
   const priceLegend = () => (
     <div
       ref={legendRef}
       className="pointer-events-none absolute left-2 top-1.5 z-10 select-none"
-      // Stop at the price axis: a long O/H/L/C row wraps instead of running under the axis labels.
+      // Keep the readout clear of the price axis in narrow panes.
       style={{ fontFamily: FONT, right: (chartRef.current?.priceScale('right').width() ?? 64) + 6 }}
     >
       <div className="flex flex-wrap items-center gap-x-2 text-[13px]">
         <span className="font-semibold text-[#d1d4dc]">{meta?.name ?? symbol}</span>
         <span className="text-[#787b86]">
-          · {tf.label} · {meta?.exchange}
+          · {tf.label}{meta?.exchange ? ` · ${meta.exchange}` : ''}
         </span>
-        {bar ? (
-          <span className="flex flex-wrap items-center gap-x-2 tabular-nums" style={{ color: candleColor }}>
-            <span>
-              O<b className="ml-0.5 font-medium">{bar.open.toFixed(decimals)}</b>
-            </span>
-            <span>
-              H<b className="ml-0.5 font-medium">{bar.high.toFixed(decimals)}</b>
-            </span>
-            <span>
-              L<b className="ml-0.5 font-medium">{bar.low.toFixed(decimals)}</b>
-            </span>
-            <span>
-              C<b className="ml-0.5 font-medium">{bar.close.toFixed(decimals)}</b>
-            </span>
-            <span>
-              {change >= 0 ? '+' : ''}
-              {change.toFixed(decimals)} ({changePct >= 0 ? '+' : ''}
-              {changePct.toFixed(2)}%)
-            </span>
-          </span>
-        ) : null}
+        {bar && (
+          <button
+            type="button"
+            aria-expanded={candleDetailsOpen}
+            aria-controls={candleDetailsOpen ? candleDetailsId : undefined}
+            title={candleDetailsOpen ? 'Hide candle details' : 'Show candle details'}
+            data-tv-ui
+            onClick={() => setCandleDetailsOpen((open) => !open)}
+            className="pointer-events-auto flex items-center gap-1.5 rounded px-1 text-[12px] tabular-nums text-[#d1d4dc] hover:bg-[#2a2e39]"
+          >
+            <span className="text-[#b2b5be]">Close</span>
+            <span className="font-medium">{bar.close.toFixed(decimals)}</span>
+            <span className={changeColor}>{changePctText}</span>
+            <span aria-hidden="true" className={candleDetailsOpen ? 'rotate-180' : ''}><Icons.chevron size={14} /></span>
+          </button>
+        )}
+        {hasPriceLegend && (
+          <button
+            type="button"
+            aria-label="Indicator legend"
+            aria-expanded={priceLegendOpen}
+            title="Show or hide indicator readings and controls"
+            data-tv-ui
+            onClick={() => {
+              const next = !priceLegendOpen;
+              setPriceLegendOpen(next);
+              save(paneKey(PRICE_LEGEND_KEY, pane), next);
+            }}
+            className="pointer-events-auto flex items-center gap-0.5 rounded px-1 text-[11px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white"
+          >
+            Legend
+            <span aria-hidden="true" className={priceLegendOpen ? 'rotate-180' : ''}><Icons.chevron size={14} /></span>
+          </button>
+        )}
       </div>
+      {bar && candleDetailsOpen && (
+        <dl id={candleDetailsId} className="flex flex-wrap gap-x-3 text-[12px] tabular-nums text-[#d1d4dc]">
+          <div className="flex gap-1">
+            <dt className="text-[#b2b5be]">Open</dt>
+            <dd>{bar.open.toFixed(decimals)}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt className="text-[#b2b5be]">High</dt>
+            <dd>{bar.high.toFixed(decimals)}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt className="text-[#b2b5be]">Low</dt>
+            <dd>{bar.low.toFixed(decimals)}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt className="text-[#b2b5be]">Change</dt>
+            <dd className={changeColor}>{changeText}</dd>
+          </div>
+        </dl>
+      )}
       {/* TradingView: the Sell / Buy ticket sits on its own row under the title, never over the OHLC. */}
       {paperOpen && prefs.showButtons ? (
         <PaperTicket
@@ -4692,8 +4752,8 @@ export function TvChart({
           onDialog={() => setOrderDlg({ side: 'buy', type: 'market' })}
         />
       ) : null}
-      {maxPane == null ? computed.filter((c) => c.pane === 0).map(legendRow) : null}
-      {maxPane == null ? panelLegendRows : null}
+      {hasPriceLegend && priceLegendOpen && priceIndicators.map(legendRow)}
+      {hasPriceLegend && priceLegendOpen && panelLegendRows}
     </div>
   );
 
@@ -4806,7 +4866,72 @@ export function TvChart({
   // Two accounts: the live one persists; the replay one is a sandbox that starts fresh with every replay.
   const [paperOpen, setPaperOpen] = useState(false);
   const [testerOpen, setTesterOpen] = useState(false);
-  useEffect(() => setTesterOpen(load<boolean>('tv:testerOpen', false)), []);
+  const [testerTab, setTesterTab] = useState<StrategyTesterTab>('overview');
+  const [arPanelOpen, setArPanelOpen] = useState(true);
+  const tradeReviewAvailable = !compact && !!arState && !!(arStructCfg || arEnvCfg || arFibCfg || arAvrCfg || arStratCfg);
+  const liveGamma = !compact && gexShown && gexCfg?.gexPanel !== false && gexRes?.all ? gexRes : null;
+  const activeUtility = utilityPanel === 'gamma' && !liveGamma ? null : utilityPanel;
+  const reviewVisible = tradeReviewAvailable && arPanelOpen && activeUtility == null;
+  useEffect(() => {
+    setTesterOpen(load<boolean>('tv:testerDrawerOpen', false));
+    setArPanelOpen(load<number>('tv:arPanelOpen', 1) !== 0);
+  }, []);
+  const showTester = (open: boolean) => {
+    setTesterOpen(open);
+    save('tv:testerDrawerOpen', open);
+    if (!open) {
+      setTesterTab('overview');
+      setArFocus(null);
+    }
+  };
+  const showArPanel = (open: boolean) => {
+    if (open) showUtilityPanel(null);
+    setArPanelOpen(open);
+    save('tv:arPanelOpen', open ? 1 : 0);
+  };
+
+  const tradeMoney = useCallback((trade: ArTrade) => {
+    if (trade.exit == null) return null;
+    const spec = contractSpec(testerCosts, testerContract);
+    const perPoint = spec.pointValue * testerCosts.contracts;
+    const charges = roundTripCost(testerCosts, trade.dir, trade.entry, trade.exit, testerContract);
+    const gross = (trade.points ?? 0) * perPoint;
+    const qty = spec.ins.id === 'NSEFUT' || spec.ins.id === 'custom' ? perPoint : testerCosts.contracts;
+    const currencyCode = spec.ins.id === 'custom' ? meta?.currency : spec.ins.currency;
+    const currency = currencyCode === 'INR' ? '₹' : currencyCode === 'USD' ? '$' : '';
+    return { qty, perPoint, currency, invested: trade.entry * perPoint, gross, charges, net: gross - charges.total, chargesPts: perPoint > 0 ? charges.total / perPoint : 0 };
+  }, [testerCosts, testerContract, meta?.currency]);
+
+  const tradeGamma = (trade: ArTrade) => {
+    const candle = bars[trade.confirmIndex];
+    if (!candle) return null;
+    const close = candle.time + tf.secs;
+    return trade.gamma
+      ? {
+          symbol, close, asOf: trade.gamma.asOf, scope: trade.gamma.scope, fresh: trade.gamma.fresh,
+          tradeLevels: [trade.gamma.at, trade.gamma.level].filter((name): name is string => name != null),
+        }
+      : { symbol, close, asOf: 0, scope: 'nearest' as const, fresh: false, none: true };
+  };
+  const showArTradeGamma = (trade: ArTrade) => {
+    pendingTradeRef.current = null;
+    setTradeFocus(null);
+    setArReview(null);
+    const next = tradeGamma(trade);
+    setArGammaPin((cur) =>
+      next && cur?.symbol === next.symbol && cur.close === next.close && cur.asOf === next.asOf ? null : next,
+    );
+  };
+  const reviewArTrade = (trade: ArTrade) => {
+    const entryTime = bars[trade.entryIndex]?.time;
+    if (entryTime == null) return;
+    pendingTradeRef.current = null;
+    setTradeFocus(null);
+    setArReview({ symbol, tfId, entryTime, dir: trade.dir });
+    if (!compact) showArPanel(true);
+    setArGammaPin(tradeGamma(trade));
+    goToBar(trade.entryIndex);
+  };
   const [brokerOpen, setBrokerOpen] = useState(false);
   const [brokerSel, setBrokerSel] = useState<string | null>(null);
   const [tradeOpen, setTradeOpen] = useState(false);
@@ -5064,6 +5189,25 @@ export function TvChart({
   const canUndo = histTick >= 0 && history.current.past.length > 0;
   const canRedo = histTick >= 0 && history.current.future.length > 0;
 
+  const paperTrade = pastTradeShown ? tradeFocus : null;
+  const reviewGamma = tradeGammaPinned ? arGammaPin : null;
+  const gammaTime = reviewGamma && !reviewGamma.none
+    ? new Date(wallClock(reviewGamma.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')
+    : null;
+  const gammaLabel = reviewGamma && arGammaPinSnap && gammaTime
+    ? `Gamma snapshot ${gammaTime}${reviewGamma.fresh ? '' : ' · stale'}`
+    : 'No historical gamma levels';
+  const gammaAge = reviewGamma && gammaTime
+    ? Math.max(0, Math.round((reviewGamma.close - reviewGamma.asOf) / 60))
+    : null;
+  const gammaDetail = gammaAge == null
+    ? 'No historical gamma levels are shown during this review.'
+    : `${gammaLabel} · ${gammaAge >= 120 ? `${Math.round(gammaAge / 60)} h` : `${gammaAge} min`} before the trade ${paperTrade ? 'entry' : 'confirmation'}${reviewGamma?.scope === 'nearest' ? ' · nearest expiry' : ''}`;
+  const reviewedEntry = selectedArTrade ? bars[selectedArTrade.entryIndex]?.time : undefined;
+  const reviewLabel = paperTrade?.label ?? (reviewedEntry == null
+    ? 'Trade gamma'
+    : `AR trade · ${new Date(wallClock(reviewedEntry, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}`);
+
   return (
     <div
       ref={rootRef}
@@ -5083,27 +5227,21 @@ export function TvChart({
       {chrome(
         embed?.topSlot,
         <TopBar
-          extra={
-            <>
-              {layoutSlot}
-              <BigTradesControl
-                ui={btUi}
-                onChange={(patch) =>
-                  setBtUi((u) => {
-                    const next = { ...u, ...patch };
-                    save('tv:bigTrades', next);
-                    return next;
-                  })
-                }
-                loaded={btTape.trades.length}
-                shown={btBubbles.length}
-                estimated={btEstimated}
-                minuteBars={subBars.length}
-                coverage={btTape.coverage}
-                days={btTape.days}
-              />
-            </>
-          }
+          layoutControl={layoutSlot}
+          bigTrades={{
+            ui: btUi,
+            onChange: (patch) => setBtUi((ui) => {
+              const next = { ...ui, ...patch };
+              save('tv:bigTrades', next);
+              return next;
+            }),
+            loaded: btTape.trades.length,
+            shown: btBubbles.length,
+            estimated: btEstimated,
+            minuteBars: subBars.length,
+            coverage: btTape.coverage,
+            days: btTape.days,
+          }}
           symbol={symbol.replace(/\.(NS|BO)$|=[FX]$/, '')}
           onOpenSearch={() => setShowSearch('chart')}
           tfId={tfId}
@@ -5112,7 +5250,22 @@ export function TvChart({
           onChartType={setChartType}
           onIndicators={() => setShowIndicators(true)}
           news={newsOn}
+          newsUnavailableReason={news?.symbol === symbol && !news.res.supported ? news.res.reason : undefined}
           onNews={() => setNewsOn((v) => !v)}
+          gammaAxisLabels={gexShown || arGammaPinSnap ? {
+            all: allGammaAxisLabels,
+            onToggle: () => {
+              const next = !allGammaAxisLabels;
+              setAllGammaAxisLabels(next);
+              save(paneKey(GAMMA_AXIS_LABELS_KEY, pane), next);
+            },
+          } : undefined}
+          gammaHistogram={gexShown && gexCfg && gexRes?.all ? {
+            mode: histogramMode,
+            onChange: (mode) => setIndicators((list) => list.map((indicator) =>
+              indicator.id === gexCfg.id ? { ...indicator, gexProfile: mode } : indicator,
+            )),
+          } : undefined}
           sessions={sessionsOn}
           onSessions={() => setSessionsOn((v) => !v)}
           replay={replayActive || replayPick}
@@ -5136,8 +5289,8 @@ export function TvChart({
           onFullscreen={fullscreen}
           trade={tradeOpen || brokerOpen}
           onTrade={() => setTradeOpen(true)}
-          watchlistOpen={watchOpen}
-          onWatchlist={() => setWatchOpen((v) => !v)}
+          watchlistOpen={compactWatchOpen}
+          onWatchlist={() => setCompactWatchOpen((open) => !open)}
         />,
       )}
       <div className="flex min-h-0 flex-1">
@@ -5170,6 +5323,26 @@ export function TvChart({
           />,
         )}
         <div className="flex min-w-0 flex-1 flex-col">
+          {(paperTrade || reviewGamma) && (
+            <div data-tv-ui className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[#2a2e39] px-2.5 py-1 text-[11px]">
+              <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <span className="font-semibold text-[#d1d4dc]">{reviewLabel}</span>
+                {paperTrade?.pnl != null && (
+                  <span className="tabular-nums" style={{ color: paperTrade.pnl >= 0 ? UP : DOWN }}>
+                    {paperTrade.pnl >= 0 ? '+' : '−'}{Math.abs(paperTrade.pnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </span>
+                )}
+                <span className="text-[#9598a1]" title={gammaDetail}>{gammaLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={paperTrade ? () => goLiveRef.current() : () => setArGammaPin(null)}
+                className="shrink-0 rounded border border-[#363a45] px-1.5 py-0.5 text-[#d1d4dc] hover:bg-[#2a2e39]"
+              >
+                {paperTrade ? 'Go live' : 'Today’s gamma'}
+              </button>
+            </div>
+          )}
           <div
             ref={wrapRef}
             className={`relative min-h-0 flex-1 ${tool !== 'cursor' || replayPick ? 'tv-tool' : ''}`}
@@ -5219,6 +5392,16 @@ export function TvChart({
             ) : null}
             {priceLegend()}
             {portals}
+            {visibleHistogramMode === 'compact' && paneEls[0] && gexPrimRef.current &&
+              createPortal(
+                <GexHistogramProbe
+                  key={symbol}
+                  primitive={gexPrimRef.current}
+                  currency={gexRes?.currency ?? 'INR'}
+                  axisWidth={histogramAxisWidth}
+                />,
+                paneEls[0],
+              )}
             {/* the on-chart "+" / right-click menu works whether or not the paper panel is open */}
             <>
               {prefs.showPositions && !replayActive ? (
@@ -5361,66 +5544,6 @@ export function TvChart({
                 </div>
               ) : null}
             </>
-            {pastTradeShown && tradeFocus ? (
-              <div
-                data-tv-ui
-                role="status"
-                className="absolute left-1/2 top-2 z-20 flex max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-md border border-[#ffb74d]/60 bg-[#2a2215] py-1 pl-2 pr-1 text-[12px] text-[#e0e3eb] shadow-lg"
-                title={
-                  arGammaPin?.snap
-                    ? `Gamma levels as read ${new Date(wallClock(arGammaPin.snap.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}${arGammaPin.fresh ? '' : ' (older than the strategy’s freshness limit)'}. Today’s gamma levels are hidden until you go live.`
-                    : 'No gamma snapshot was recorded before this trade. Today’s gamma levels are hidden until you go live.'
-                }
-              >
-                <span className="shrink-0 rounded bg-[#ffb74d] px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-[#1e1a10]">Past trade</span>
-                <span className="truncate">
-                  {tradeFocus.label}
-                  {tradeFocus.pnl != null ? (
-                    <span style={{ color: tradeFocus.pnl >= 0 ? UP : DOWN }}>
-                      {' '}
-                      · {tradeFocus.pnl >= 0 ? '+' : '−'}
-                      {Math.abs(tradeFocus.pnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                    </span>
-                  ) : null}
-                  <span className="text-[#b2b5be]">
-                    {arGammaPin?.snap
-                      ? ` · γ as at ${new Date(wallClock(arGammaPin.snap.asOf, displayTz) * 1000).toISOString().slice(11, 16)}${arGammaPin.fresh ? '' : ' (stale)'}`
-                      : ' · no γ snapshot'}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => goLiveRef.current()}
-                  title="Back to now on every open chart, with today's gamma levels"
-                  className="ml-1 flex shrink-0 items-center gap-1 rounded bg-[#2962ff] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#1e53e5]"
-                >
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#f23645]" />
-                  Go live
-                </button>
-              </div>
-            ) : null}
-            {!pastTradeShown && tradeGammaPinned && arGammaPin ? (
-              <div
-                data-tv-ui
-                role="status"
-                className="absolute left-1/2 top-2 z-20 flex max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-md border border-[#ffb74d]/60 bg-[#2a2215] py-1 pl-2 pr-1 text-[12px] text-[#e0e3eb] shadow-lg"
-                title="Today's gamma levels are hidden while a clicked AR trade's gamma is shown (its levels may be outside the visible prices). Click the trade again, or the button, to bring today's back."
-              >
-                <span className="shrink-0 rounded bg-[#ffb74d] px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-[#1e1a10]">Trade γ</span>
-                <span className="truncate text-[#b2b5be]">
-                  {arGammaPin.none
-                    ? 'no gamma snapshot covers that trade'
-                    : `levels as read ${new Date(wallClock(arGammaPin.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}${arGammaPin.fresh ? '' : ' (stale)'}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setArGammaPin(null)}
-                  className="ml-1 shrink-0 rounded bg-[#2962ff] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#1e53e5]"
-                >
-                  Today&apos;s γ
-                </button>
-              </div>
-            ) : null}
             {status === 'loading' ? (
               <div className="pointer-events-none absolute right-16 top-2 z-10 rounded bg-[#1e222d] px-2 py-1 text-xs text-[#b2b5be]">
                 Loading {symbol}…
@@ -5447,45 +5570,28 @@ export function TvChart({
                 No data for {symbol} on {tf.label}.
               </div>
             ) : null}
-            {fp.on && bars.length && (footprintCoverage < 1 || tickFpStats.n > 0) && !fpNoteClosed ? (
-              <div
-                // above the footprint's Delta / Volume strip when it is on
-                className={`absolute ${fp.showDelta ? 'bottom-[72px]' : 'bottom-3'} left-3 z-10 flex max-w-sm items-start gap-2 rounded bg-[#1e222d]/90 py-1.5 pl-3 pr-1.5 text-[11px] text-[#b2b5be]`}
-                data-tv-ui
-              >
-                <span>
-                  {tickFpStats.n > 0 ? (
-                    <>
-                      <span className="text-[#5b8def]">
-                        {tickFpStats.n} candle{tickFpStats.n === 1 ? '' : 's'} from recorded ticks
-                      </span>{' '}
-                      (blue box): volume exact per ~1 s, buyer/seller from the bid/ask for{' '}
-                      {Math.round(tickFpStats.quoteShare * 100)}% and from price direction for the rest.
-                      The others are estimated from{' '}
-                    </>
-                  ) : (
-                    'Footprint is estimated from '
-                  )}
-                  1-minute bars, which only reach back ~
-                  {subBars.length
-                    ? Math.max(1, Math.round((Date.now() / 1000 - subBars[0]!.time) / 86400))
-                    : 7}{' '}
-                  days
-                  {tf.source !== '1m' && !subBars.length
-                    ? ' — loading…'
-                    : ` (${Math.round(footprintCoverage * 100)}% of candles covered)`}
-                  . Zoom in on a recent candle to read the rows.
-                </span>
-                <button
-                  type="button"
-                  title="Dismiss"
-                  onClick={() => setFpNoteClosed(true)}
-                  className="shrink-0 text-[#787b86] hover:text-white"
-                >
-                  <Icons.close size={14} />
-                </button>
+            {fp.on && bars.length > 0 && (
+              <div className="absolute right-[76px] top-12 z-10">
+                <FootprintCoverage {...footprintCoverage} />
               </div>
-            ) : null}
+            )}
+            {btUi.on && bigTradeTip && (
+              <div
+                className="pointer-events-none absolute z-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[11px] tabular-nums text-[#d1d4dc] shadow"
+                style={{
+                  left: Math.max(4, Math.min(bigTradeTip.x + 10, (wrapRef.current?.clientWidth ?? 200) - 168)),
+                  top: bigTradeTip.y > 45 ? bigTradeTip.y - 30 : bigTradeTip.y + 10,
+                }}
+              >
+                <div>{bigTradeTip.quantity.toLocaleString('en-IN')} volume{bigTradeTip.count > 1 ? ` · ${bigTradeTip.count} marks` : ''}</div>
+                {bigTradeTip.buyQuantity > 0 && (
+                  <div>{btEstimated ? 'Up' : 'Buy'} {bigTradeTip.buyQuantity.toLocaleString('en-IN')}</div>
+                )}
+                {bigTradeTip.quantity > bigTradeTip.buyQuantity && (
+                  <div>{btEstimated ? 'Down' : 'Sell'} {(bigTradeTip.quantity - bigTradeTip.buyQuantity).toLocaleString('en-IN')}</div>
+                )}
+              </div>
+            )}
             {(() => {
               const d =
                 deltaTip != null ? divergences.find((v) => v.chartIndex === deltaTip) : undefined;
@@ -5622,23 +5728,6 @@ export function TvChart({
                 </div>
               );
             })()}
-            {newsOn && news && news.symbol === symbol && !news.res.supported && !newsNoticeHidden ? (
-              <div
-                className="absolute bottom-12 right-2 z-10 flex max-w-[calc(100%-16px)] items-start gap-2 rounded bg-[#1e222d]/90 py-1.5 pl-3 pr-1.5 text-[11px] text-[#b2b5be] md:right-20 md:max-w-xs"
-                data-tv-ui
-              >
-                <span>News unavailable: {news.res.reason}</span>
-                <button
-                  type="button"
-                  aria-label="Dismiss"
-                  title="Dismiss"
-                  onClick={dismissNewsNotice}
-                  className="shrink-0 rounded p-0.5 text-[#787b86] hover:bg-[#2a2e39] hover:text-white"
-                >
-                  <Icons.close size={12} />
-                </button>
-              </div>
-            ) : null}
             {replayActive || replayPick ? (
               <ReplayBar
                 picking={replayPick}
@@ -5802,12 +5891,17 @@ export function TvChart({
                   onShow={() =>
                     setIndicators((list) => list.map((i) => (i.type === 'arstrat' ? { ...i, hidden: false } : i)))
                   }
-                  onGoTo={goToBar}
-                  onFocusTrade={setArFocus}
-                  onClose={() => {
-                    setTesterOpen(false);
-                    save('tv:testerOpen', false);
+                  tab={testerTab}
+                  onTab={(tab) => {
+                    setTesterTab(tab);
+                    if (tab !== 'trades') setArFocus(null);
                   }}
+                  selectedTradeId={selectedArTrade?.id}
+                  onSelectTrade={reviewArTrade}
+                  onFocusTrade={setArFocus}
+                  costs={testerCosts}
+                  onCosts={updateTesterCosts}
+                  onClose={() => showTester(false)}
                 />
               ) : null}
               {paperOpen ? (
@@ -5852,11 +5946,7 @@ export function TvChart({
                 symbol={symbol}
                 paperOpen={paperOpen}
                 testerOpen={testerOpen}
-                onTester={() => {
-                  const next = !testerOpen;
-                  setTesterOpen(next);
-                  save('tv:testerOpen', next);
-                }}
+                onTester={() => showTester(!testerOpen)}
                 onPaper={() => {
                   const next = !paperOpen;
                   setPaperOpen(next);
@@ -5865,22 +5955,17 @@ export function TvChart({
                 onRange={(r) => rangeTo(r)}
                 lastBarEnd={bars.length ? bars[bars.length - 1]!.time + tf.secs : null}
                 updatedAt={updatedAt}
+                loadStatus={status}
+                intervalSecs={tf.secs}
+                refreshIntervalMs={refreshIntervalMs}
                 live={replayEnd == null}
                 timeZone={displayTz}
                 exchangeTz={timeZone}
                 tzSetting={displayTzSetting}
                 onTz={setDisplayTz}
-                percent={percent}
-                log={log}
+                priceScale={priceScale}
+                onPriceScale={setPriceScale}
                 auto={autoScale}
-                onPercent={() => {
-                  setPercent((v) => !v);
-                  setLog(false);
-                }}
-                onLog={() => {
-                  setLog((v) => !v);
-                  setPercent(false);
-                }}
                 onAuto={() => {
                   chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
                   setAutoScale(true);
@@ -5892,271 +5977,211 @@ export function TvChart({
         {chrome(
           embed?.railSlot,
           <>
-            {!compact && gexShown && gexCfg?.gexPanel !== false && gexRes ? (
-              <GexPanel res={gexRes} price={bars[bars.length - 1]?.close} symbol={symbol} />
-            ) : null}
-            {!compact && arState && (arStructCfg || arEnvCfg || arFibCfg || arAvrCfg || arStratCfg) ? (
-              <ArPanel
-                state={arState}
+            {liveGamma && activeUtility === 'gamma' && (
+              <GexPanel
+                res={liveGamma}
                 price={bars[bars.length - 1]?.close}
-                decimals={decimals}
-                hoverIndex={hoverIdx != null && hoverIdx >= 0 && hoverIdx < bars.length ? hoverIdx : null}
-                times={wall as number[]}
-                displayTz={displayTz}
-                onFocusTrade={setArFocus}
-                onGoTo={goToBar}
-                chartSecs={tf.secs}
-                tradeMoney={(t) => {
-                  if (t.exit == null) return null;
-                  // the Strategy Tester's cost settings for this symbol, so the box agrees with its net
-                  const costs = loadCosts(symbol);
-                  const spec = contractSpec(costs, testerContract);
-                  const perPoint = spec.pointValue * costs.contracts;
-                  const charges = roundTripCost(costs, t.dir, t.entry, t.exit, testerContract);
-                  const gross = (t.points ?? 0) * perPoint;
-                  const qty = spec.ins.id === 'NSEFUT' || spec.ins.id === 'custom' ? perPoint : costs.contracts;
-                  const currency = spec.ins.currency === 'INR' ? '₹' : spec.ins.currency === 'USD' ? '$' : '';
-                  return { qty, perPoint, currency, invested: t.entry * perPoint, gross, charges, net: gross - charges.total, chargesPts: perPoint > 0 ? charges.total / perPoint : 0 };
-                }}
-                onTradeGamma={(t) =>
-                  setArGammaPin((cur) => {
-                    const close = (bars[t.confirmIndex]?.time ?? 0) + tf.secs;
-                    // the same trade clicked again: back to today's gamma levels
-                    if (cur && cur.symbol === symbol && cur.close === close && cur.asOf === (t.gamma?.asOf ?? 0)) return null;
-                    return t.gamma
-                      ? { symbol, asOf: t.gamma.asOf, scope: t.gamma.scope, fresh: t.gamma.fresh, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs }
-                      : // no snapshot covered that trade: still hide today's levels (23 Nov: a 1 Dec level read as resistance)
-                        { symbol, asOf: 0, scope: 'nearest', fresh: false, close: (bars[t.confirmIndex]?.time ?? 0) + tf.secs, none: true };
+                symbol={symbol}
+                onClose={() => showUtilityPanel(null)}
+              />
+            )}
+            {tradeReviewAvailable && arState && (
+              <div className={reviewVisible ? 'flex min-h-0 shrink-0' : 'hidden'}>
+                <ArPanel
+                  key={`${symbol}|${tfId}`}
+                  state={arState}
+                  price={bars[bars.length - 1]?.close}
+                  decimals={decimals}
+                  hoverIndex={hoverIdx != null && hoverIdx >= 0 && hoverIdx < bars.length ? hoverIdx : null}
+                  times={wall as number[]}
+                  displayTz={displayTz}
+                  visible={reviewVisible}
+                  onClose={() => showArPanel(false)}
+                  selectedTrade={selectedArTrade}
+                  onClearSelection={() => {
+                    setArReview(null);
+                    setArGammaPin(null);
+                  }}
+                  showTradeList={!testerOpen || testerTab !== 'trades'}
+                  onSelectTrade={reviewArTrade}
+                  onShowTester={(tab) => {
+                    showTester(true);
+                    setTesterTab(tab);
+                  }}
+                  onGoTo={goToBar}
+                  tradeMoney={tradeMoney}
+                  onTradeGamma={showArTradeGamma}
+                  minVolume={arStratCfg ? (arStratCfg.arStrat?.minVolume ?? AR_STRATEGY_DEFAULTS.minVolume) : null}
+                  onMinVolume={(n) => {
+                    markArSettingsEdited();
+                    setIndicators((list) =>
+                      list.map((i) => (i.type === 'arstrat' ? { ...i, arStrat: { ...i.arStrat, minVolume: n } } : i)),
+                    )
+                  }}
+                  auto={
+                    arStratCfg
+                      ? {
+                          ...arAutoStatusLine(arAuto.data, Date.now()),
+                          enabled: arAuto.data?.available ? arAuto.data.control.enabled : null,
+                          onToggle: (v) => {
+                            void arAuto.setEnabled(v);
+                          },
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            )}
+            {deltaOpen && !compact ? (
+              <DeltaPanel
+                symbol={meta?.symbol ?? symbol}
+                items={divergences}
+                chartTf={tf.label}
+                chartIs15m={tf.secs === 900}
+                hasData={deltaOk && (deltaSub.bars.length > 0 || deltaSub.bars5.length > 0)}
+                cfg={deltaCfg}
+                view={deltaView}
+                onView={(patch) =>
+                  setDeltaView((cur) => {
+                    const next = { ...cur, ...patch };
+                    save('tv:deltaView', next);
+                    return next;
                   })
                 }
-                gammaPin={
-                  arGammaPin?.none && arGammaPin.symbol === symbol
-                    ? {
-                        stale: true,
-                        text: 'No gamma snapshot covers that trade (none recorded then): today’s gamma levels are hidden, as they did not exist that day',
-                        onClear: () => setArGammaPin(null),
-                      }
-                    : arGammaPin && arGammaPinSnap
-                    ? {
-                        stale: !arGammaPin.fresh,
-                        text: (() => {
-                          const read = wallClock(arGammaPin.asOf, displayTz);
-                          const d = new Date(read * 1000).toISOString();
-                          const age = Math.max(0, Math.round((arGammaPin.close - arGammaPin.asOf) / 60));
-                          return `Chart shows gamma read ${d.slice(5, 10)} ${d.slice(11, 16)} (${age >= 120 ? `${Math.round(age / 60)} h` : `${age} min`} before that trade’s confirmation${arGammaPin.fresh ? '' : ', older than 60 min'}${arGammaPin.scope === 'nearest' ? ', nearest expiry' : ''})`;
-                        })(),
-                        onClear: () => setArGammaPin(null),
-                      }
-                    : null
+                dataFrom={Number.isFinite(deltaFirst) ? deltaFirst : null}
+                dataTo={deltaLast > 0 ? deltaLast : null}
+                fineFrom={deltaOk ? (deltaSub.bars[0]?.time ?? null) : null}
+                onCfg={(patch) =>
+                  setDeltaCfg((cur) => {
+                    const next = { ...cur, ...patch };
+                    save('tv:deltaCfg', next);
+                    return next;
+                  })
                 }
-                minVolume={arStratCfg ? (arStratCfg.arStrat?.minVolume ?? AR_STRATEGY_DEFAULTS.minVolume) : null}
-                onMinVolume={(n) => {
-                  markArSettingsEdited();
-                  setIndicators((list) =>
-                    list.map((i) => (i.type === 'arstrat' ? { ...i, arStrat: { ...i.arStrat, minVolume: n } } : i)),
-                  )
+                marksOn={deltaMarks}
+                onMarks={(on) => {
+                  setDeltaMarks(on);
+                  save('tv:deltaMarks', on);
                 }}
-                auto={
-                  arStratCfg
-                    ? {
-                        ...arAutoStatusLine(arAuto.data, Date.now()),
-                        enabled: arAuto.data?.available ? arAuto.data.control.enabled : null,
-                        onToggle: (v) => {
-                          void arAuto.setEnabled(v);
-                        },
-                      }
-                    : undefined
-                }
+                intraday={tf.intraday}
+                timeZone={timeZone}
+                active={deltaPick}
+                onJump={jumpToBar}
               />
             ) : null}
-            <div className={compact ? 'contents' : 'flex min-h-0 shrink-0 flex-col'}>
-              <div className={compact ? 'contents' : 'flex min-h-0 flex-1'}>
-                {deltaOpen && !compact ? (
-                  <DeltaPanel
-                    symbol={meta?.symbol ?? symbol}
-                    items={divergences}
-                    chartTf={tf.label}
-                    chartIs15m={tf.secs === 900}
-                    hasData={deltaOk && (deltaSub.bars.length > 0 || deltaSub.bars5.length > 0)}
-                    cfg={deltaCfg}
-                    view={deltaView}
-                    onView={(patch) =>
-                      setDeltaView((cur) => {
-                        const next = { ...cur, ...patch };
-                        save('tv:deltaView', next);
-                        return next;
-                      })
-                    }
-                    dataFrom={Number.isFinite(deltaFirst) ? deltaFirst : null}
-                    dataTo={deltaLast > 0 ? deltaLast : null}
-                    fineFrom={deltaOk ? (deltaSub.bars[0]?.time ?? null) : null}
-                    onCfg={(patch) =>
-                      setDeltaCfg((cur) => {
-                        const next = { ...cur, ...patch };
-                        save('tv:deltaCfg', next);
-                        return next;
-                      })
-                    }
-                    marksOn={deltaMarks}
-                    onMarks={(on) => {
-                      setDeltaMarks(on);
-                      save('tv:deltaMarks', on);
-                    }}
-                    intraday={tf.intraday}
-                    timeZone={timeZone}
-                    active={deltaPick}
-                    onJump={jumpToBar}
-                  />
-                ) : null}
-                {cvdOpen && !deltaOpen && !screenerOpen && !compact ? (
-                  <CvdPanel
-                    symbol={meta?.symbol ?? symbol}
-                    items={cvdItems}
-                    enabled={computed.some(
-                      (c) => c.cfg.type === 'cvd' && (c.cfg.divMode ?? 'regular') !== 'off',
-                    )}
-                    missing={
-                      !indicators.some((i) => i.type === 'cvd')
-                        ? 'indicator'
-                        : indicators.every((i) => i.type !== 'cvd' || i.divMode === 'off')
-                          ? 'off'
-                          : null
-                    }
-                    onAddIndicator={() =>
-                      setIndicators((list) => [...list, makeIndicator('cvd', list)])
-                    }
-                    filter={cvdFilter}
-                    onFilter={(f) => {
-                      setCvdFilter(f);
-                      save('tv:cvdFilter', f);
-                    }}
-                    showFailed={cvdShowFailed}
-                    onShowFailed={(on) => {
-                      setCvdShowFailed(on);
-                      save('tv:cvdShowFailed', on);
-                    }}
-                    intraday={tf.intraday}
-                    timeZone={timeZone}
-                    active={cvdPick}
-                    onJump={jumpToCvd}
-                  />
-                ) : null}
-                {fvgOpen && !screenerOpen && !compact ? (
-                  <FvgPanel
-                    symbol={meta?.symbol ?? symbol}
-                    items={fvgShown}
-                    detected={fvgAll.length}
-                    cfg={fvgCfg}
-                    onCfg={(patch) =>
-                      setFvgCfg((cur) => {
-                        const next = { ...cur, ...patch };
-                        save('tv:fvgCfg', next);
-                        return next;
-                      })
-                    }
-                    view={fvgView}
-                    onView={(patch) =>
-                      setFvgView((cur) => {
-                        const next = { ...cur, ...patch };
-                        save('tv:fvgView', next);
-                        return next;
-                      })
-                    }
-                    marksOn={fvgMarks}
-                    onMarks={(on) => {
-                      setFvgMarks(on);
-                      save('tv:fvgMarks', on);
-                    }}
-                    intraday={tf.intraday}
-                    timeZone={timeZone}
-                    active={fvgPick}
-                    onJump={jumpToFvg}
-                  />
-                ) : null}
-                {pocOpen && !compact ? (
-                  <PocScannerPanel
-                    active={symbol}
-                    onOpen={(row, trade) => {
-                      pocJumped.current = null;
-                      pocOpenedAt.current = Date.now();
-                      setPocPick(row);
-                      setPocTrade(trade ?? null);
-                      setSymbol(row.symbol);
-                      // the zone is built from 5-minute bars: on a daily chart it would be one candle wide
-                      if (!tf.intraday || tf.secs > 900) setTfId('5m');
-                    }}
-                  />
-                ) : null}
-                {screenerOpen && !compact ? (
-                  <ScreenerPanel
-                    mode="side"
-                    activeSymbol={symbol}
-                    onOpenSymbol={(row) => setSymbol(row.symbol)}
-                    onAddWatch={(row) => setPendingWatch({ symbol: row.symbol, name: row.name })}
-                    onClose={() => {
-                      setScreenerOpen(false);
-                      save('tv:screenerOpen', false);
-                    }}
-                  />
-                ) : null}
-                {watchOpen &&
-                !screenerOpen &&
-                !(pocOpen && !compact) &&
-                !(deltaOpen && !compact) &&
-                !(cvdOpen && !compact) &&
-                !(fvgOpen && !compact) ? (
-                  <WatchlistPanel
-                    active={symbol}
-                    overlay={compact}
-                    onClose={() => setWatchOpen(false)}
-                    onSelect={(sym) => {
-                      setSymbol(sym);
-                      if (compact) setWatchOpen(false);
-                    }}
-                    onAdd={() => setShowSearch('watchlist')}
-                    pending={pendingWatch}
-                    onPendingHandled={clearPendingWatch}
-                  />
-                ) : null}
-              </div>
-              {notesOpen && !compact ? (
-                <NotesPanel
-                  symbol={meta?.symbol ?? symbol}
-                  onClose={() => {
-                    setNotesOpen(false);
-                    save('tv:notesOpen', false);
-                  }}
-                />
-              ) : null}
-            </div>
-            {compact ? null : (
-              <RightRail
-                screenerOpen={screenerOpen}
-                onScreener={() => {
-                  const next = !screenerOpen;
-                  setScreenerOpen(next);
-                  save('tv:screenerOpen', next);
-                  if (next) {
-                    closePoc();
-                    setDeltaOpen(false);
-                    save('tv:deltaOpen', false);
-                    setCvdOpen(false);
-                    save('tv:cvdOpen', false);
-                    setFvgOpen(false);
-                    save('tv:fvgOpen', false);
-                  }
-                }}
-                watchlistOpen={
-                  watchOpen && !deltaOpen && !cvdOpen && !fvgOpen && !screenerOpen && !pocOpen
+            {cvdOpen && !compact ? (
+              <CvdPanel
+                symbol={meta?.symbol ?? symbol}
+                items={cvdItems}
+                enabled={computed.some(
+                  (c) => c.cfg.type === 'cvd' && (c.cfg.divMode ?? 'regular') !== 'off',
+                )}
+                missing={
+                  !indicators.some((i) => i.type === 'cvd')
+                    ? 'indicator'
+                    : indicators.every((i) => i.type !== 'cvd' || i.divMode === 'off')
+                      ? 'off'
+                      : null
                 }
-                fvgOpen={fvgOpen && !screenerOpen}
-                deltaOpen={deltaOpen && !screenerOpen}
-                cvdOpen={cvdOpen && !deltaOpen && !screenerOpen}
-                notesOpen={notesOpen}
-                onNotes={() => {
-                  const next = !notesOpen;
-                  setNotesOpen(next);
-                  save('tv:notesOpen', next);
+                onAddIndicator={() =>
+                  setIndicators((list) => [...list, makeIndicator('cvd', list)])
+                }
+                filter={cvdFilter}
+                onFilter={(f) => {
+                  setCvdFilter(f);
+                  save('tv:cvdFilter', f);
+                }}
+                showFailed={cvdShowFailed}
+                onShowFailed={(on) => {
+                  setCvdShowFailed(on);
+                  save('tv:cvdShowFailed', on);
+                }}
+                intraday={tf.intraday}
+                timeZone={timeZone}
+                active={cvdPick}
+                onJump={jumpToCvd}
+              />
+            ) : null}
+            {fvgOpen && !compact ? (
+              <FvgPanel
+                symbol={meta?.symbol ?? symbol}
+                items={fvgShown}
+                detected={fvgAll.length}
+                cfg={fvgCfg}
+                onCfg={(patch) =>
+                  setFvgCfg((cur) => {
+                    const next = { ...cur, ...patch };
+                    save('tv:fvgCfg', next);
+                    return next;
+                  })
+                }
+                view={fvgView}
+                onView={(patch) =>
+                  setFvgView((cur) => {
+                    const next = { ...cur, ...patch };
+                    save('tv:fvgView', next);
+                    return next;
+                  })
+                }
+                marksOn={fvgMarks}
+                onMarks={(on) => {
+                  setFvgMarks(on);
+                  save('tv:fvgMarks', on);
+                }}
+                intraday={tf.intraday}
+                timeZone={timeZone}
+                active={fvgPick}
+                onJump={jumpToFvg}
+              />
+            ) : null}
+            {pocOpen && !compact ? (
+              <PocScannerPanel
+                active={symbol}
+                onOpen={(row, trade) => {
+                  pocJumped.current = null;
+                  pocOpenedAt.current = Date.now();
+                  setPocPick(row);
+                  setPocTrade(trade ?? null);
+                  setSymbol(row.symbol);
+                  // the zone is built from 5-minute bars: on a daily chart it would be one candle wide
+                  if (!tf.intraday || tf.secs > 900) setTfId('5m');
+                }}
+              />
+            ) : null}
+            {screenerOpen && !compact ? (
+              <ScreenerPanel
+                mode="side"
+                activeSymbol={symbol}
+                onOpenSymbol={(row) => setSymbol(row.symbol)}
+                onAddWatch={(row) => setPendingWatch({ symbol: row.symbol, name: row.name })}
+                onClose={() => showUtilityPanel(null)}
+              />
+            ) : null}
+            {watchOpen ? (
+              <WatchlistPanel
+                active={symbol}
+                overlay={compact}
+                onClose={() => compact ? setCompactWatchOpen(false) : showUtilityPanel(null)}
+                onSelect={(sym) => {
+                  setSymbol(sym);
+                  if (compact) setCompactWatchOpen(false);
+                }}
+                onAdd={() => setShowSearch('watchlist')}
+                pending={pendingWatch}
+                onPendingHandled={clearPendingWatch}
+              />
+            ) : null}
+            {utilityPanel === 'notes' && !compact && (
+              <NotesPanel symbol={meta?.symbol ?? symbol} onClose={() => showUtilityPanel(null)} />
+            )}
+            {!compact && (
+              <RightRail
+                panel={reviewVisible ? 'review' : activeUtility}
+                tradeReviewAvailable={tradeReviewAvailable}
+                gammaAvailable={liveGamma != null}
+                onPanel={(panel) => {
+                  if (panel === 'review') showArPanel(!reviewVisible);
+                  else toggleUtilityPanel(panel);
                 }}
                 hideDivs={hideDivs}
                 onHideDivs={() => {
@@ -6164,61 +6189,6 @@ export function TvChart({
                   setRevealed([]);
                   setHideDivs(next);
                   save('tv:hideDivs', next);
-                }}
-                onWatchlist={() => {
-                  const next = !(
-                    watchOpen &&
-                    !deltaOpen &&
-                    !cvdOpen &&
-                    !fvgOpen &&
-                    !screenerOpen &&
-                    !pocOpen
-                  );
-                  setWatchOpen(next);
-                  save('tv:watchOpen', next);
-                  if (next) {
-                    setScreenerOpen(false);
-                    save('tv:screenerOpen', false);
-                    closePoc();
-                    setDeltaOpen(false);
-                    save('tv:deltaOpen', false);
-                    setCvdOpen(false);
-                    save('tv:cvdOpen', false);
-                    setFvgOpen(false);
-                    save('tv:fvgOpen', false);
-                  }
-                }}
-                onDelta={toggleDelta}
-                onCvd={() => {
-                  const next = !(cvdOpen && !deltaOpen);
-                  setCvdOpen(next);
-                  save('tv:cvdOpen', next);
-                  if (next) {
-                    setScreenerOpen(false);
-                    save('tv:screenerOpen', false);
-                    closePoc();
-                    setDeltaOpen(false);
-                    save('tv:deltaOpen', false);
-                    setFvgOpen(false);
-                    save('tv:fvgOpen', false);
-                  }
-                }}
-                onFvg={toggleFvg}
-                pocOpen={pocOpen}
-                onPoc={() => {
-                  const next = !pocOpen;
-                  setPocOpen(next);
-                  save('tv:pocOpen', next);
-                  if (next) {
-                    setScreenerOpen(false);
-                    save('tv:screenerOpen', false);
-                    setDeltaOpen(false);
-                    save('tv:deltaOpen', false);
-                    setCvdOpen(false);
-                    save('tv:cvdOpen', false);
-                    setFvgOpen(false);
-                    save('tv:fvgOpen', false);
-                  }
                 }}
               />
             )}

@@ -7,6 +7,7 @@ import {
   type ArTrade,
   STEPS,
   arStrategyDefaults,
+  arSummary,
 } from '../../lib/tv/ar-strategy';
 import { usePanelHeight } from './panel-height';
 import type { IndicatorCfg } from '../../lib/tv/indicator-defs';
@@ -28,6 +29,7 @@ import {
   tradeResults,
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
+import { FooterPopover } from './footer-popover';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
 
 /**
@@ -61,12 +63,17 @@ interface Props {
   onCfg: (cfg: IndicatorCfg) => void;
   onAdd: () => void;
   onShow: () => void;
-  onGoTo: (index: number) => void;
+  tab: StrategyTesterTab;
+  onTab: (tab: StrategyTesterTab) => void;
+  selectedTradeId?: number;
+  onSelectTrade: (trade: ArTrade) => void;
   onFocusTrade: (id: number | null) => void;
+  costs: CostCfg;
+  onCosts: (costs: CostCfg) => void;
   onClose: () => void;
 }
 
-type Tab = 'overview' | 'trades' | 'compare' | 'costs';
+export type StrategyTesterTab = 'overview' | 'trades' | 'compare' | 'costs';
 
 const UP = '#089981';
 const DOWN = '#f23645';
@@ -74,7 +81,7 @@ const MUTED = '#787b86';
 const COSTS_KEY = 'tv:testerCosts';
 const tone = (x: number) => (x > 0 ? UP : x < 0 ? DOWN : '#d1d4dc');
 
-const th = 'sticky top-0 bg-[#131722] px-3 py-1.5 text-left text-[11px] font-medium text-[#787b86]';
+const th = 'sticky top-0 bg-[#131722] px-3 py-1.5 text-[11px] font-medium text-[#787b86]';
 const td = 'whitespace-nowrap px-3 py-1 text-[12px] tabular-nums text-[#d1d4dc]';
 
 const ymd = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1000).toISOString().slice(0, 10));
@@ -91,7 +98,7 @@ export function loadCosts(symbol: string): CostCfg {
     return fallback;
   }
 }
-function saveCosts(symbol: string, cfg: CostCfg) {
+export function saveCosts(symbol: string, cfg: CostCfg) {
   try {
     const all = JSON.parse(localStorage.getItem(COSTS_KEY) ?? '{}') as Record<string, CostCfg>;
     all[symbol] = cfg;
@@ -99,6 +106,12 @@ function saveCosts(symbol: string, cfg: CostCfg) {
   } catch {
     /* storage blocked: settings last for this visit only */
   }
+}
+
+export function formatTesterMoney(value: number, currency: string, signed = true) {
+  const abs = Math.abs(value);
+  const amount = abs.toLocaleString('en-US', { maximumFractionDigits: abs >= 1000 ? 0 : 2 });
+  return `${value < 0 ? '−' : signed && value > 0 ? '+' : ''}${currency}${amount}`;
 }
 
 /** Plain-word names of the strategy settings, for "what changed" in Compare. */
@@ -193,23 +206,17 @@ function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined,
 }
 
 export function StrategyTesterPanel(p: Props) {
-  const [tab, setTab] = useState<Tab>('overview');
+  const { tab, onTab } = p;
+  const [allTradeColumns, setAllTradeColumns] = useState(false);
   const panel = usePanelHeight({ key: 'tv:testerHeight', initial: 300, label: 'the strategy tester' });
-  const [costs, setCosts] = useState<CostCfg>(() => ({ ...COST_DEFAULTS, instrument: instrumentFor(p.symbol).id }));
-  useEffect(() => setCosts(loadCosts(p.symbol)), [p.symbol]);
-  const updateCosts = (patch: Partial<CostCfg>) => {
-    const next = { ...costs, ...patch };
-    setCosts(next);
-    saveCosts(p.symbol, next);
-  };
+  const { costs } = p;
+  const updateCosts = (patch: Partial<CostCfg>) => p.onCosts({ ...costs, ...patch });
   const ins = instrumentOf(costs);
   const money = useMemo(() => {
     const code = ins.id === 'custom' ? p.currency : ins.currency;
     const cur = code === 'USD' ? '$' : code === 'INR' ? '₹' : '';
     return (x: number, signed = true) => {
-      const abs = Math.abs(x);
-      const s = abs.toLocaleString('en-US', { maximumFractionDigits: abs >= 1000 ? 0 : 2, minimumFractionDigits: 0 });
-      return `${x < 0 ? '−' : signed && x > 0 ? '+' : ''}${cur}${s}`;
+      return formatTesterMoney(x, cur, signed);
     };
   }, [ins.id, ins.currency, p.currency]);
 
@@ -218,7 +225,10 @@ export function StrategyTesterPanel(p: Props) {
   const open = p.result?.trades.filter((t) => t.outcome === 'open') ?? [];
 
   // Compare: B starts as a copy of the chart's settings.
-  const [b, setB] = useState<Partial<ArStrategyCfg> | null>(null);
+  const [b, setB] = useState<Partial<ArStrategyCfg> | null>(() => tab === 'compare' ? { ...p.cfg?.arStrat } : null);
+  useEffect(() => {
+    if (tab === 'compare') setB((current) => current ?? { ...p.cfg?.arStrat });
+  }, [tab, p.cfg?.arStrat]);
   const { runVariant } = p;
   const bResult = useMemo(() => (tab === 'compare' && b ? runVariant(b) : null), [tab, b, runVariant]);
   const bResults = useMemo(() => (bResult ? tradeResults(bResult.trades, costs, p.contract) : []), [bResult, costs, p.contract]);
@@ -227,15 +237,33 @@ export function StrategyTesterPanel(p: Props) {
   const first = p.times[0];
   const last = p.times[p.times.length - 1];
   const sessions = useMemo(() => new Set(p.times.map((t) => Math.floor(t / 86400))).size, [p.times]);
+  const confirmations = useMemo(() => {
+    let ticks = 0;
+    let estimates = 0;
+    for (const trade of p.result?.trades ?? []) {
+      if (trade.flow?.source === 'ticks') ticks += 1;
+      if (trade.flow?.source === 'estimated') estimates += 1;
+    }
+    return { ticks, estimates };
+  }, [p.result]);
+  const unitsPerContract = contractSpec(costs, p.contract).pointValue;
+  const units = costs.contracts * unitsPerContract;
+  const positionSize = ins.id === 'custom'
+    ? `${units} unit${units === 1 ? '' : 's'}`
+    : ins.id === 'NSEFUT'
+      ? `${costs.contracts} lot${costs.contracts === 1 ? '' : 's'} of ${unitsPerContract}`
+      : `${ins.id} × ${costs.contracts}`;
+  const price = p.price ?? 0;
 
-  const tabBtn = (t: Tab, label: string, n?: number) => (
+  const tabBtn = (t: StrategyTesterTab, label: string, n?: number) => (
     <button
       type="button"
       onClick={() => {
-        setTab(t);
+        onTab(t);
         if (t === 'compare' && !b) setB({ ...p.cfg?.arStrat });
       }}
-      className={`px-3 py-2 text-[13px] font-medium ${
+      aria-pressed={tab === t}
+      className={`whitespace-nowrap px-2 py-2 text-[13px] font-medium sm:px-3 ${
         tab === t ? 'border-b-2 border-[#2962ff] text-white' : 'text-[#b2b5be] hover:text-white'
       }`}
     >
@@ -243,14 +271,18 @@ export function StrategyTesterPanel(p: Props) {
       {n ? <span className="ml-1 text-[#787b86]">{n}</span> : null}
     </button>
   );
-  const cell = (label: string, value: string, color?: string, title?: string) => (
-    <div className="flex flex-col px-3" title={title}>
-      <span className="text-[10px] uppercase tracking-wide text-[#787b86]">{label}</span>
-      <span className="text-[13px] font-semibold tabular-nums" style={{ color: color ?? '#d1d4dc' }}>
-        {value}
-      </span>
-    </div>
-  );
+  const metrics: { label: string; value: string; color?: string; title?: string }[] = [
+    { label: 'Net after costs', value: money(stats.net), color: tone(stats.net), title: `Before costs ${money(stats.gross)}` },
+    { label: 'Trades', value: String(stats.trades) },
+    { label: 'Win rate', value: stats.trades ? `${Math.round(stats.winRate * 100)}%` : '–' },
+    {
+      label: 'Median / trade',
+      value: stats.trades ? money(stats.medianNet) : '–',
+      color: tone(stats.medianNet),
+      title: `Average ${money(stats.avgNet)}`,
+    },
+    { label: 'Max drawdown', value: stats.trades ? money(-stats.maxDrawdown) : '–', color: stats.maxDrawdown ? DOWN : undefined },
+  ];
 
   const body = () => {
     if (!p.cfg)
@@ -282,12 +314,23 @@ export function StrategyTesterPanel(p: Props) {
           displayTz={p.displayTz}
           decimals={p.decimals}
           money={money}
-          onGoTo={p.onGoTo}
+          allColumns={allTradeColumns}
+          selectedTradeId={p.selectedTradeId}
+          onSelect={p.onSelectTrade}
           onFocus={p.onFocusTrade}
         />
       );
     if (tab === 'costs')
-      return <CostsForm costs={costs} onChange={updateCosts} contract={p.contract} price={p.price ?? 0} money={money} />;
+      return (
+        <CostsForm
+          costs={costs}
+          onChange={updateCosts}
+          contract={p.contract}
+          price={p.price ?? 0}
+          money={money}
+          gross={arSummary(p.result.trades)}
+        />
+      );
     if (tab === 'compare' && b)
       return (
         <Compare
@@ -318,65 +361,99 @@ export function StrategyTesterPanel(p: Props) {
       className="relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
       style={{ height: panel.height }}
       data-tv-ui
+      role="region"
+      aria-label="Strategy Tester"
     >
       {panel.handle}
-      <div className="scrollbar-none flex shrink-0 items-center overflow-x-auto border-b border-[#2a2e39] [&>*]:shrink-0">
-        <span className="px-3 text-[13px] font-semibold text-white">AR Strategy</span>
-        {tabBtn('overview', 'Overview')}
-        {tabBtn('trades', 'Trades', results.length + open.length)}
-        {tabBtn('compare', 'Compare')}
-        {tabBtn('costs', 'Costs')}
-        <div className="flex-1" />
-        {p.result ? (
+      <div className="flex shrink-0 items-center border-b border-[#2a2e39]">
+        <nav aria-label="Strategy Tester views" className="scrollbar-none flex min-w-0 flex-1 items-center overflow-x-auto [&>*]:shrink-0">
+          <span className="hidden whitespace-nowrap px-3 text-[13px] font-semibold text-white sm:inline">AR Strategy</span>
+          {tabBtn('overview', 'Overview')}
+          {tabBtn('trades', 'Trades', results.length + open.length)}
+          {tabBtn('compare', 'Compare')}
+          {tabBtn('costs', 'Costs')}
+        </nav>
+        {p.result && tab !== 'compare' ? (
           <>
-            {cell('Net after costs', money(stats.net), tone(stats.net), `Before costs ${money(stats.gross)}`)}
-            {cell('Trades', String(stats.trades))}
-            {cell('Win rate', stats.trades ? `${Math.round(stats.winRate * 100)}%` : '–')}
-            {cell(
-              'Median / trade',
-              stats.trades ? money(stats.medianNet) : '–',
-              tone(stats.medianNet),
-              `Average ${money(stats.avgNet)}`,
-            )}
-            {cell('Max drawdown', stats.trades ? money(-stats.maxDrawdown) : '–', stats.maxDrawdown ? DOWN : undefined)}
+            <dl className="hidden shrink-0 items-center lg:flex">
+              {metrics.map(({ label, value, color, title }) => (
+                <div key={label} className="flex flex-col px-3" title={title}>
+                  <dt className="text-[10px] uppercase tracking-wide text-[#787b86]">{label}</dt>
+                  <dd className="text-[13px] font-semibold tabular-nums" style={{ color: color ?? '#d1d4dc' }}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="shrink-0 lg:hidden">
+              <FooterPopover label="Summary" description="Summary of strategy results" maxWidth={230}>
+                <dl className="space-y-1 tabular-nums">
+                  {metrics.map(({ label, value, color, title }) => (
+                    <div key={label} className="flex justify-between gap-2" title={title}>
+                      <dt className="text-[#b2b5be]">{label}</dt>
+                      <dd className="font-medium" style={{ color }}>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </FooterPopover>
+            </div>
           </>
         ) : null}
         <button
           type="button"
-          aria-label="Close panel"
+          aria-label="Close Strategy Tester"
           onClick={p.onClose}
-          className="px-3 text-[16px] text-[#b2b5be] hover:text-white"
+          className="shrink-0 px-3 text-[16px] text-[#b2b5be] hover:text-white"
         >
           ×
         </button>
       </div>
-      {p.result ? (
-        <div className="shrink-0 border-b border-[#1e222d] px-3 py-1 text-[11px] text-[#787b86]">
-          {ymd(first)} → {ymd(last)} · {sessions} days on the chart ·{' '}
-          {ins.id === 'custom'
-            ? `${costs.contracts} unit${costs.contracts === 1 ? '' : 's'}`
-            : ins.id === 'NSEFUT'
-              ? `${costs.contracts} lot${costs.contracts === 1 ? '' : 's'} of ${contractSpec(costs, p.contract).pointValue}`
-              : `${ins.id} × ${costs.contracts}`}{' '}
-          · costs {money(roundTripCost(costs, 'long', p.price ?? 0, p.price ?? 0, p.contract).total, false)} a round
-          trip ({costPoints(costs, p.price ?? 0, p.contract).toFixed(2)} pts) ·{' '}
-          {ins.id === 'custom' && !costs.commission ? (
-            <>
-              <button type="button" onClick={() => setTab('costs')} className="text-[#f23645] hover:underline">
-                no fees set for this contract
-              </button>{' '}
-              ·{' '}
-            </>
-          ) : null}
-          <span className="text-[#ffb74d]">
-            exploratory: confirmation is estimated from{' '}
-            {p.result?.trades.some((t) => t.flow?.source === 'ticks')
-              ? 'a footprint (recorded ticks on some trades, 1-minute bars elsewhere)'
-              : 'a footprint built from 1-minute bars'}
-            , and nothing here is a pre-registered test
-          </span>
+      {p.result && (
+        <div className="flex shrink-0 items-center gap-x-2 border-b border-[#1e222d] px-3 py-0.5 text-[11px] text-[#9598a1]">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
+            <span>{ymd(first)} → {ymd(last)}</span>
+            <span>{money(roundTripCost(costs, 'long', price, price, p.contract).total, false)} per round trip</span>
+            {ins.id === 'custom' && !costs.commission ? (
+              <button type="button" onClick={() => onTab('costs')} className="text-[#f23645] hover:underline">
+                No fees set for this contract
+              </button>
+            ) : null}
+            <FooterPopover label="Exploratory" description="Exploratory results and run details" color="#ffb74d">
+              <p>These exploratory results use the candles loaded on the chart. No hypothesis was pre-registered for this run.</p>
+              <dl className="space-y-1 tabular-nums">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#b2b5be]">Days with candles</dt>
+                  <dd>{sessions}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#b2b5be]">Position size</dt>
+                  <dd>{positionSize}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#b2b5be]">Round trip in points</dt>
+                  <dd>{costPoints(costs, price, p.contract).toFixed(2)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#b2b5be]">Chart confirmations from ticks</dt>
+                  <dd>{confirmations.ticks}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#b2b5be]">Chart confirmations from 1m estimates</dt>
+                  <dd>{confirmations.estimates}</dd>
+                </div>
+              </dl>
+            </FooterPopover>
+          </div>
+          {tab === 'trades' && p.cfg && !p.hidden && results.length + open.length > 0 && (
+            <button
+              type="button"
+              aria-pressed={allTradeColumns}
+              onClick={() => setAllTradeColumns((all) => !all)}
+              className={`shrink-0 rounded border border-[#363a45] px-2 py-0.5 hover:bg-[#2a2e39] ${allTradeColumns ? 'bg-[#1e222d] text-[#7ea4ff]' : 'text-[#d1d4dc]'}`}
+            >
+              All columns
+            </button>
+          )}
         </div>
-      ) : null}
+      )}
       <div className="min-h-0 flex-1 overflow-auto">{body()}</div>
     </div>
   );
@@ -543,7 +620,9 @@ function TradesTable({
   displayTz,
   decimals,
   money,
-  onGoTo,
+  allColumns,
+  selectedTradeId,
+  onSelect,
   onFocus,
 }: {
   results: TradeResult<ArTrade>[];
@@ -552,7 +631,9 @@ function TradesTable({
   displayTz: string;
   decimals: number;
   money: Money;
-  onGoTo: (index: number) => void;
+  allColumns: boolean;
+  selectedTradeId?: number;
+  onSelect: (trade: ArTrade) => void;
   onFocus: (id: number | null) => void;
 }) {
   const px = (x: number | null) => (x == null ? '–' : x.toFixed(decimals));
@@ -561,7 +642,7 @@ function TradesTable({
     ...[...results].reverse().map((r) => ({ t: r.trade, r })),
   ];
   if (!rows.length) return <Empty>No trades on the loaded candles. The Overview lists why setups were skipped.</Empty>;
-  const OUT: Record<string, string> = {
+  const OUT: Record<ArTrade['outcome'], string> = {
     target: 'Target',
     stop: 'Stop',
     breakeven: 'Breakeven',
@@ -569,83 +650,108 @@ function TradesTable({
     time: 'End of day',
     open: 'Open',
   };
+  const columns = ['Entry time', 'Side', 'Result', 'Net after costs'];
+  if (allColumns) {
+    columns.push('Trade #', 'Net R', 'Entry', 'Stop', 'Target', 'Exit time', 'Exit', 'Points', 'Confirmation', 'Gamma', 'Warnings');
+  }
   return (
     <table className="w-full" onMouseLeave={() => onFocus(null)}>
       <thead>
         <tr>
-          {['#', 'Side', 'Entry time', 'Entry', 'Stop', 'Target', 'Exit time', 'Exit', 'Result', 'Points', 'Net R', 'Net', 'Confirmation', 'Gamma', 'Warnings'].map(
-            (h) => (
-              <th key={h} className={th}>
-                {h}
-              </th>
-            ),
-          )}
+          {columns.map((column) => (
+            <th
+              key={column}
+              scope="col"
+              className={`${th} whitespace-nowrap ${column === 'Net after costs' ? 'text-right' : 'text-left'}`}
+            >
+              {column}
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody>
         {rows.map(({ t, r }) => (
           <tr
             key={t.id}
-            className="cursor-pointer border-t border-[#1e222d] hover:bg-[#1e222d]"
+            className={`cursor-pointer border-t border-[#1e222d] hover:bg-[#1e222d] ${selectedTradeId === t.id ? 'bg-[#1e222d]' : ''}`}
             onMouseEnter={() => onFocus(t.id)}
-            onClick={() => onGoTo(t.entryIndex)}
-            title="Show this trade on the chart"
+            onClick={() => onSelect(t)}
           >
-            <td className={td}>{t.id}</td>
+            <td className={td}>
+              <button
+                type="button"
+                aria-label={`Review trade ${t.id}, ${t.dir}, ${when(times[t.entryIndex])}`}
+                aria-pressed={selectedTradeId === t.id}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSelect(t);
+                }}
+                className={selectedTradeId === t.id ? 'font-semibold text-[#7ea4ff]' : 'hover:underline'}
+              >
+                {when(times[t.entryIndex])}
+              </button>
+            </td>
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
-            <td className={td}>{when(times[t.entryIndex])}</td>
-            <td className={td}>{px(t.entry)}</td>
-            <td className={td}>{px(t.stop)}</td>
-            <td className={td}>{px(t.target)}</td>
-            <td className={td}>{t.exitIndex != null ? when(times[t.exitIndex]) : '–'}</td>
-            <td className={td}>{px(t.exit)}</td>
-            <td className={td}>{OUT[t.outcome] ?? t.outcome}</td>
-            <td className={td} style={{ color: r ? tone(r.grossPts) : MUTED }}>
-              {r ? `${r.grossPts >= 0 ? '+' : '−'}${Math.abs(r.grossPts).toFixed(2)}` : '–'}
-            </td>
-            <td className={td} style={{ color: r ? tone(r.netR) : MUTED }}>
-              {r ? `${r.netR >= 0 ? '+' : '−'}${Math.abs(r.netR).toFixed(2)}` : '–'}
-            </td>
-            <td className={`${td} font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
+            <td className={td}>{OUT[t.outcome]}</td>
+            <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}
             </td>
-            <td
-              className={`${td} text-[#787b86]`}
-              title={
-                t.flow
-                  ? `Absorption ${t.flow.volRatio.toFixed(1)}× usual volume, delta flip ${Math.round(t.flow.flipShare * 100)}% of volume, from ${t.flow.source === 'ticks' ? 'recorded ticks' : 'a footprint estimated from 1-minute bars'}`
-                  : 'Order flow'
-              }
-            >
-              {`order flow${t.flow && t.flow.source !== 'ticks' ? ' (est.)' : ''}`}
-              {t.entryRule === 'lvn' ? ' · LVN' : ''}
-            </td>
-            <td
-              className={td}
-              style={{ color: t.gamma ? (t.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}
-              title={
-                t.gamma
-                  ? `${(t.gamma.zone ?? t.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(t.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
-                      t.gamma.flip != null ? `price ${t.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${px(t.gamma.flip)}` : 'no flip in range, net GEX sign'
-                    }${t.gamma.scope === 'nearest' ? ' (nearest expiry)' : ''}. Snapshot ${when(wallClock(t.gamma.asOf, displayTz))}${
-                      t.gamma.fresh === false ? ' (too old for levels)' : ''
-                    }.${t.gamma.at ? ` Taken at the gamma level ${t.gamma.at}.` : ''}${
-                      t.gamma.level
-                        ? t.gamma.at
-                          ? ` Target: ${t.gamma.level}.`
-                          : ` Target moved from the leg's end ${px(t.gamma.legTarget)} to ${t.gamma.level}.`
-                        : ''
-                    }`
-                  : 'No gamma snapshot covers this trade (recording started 2026-11-14)'
-              }
-            >
-              {t.gamma ? `${t.gamma.regime === 'positive' ? '+' : '−'}${t.gamma.at ? ` @${t.gamma.at}` : ''}${t.gamma.level ? ` → ${t.gamma.level}` : ''}` : '–'}
-            </td>
-            <td className={`${td} max-w-[280px] truncate text-[#787b86]`} title={t.warnings.join('\n')}>
-              {t.warnings.length ? t.warnings.map((w) => w.split(':')[0]).join(', ') : ''}
-            </td>
+            {allColumns && (
+              <>
+                <td className={td}>{t.id}</td>
+                <td className={td} style={{ color: r ? tone(r.netR) : MUTED }}>
+                  {r ? `${r.netR >= 0 ? '+' : '−'}${Math.abs(r.netR).toFixed(2)}` : '–'}
+                </td>
+                <td className={td}>{px(t.entry)}</td>
+                <td className={td}>{px(t.stop)}</td>
+                <td className={td}>{px(t.target)}</td>
+                <td className={td}>{t.exitIndex != null ? when(times[t.exitIndex]) : '–'}</td>
+                <td className={td}>{px(t.exit)}</td>
+                <td className={td} style={{ color: r ? tone(r.grossPts) : MUTED }}>
+                  {r ? `${r.grossPts >= 0 ? '+' : '−'}${Math.abs(r.grossPts).toFixed(2)}` : '–'}
+                </td>
+                <td
+                  className={`${td} text-[#787b86]`}
+                  title={[
+                    t.flow
+                      ? `Absorption ${t.flow.volRatio.toFixed(1)}× usual volume, delta flip ${Math.round(t.flow.flipShare * 100)}% of volume, from ${t.flow.source === 'ticks' ? 'recorded ticks' : 'a footprint estimated from 1-minute bars'}`
+                      : 'Order flow',
+                    t.stack === 'zone' ? 'Filled in a stacked-imbalance zone' : '',
+                    t.stack === 'none' ? 'No stacked-imbalance zone at the fill' : '',
+                    t.stack === 'no data' ? 'No footprint data to check for stacked imbalances at the fill' : '',
+                  ].filter(Boolean).join('\n')}
+                >
+                  {`order flow${t.flow && t.flow.source !== 'ticks' ? ' (est.)' : ''}`}
+                  {t.entryRule === 'lvn' ? ' · LVN' : ''}
+                </td>
+                <td
+                  className={td}
+                  style={{ color: t.gamma ? (t.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}
+                  title={
+                    t.gamma
+                      ? `${(t.gamma.zone ?? t.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(t.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
+                          t.gamma.flip != null ? `price ${t.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${px(t.gamma.flip)}` : 'no flip in range, net GEX sign'
+                        }${t.gamma.scope === 'nearest' ? ' (nearest expiry)' : ''}. Snapshot ${when(wallClock(t.gamma.asOf, displayTz))}${
+                          t.gamma.fresh === false ? ' (too old for levels)' : ''
+                        }.${t.gamma.at ? ` Taken at the gamma level ${t.gamma.at}.` : ''}${
+                          t.gamma.level
+                            ? t.gamma.at
+                              ? ` Target: ${t.gamma.level}.`
+                              : ` Target moved from the leg's end ${px(t.gamma.legTarget)} to ${t.gamma.level}.`
+                            : ''
+                        }`
+                      : 'No gamma snapshot covers this trade (recording started 2026-11-14)'
+                  }
+                >
+                  {t.gamma ? `${t.gamma.regime === 'positive' ? '+' : '−'}${t.gamma.at ? ` @${t.gamma.at}` : ''}${t.gamma.level ? ` → ${t.gamma.level}` : ''}` : '–'}
+                </td>
+                <td className={`${td} max-w-[280px] truncate text-[#787b86]`} title={t.warnings.join('\n')}>
+                  {t.warnings.length ? t.warnings.map((w) => w.split(':')[0]).join(', ') : ''}
+                </td>
+              </>
+            )}
           </tr>
         ))}
       </tbody>
@@ -659,12 +765,14 @@ function CostsForm({
   contract,
   price,
   money,
+  gross,
 }: {
   costs: CostCfg;
   onChange: (patch: Partial<CostCfg>) => void;
   contract?: ContractInfo;
   price: number;
   money: Money;
+  gross: ReturnType<typeof arSummary>;
 }) {
   const spec = contractSpec(costs, contract);
   const { ins } = spec;
@@ -752,6 +860,15 @@ function CostsForm({
             ))}
           </tbody>
         </table>
+        {gross.trades > 0 && (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[#d1d4dc]">Totals before costs</summary>
+            <p className="pl-3 tabular-nums">
+              {gross.trades} closed · {Math.round((100 * gross.wins) / gross.trades)}% won ·{' '}
+              {gross.points > 0 ? '+' : ''}{gross.points.toFixed(2)} points · median {gross.medianR?.toFixed(2)}R · avg {gross.avgR?.toFixed(2)}R
+            </p>
+          </details>
+        )}
         <p className="mt-2 text-[#787b86]">
           {nse ? (
             <>
@@ -797,84 +914,126 @@ function Compare({
   onReset: () => void;
   onUse: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const overlap = useMemo(() => tradeOverlap(aTrades, bTrades), [aTrades, bTrades]);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   const r = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}R`;
   const show = (s: TesterStats, label: string) =>
     label === 'Trades' || (label === 'Net without the best 3' ? s.trades > 3 : s.trades > 0);
-  const rows: [string, (s: TesterStats) => number, (x: number) => string, boolean][] = [
+  type Metric = [label: string, get: (s: TesterStats) => number, format: (x: number) => string, colorChange: boolean];
+  const headline: Metric[] = [
+    ['Net after costs', (s) => s.net, (x) => money(x), true],
+    ['Median / trade', (s) => s.medianNet, (x) => money(x), true],
+    ['Max drawdown', (s) => -s.maxDrawdown, (x) => money(x), true],
     ['Trades', (s) => s.trades, (x) => String(x), false],
     ['Win rate', (s) => s.winRate, pct, false],
-    ['Net after costs', (s) => s.net, (x) => money(x), true],
+  ];
+  const details: Metric[] = [
     ['Average / trade', (s) => s.avgNet, (x) => money(x), true],
-    ['Median / trade', (s) => s.medianNet, (x) => money(x), true],
     ['Median R', (s) => s.medianR, r, true],
-    ['Max drawdown', (s) => -s.maxDrawdown, (x) => money(x), true],
     ['Net without the best 3', (s) => s.netWithoutTop3, (x) => money(x), true],
   ];
+  const rows = showDetails ? [...headline, ...details] : headline;
+  const secondaryButton = 'rounded border border-[#363a45] px-2 py-1 text-[12px] text-[#d1d4dc] hover:bg-[#1e222d]';
   return (
-    // Two panes that scroll on their own: the settings on the left, the result on the right stays in view.
-    <div className="flex h-full min-h-0">
-      <div className="w-[364px] shrink-0 overflow-y-auto overscroll-contain border-r border-[#1e222d] p-3">
-        <div className="mb-1 text-[11px] uppercase tracking-wide text-[#787b86]">B: change any setting</div>
-        {editor}
-      </div>
-      <div className="min-w-[340px] flex-1 overflow-y-auto overscroll-contain p-3 pl-5">
-        <div className="mb-1 text-[12px] text-[#b2b5be]">
-          {changed.length ? (
-            <>
-              <span className="text-[#787b86]">B differs from the chart (A):</span> {changed.join(' · ')}
-            </>
-          ) : (
-            <span className="text-[#787b86]">Change a setting on the left to see what it does. A = the chart.</span>
-          )}
-        </div>
-        <table className="w-full">
-          <thead>
-            <tr>
-              {['', 'A (chart)', 'B', 'B − A'].map((h) => (
-                <th key={h} className={th}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(([label, get, fmt, isMoney]) => {
-              const d = show(a, label) && show(b, label) ? get(b) - get(a) : 0;
-              return (
-                <tr key={label} className="border-t border-[#1e222d]">
-                  <td className={`${td} text-[#b2b5be]`}>{label}</td>
-                  <td className={td}>{show(a, label) ? fmt(get(a)) : '–'}</td>
-                  <td className={td}>{show(b, label) ? fmt(get(b)) : '–'}</td>
-                  <td className={td} style={{ color: isMoney ? tone(d) : undefined }}>
-                    {d === 0 ? '–' : label === 'Trades' ? `${d > 0 ? '+' : ''}${d}` : label === 'Win rate' ? `${d > 0 ? '+' : '−'}${Math.round(Math.abs(d) * 100)} pts` : fmt(d)}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <div className="mt-2 text-[12px] text-[#b2b5be]">
-          Same trade in both: {overlap.both} · only in A: {overlap.onlyA.length} · only in B: {overlap.onlyB.length}
-        </div>
-        <div className="mt-1 text-[11px] text-[#787b86]">
-          A difference on a few trades is mostly luck. Settings picked because they looked best here are tuned to these
-          candles; test them on later data before believing them.
-        </div>
-        <div className="mt-2 flex gap-3">
-          <button type="button" onClick={onReset} className="text-[12px] text-[#7ea4ff] hover:underline">
-            Reset B to the chart
-          </button>
-          {changed.length ? (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#1e222d] px-3 py-1.5">
+        <button
+          type="button"
+          aria-expanded={editing}
+          aria-controls="tester-variant-settings"
+          onClick={() => setEditing(!editing)}
+          className={secondaryButton}
+        >
+          {editing ? 'Hide settings' : 'Edit variant settings'}
+        </button>
+        {changed.length > 0 && (
+          <>
+            <button type="button" onClick={onReset} className={secondaryButton}>
+              Reset variant
+            </button>
             <button
               type="button"
               onClick={onUse}
-              className="rounded bg-[#2962ff] px-2 py-0.5 text-[12px] font-medium text-white hover:bg-[#1e53e5]"
+              className="rounded bg-[#2962ff] px-2 py-1 text-[12px] font-medium text-white hover:bg-[#1e53e5]"
             >
-              Use B on the chart
+              Use variant on chart
             </button>
-          ) : null}
+          </>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto lg:flex-row lg:overflow-hidden">
+        <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 lg:overflow-auto">
+          <p className="mb-1 text-[12px] text-[#b2b5be]">
+            {changed.length > 0 ? changed.join(' · ') : 'The variant matches the chart settings.'}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  {['Metric', 'Chart (A)', 'Variant (B)', 'Change'].map((h) => (
+                    <th key={h} scope="col" className={`${th} text-left`}>
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([label, get, format, colorChange]) => {
+                  const showChart = show(a, label);
+                  const showVariant = show(b, label);
+                  const delta = get(b) - get(a);
+                  let change = '–';
+                  if (showChart && showVariant) {
+                    if (delta === 0) change = 'Same';
+                    else if (label === 'Trades') change = `${delta > 0 ? '+' : ''}${delta}`;
+                    else if (label === 'Win rate') change = `${delta > 0 ? '+' : '−'}${Math.round(Math.abs(delta) * 100)} pts`;
+                    else change = format(delta);
+                  }
+                  return (
+                    <tr key={label} className="border-t border-[#1e222d]">
+                      <th scope="row" className={`${td} text-left font-normal`}>
+                        {label}
+                      </th>
+                      <td className={td}>{showChart ? format(get(a)) : '–'}</td>
+                      <td className={td}>{showVariant ? format(get(b)) : '–'}</td>
+                      <td className={td} style={{ color: showChart && showVariant && colorChange ? tone(delta) : undefined }}>
+                        {change}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <button
+            type="button"
+            aria-expanded={showDetails}
+            onClick={() => setShowDetails(!showDetails)}
+            className="mt-1.5 py-1 text-[12px] text-[#7ea4ff] hover:underline"
+          >
+            {showDetails ? 'Fewer metrics' : 'More metrics and trade overlap'}
+          </button>
+          {showDetails && (
+            <div className="pb-1">
+              <p className="text-[12px] text-[#b2b5be]">
+                Trades in both: {overlap.both} · Chart only: {overlap.onlyA.length} · Variant only: {overlap.onlyB.length}
+              </p>
+              <p className="mt-1 text-[11px] text-[#787b86]">
+                A small trade sample can be noisy. Settings selected on these candles are tuned to this window.
+              </p>
+            </div>
+          )}
+        </div>
+        <div
+          id="tester-variant-settings"
+          aria-label="Variant settings"
+          role="region"
+          hidden={!editing}
+          className="shrink-0 border-t border-[#2a2e39] px-3 py-2 lg:w-[min(42%,560px)] lg:overflow-auto lg:border-l lg:border-t-0"
+        >
+          {editing && editor}
         </div>
       </div>
     </div>

@@ -19,7 +19,8 @@ import {
 import { arMarket } from '../../lib/tv/ar';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, arStrategyDefaults } from '../../lib/tv/ar-strategy';
 import { CVD_ANCHORS, type CvdAnchor } from '../../lib/tv/cvd';
-import { GEX_LINES, type GexConvention, gexLineColor, gexLineOn } from '../../lib/tv/gex';
+import { GEX_LINES, type GexConvention, gexHistogramMode, gexLineColor, gexLineOn } from '../../lib/tv/gex';
+import { GexHistogramField } from './gex-histogram';
 import { Icons } from './icons';
 
 /** Indicators that live in a docked side panel rather than a chart series: Add opens it, Remove closes it. */
@@ -1123,9 +1124,8 @@ export function IndicatorSettings({ cfg, onChange, onClose, timeZone }: Settings
                 <option value="dealer_short_all">Short everything</option>
               </select>
             </label>
-            <Check
-              label="Net GEX by strike (column beside the prices)"
-              checked={cfg.gexProfile !== false}
+            <GexHistogramField
+              mode={gexHistogramMode(cfg.gexProfile)}
               onChange={(gexProfile) => onChange({ ...cfg, gexProfile })}
             />
             <Check

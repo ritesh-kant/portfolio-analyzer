@@ -69,8 +69,12 @@ export function SymbolSearch({ onPick, onClose }: Props) {
   const searchQuery = query.trim();
 
   useEffect(() => {
+    const opener = document.activeElement;
     setFavorites(load<SearchHit[]>(FAVORITES_KEY, []));
     input.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, []);
 
   useEffect(() => {

@@ -13,6 +13,13 @@
 
 export type GexConvention = 'dealer_long_calls' | 'dealer_short_all';
 
+export type GexHistogramMode = 'off' | 'compact' | 'full';
+
+export function gexHistogramMode(value: GexHistogramMode | boolean | undefined): GexHistogramMode {
+  if (value === 'full') return 'full';
+  return value === true || value === 'compact' ? 'compact' : 'off';
+}
+
 export interface OptionRow {
   /** Expiry instant, unix seconds (15:30 IST for NSE). */
   expiry: number;

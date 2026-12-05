@@ -8,6 +8,7 @@ import {
   type ChipState,
   type TickRecordStatus,
 } from '../../lib/tv/tick-recorder';
+import { FooterPopover } from './footer-popover';
 
 /**
  * Bottom-bar chip for NSE futures and stocks: is the live feed being recorded (it feeds the footprint, see
@@ -80,40 +81,34 @@ export function TicksChip({ symbol }: { symbol: string }) {
   if (!eligible || !status?.available || !status.key) return null;
 
   const state = chipState(status);
-  const n = status.updatesToday.toLocaleString();
-  const label =
-    state === 'recording'
-      ? `Ticks: recording · ${n} updates today`
-      : state === 'waiting'
-        ? 'Ticks: recorder ready, market opens 09:15'
-        : state === 'stalled'
-          ? 'Ticks: recorder running but no data — see tooltip'
-          : state === 'idle'
-            ? status.updatesToday
-              ? `Ticks: stopped · ${n} updates today`
-              : 'Ticks: not recording today'
-            : status.days.length
-              ? `Ticks: ${status.days.length} day${status.days.length === 1 ? '' : 's'} recorded · last ${dayLabel(status.days[status.days.length - 1]!)}`
-              : 'Ticks: none recorded';
-  const title = [
-    'Records the live Upstox feed for this symbol so the footprint uses real volume (exact per ~1 s, blue box)',
-    'instead of the estimate from 1-minute bars. Buyer/seller is still a guess from the bid/ask and price moves:',
-    'NSE does not tag who started each trade. It only covers the time it was running: start it before 09:15',
-    `to get the whole session. It stops by itself at ${RECORD_UNTIL}. Every symbol you record shares one Upstox`,
-    'connection (an account gets two). Needs a valid Upstox token in the repo .env.',
-    status.days.length ? `Recorded: ${status.days.join(', ')}` : '',
-    error ? `\nError: ${error}` : '',
-    status.log && (state === 'stalled' || error || state === 'idle') ? `\nRecorder log:\n${status.log}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const labels: Record<ChipState, string> = {
+    recording: 'Recording ticks',
+    waiting: 'Recorder ready',
+    stalled: 'Ticks stalled',
+    idle: 'Ticks off',
+    closed: 'Ticks off',
+  };
+  const label = error ? 'Tick recorder error' : labels[state];
+  const lastDay = status.days.at(-1);
   const canStart = (state === 'idle' || state === 'stalled') && status.clock.canRecord && !status.running;
   const canStop = status.running;
 
   return (
-    <span className="mr-3 flex items-center gap-1.5 text-[12px] tabular-nums" title={title}>
-      <span style={{ color: error ? '#f23645' : COLOR[state] }}>●</span>
-      <span className="whitespace-nowrap text-[#b2b5be]">{error ? `Ticks: ${error}` : label}</span>
+    <FooterPopover label={label} description={`Tick recorder: ${label}`} color={error ? '#f23645' : COLOR[state]}>
+      {error && <p role="alert" className="break-words text-[#ff8a8a]">{error}</p>}
+      {state === 'waiting' && <p>Waiting for the 09:15 IST open.</p>}
+      {state === 'stalled' && <p>The recorder is running. No updates arrived in the last minute.</p>}
+      {state === 'closed' && <p>Recording is closed for this session.</p>}
+      <dl className="space-y-1 tabular-nums">
+        <div className="flex justify-between gap-2">
+          <dt className="text-[#b2b5be]">Updates today</dt>
+          <dd>{status.updatesToday.toLocaleString()}</dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-[#b2b5be]">Recorded days</dt>
+          <dd>{status.days.length}{lastDay ? ` · last ${dayLabel(lastDay)}` : ''}</dd>
+        </div>
+      </dl>
       {canStart || canStop ? (
         <button
           type="button"
@@ -122,9 +117,23 @@ export function TicksChip({ symbol }: { symbol: string }) {
           className="rounded border border-[#363a45] px-1.5 py-0.5 text-[11px] font-medium text-[#b2b5be] transition-colors hover:bg-[#2a2e39] hover:text-white disabled:opacity-50"
           title={canStop ? 'Stop recording this symbol' : `Record this symbol's feed until ${RECORD_UNTIL}`}
         >
-          {busy ? '…' : canStop ? 'Stop' : `Record till ${RECORD_UNTIL}`}
+          {busy ? 'Updating…' : canStop ? 'Stop recording' : `Record until ${RECORD_UNTIL} IST`}
         </button>
       ) : null}
-    </span>
+      <details className="text-[#b2b5be]">
+        <summary className="cursor-pointer text-[#d1d4dc]">About tick recording</summary>
+        <p className="mt-1">
+          The footprint uses recorded Upstox volume at roughly one-second intervals. Buy and sell sides are inferred
+          from quotes and price moves. Recording stops at {RECORD_UNTIL} IST and uses a shared Upstox connection.
+        </p>
+        {status.days.length > 0 && <p className="mt-1">Dates recorded {status.days.join(', ')}</p>}
+      </details>
+      {status.log && (state === 'stalled' || error || state === 'idle') && (
+        <details>
+          <summary className="cursor-pointer">Recorder log</summary>
+          <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] text-[#b2b5be]">{status.log}</pre>
+        </details>
+      )}
+    </FooterPopover>
   );
 }

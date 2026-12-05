@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { isRecordableFuture, ONE_MINUTE_KEEP_DAYS, type HistorySummary } from '../../lib/tv/bar-cache';
+import { FooterPopover } from './footer-popover';
 
 /**
  * Bottom-bar chip for Yahoo futures (NQ=F …): how much history is saved on this computer, and an Update button
@@ -95,30 +96,26 @@ export function HistoryChip({ symbol }: { symbol: string }) {
 
   const level = status.level;
   const since = status.since['1m'];
-  const label = status.empty
-    ? 'History: nothing saved yet'
-    : `History: 1-min since ${since ? day(since) : '—'} · saved ${status.lastRun ? agoText(Date.now() - status.lastRun) : 'never'}`;
-  const warn =
-    level === 'late'
-      ? ' · save now, older 1-min bars are being lost'
-      : level === 'soon'
-        ? ' · save soon'
-        : '';
-  const title = [
-    `Yahoo keeps 1-minute ${symbol} bars for only ${ONE_MINUTE_KEEP_DAYS} days (5-minute for ~70 days).`,
-    'Update copies everything Yahoo still has to this computer, so the chart and backtests keep it after Yahoo drops it.',
-    `Save at least every ${ONE_MINUTE_KEEP_DAYS} days; weekly is safe. Same as running "pnpm bt:nq".`,
-    status.empty ? '' : `Saved from: ${Object.entries(status.since).map(([iv, d]) => `${iv} ${d}`).join(' · ')}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const label = busy ? 'Saving history' : note ? (note.ok ? 'History saved' : 'History save failed')
+    : level === 'late' ? 'History overdue' : level === 'soon' ? 'History due soon' : 'History';
+  const color = busy ? '#7ea4ff' : note ? (note.ok ? COLORS.ok : COLORS.late) : COLORS[level];
 
   return (
-    <span className="mr-3 flex items-center gap-1.5 text-[12px] tabular-nums" title={note?.detail ?? title}>
-      <span style={{ color: busy ? '#2962ff' : note ? (note.ok ? COLORS.ok : COLORS.late) : COLORS[level] }}>●</span>
-      <span className={`whitespace-nowrap ${level === 'ok' || note ? 'text-[#b2b5be]' : ''}`} style={!note && level !== 'ok' ? { color: COLORS[level] } : undefined}>
-        {busy ? 'Saving history…' : note ? note.text : `${label}${warn}`}
-      </span>
+    <FooterPopover label={label} description={`Saved candle history: ${label}`} color={color}>
+      <dl className="space-y-1 tabular-nums">
+        <div className="flex justify-between gap-2">
+          <dt className="text-[#b2b5be]">1-minute history</dt>
+          <dd>{since ? `Since ${day(since)}` : 'None saved'}</dd>
+        </div>
+        <div className="flex justify-between gap-2">
+          <dt className="text-[#b2b5be]">Last saved</dt>
+          <dd>{status.lastRun ? agoText(Date.now() - status.lastRun) : 'Never'}</dd>
+        </div>
+      </dl>
+      {note && <p role={note.ok ? 'status' : 'alert'} style={{ color }}>{note.text}</p>}
+      <p className="text-[#b2b5be]">
+        Yahoo keeps 1-minute {symbol} bars for {ONE_MINUTE_KEEP_DAYS} days. Save available bars to keep them on this computer.
+      </p>
       <button
         type="button"
         disabled={busy}
@@ -126,8 +123,15 @@ export function HistoryChip({ symbol }: { symbol: string }) {
         className="rounded border border-[#363a45] px-1.5 py-0.5 text-[11px] font-medium text-[#b2b5be] transition-colors hover:bg-[#2a2e39] hover:text-white disabled:opacity-50"
         title={`Save ${symbol} history now`}
       >
-        {busy ? '…' : status.empty ? 'Save' : 'Update'}
+        {busy ? 'Saving…' : status.empty ? 'Save history' : 'Update history'}
       </button>
-    </span>
+      {(!status.empty || note?.detail) && (
+        <details>
+          <summary className="cursor-pointer">History details</summary>
+          {!status.empty && <p className="mt-1">Saved from {Object.entries(status.since).map(([iv, d]) => `${iv} ${d}`).join(' · ')}</p>}
+          {note?.detail && <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] text-[#b2b5be]">{note.detail}</pre>}
+        </details>
+      )}
+    </FooterPopover>
   );
 }

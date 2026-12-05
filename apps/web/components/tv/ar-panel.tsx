@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ArMarket, AvrDay, Bias, EnvironmentRead, RangeFib } from '../../lib/tv/ar';
-import { type ArStrategyCfg, type ArStrategyResult, type ArTrade, type CheckState, STEPS, arSummary } from '../../lib/tv/ar-strategy';
+import { type ArStrategyCfg, type ArStrategyResult, type ArTrade, type CheckState, STEPS } from '../../lib/tv/ar-strategy';
 import type { GammaDiff } from '../../lib/tv/ar-gamma-diff';
 import type { StackZone } from '../../lib/tv/stacked-imbalance';
 import { wallClock } from '../../lib/tv/timeframes';
 import { load, save } from '../../lib/tv/storage';
+import { formatTesterMoney, type StrategyTesterTab } from './strategy-tester-panel';
 import type { CostBreakdown } from '../../lib/tv/strategy-tester';
 
 const WIDTH_KEY = 'tv.arPanelWidth';
@@ -48,6 +49,22 @@ const MARK: Record<CheckState, { glyph: string; color: string }> = {
   wait: { glyph: '…', color: '#787b86' },
 };
 
+const CHECK_STATUS: Record<CheckState, string> = {
+  pass: 'Passed',
+  warn: 'Warning',
+  fail: 'Failed',
+  wait: 'Waiting',
+};
+
+const OUTCOME: Record<ArTrade['outcome'], string> = {
+  target: 'Target hit',
+  stop: 'Stopped out',
+  breakeven: 'Breakeven stop',
+  trail: 'Trailing stop',
+  time: 'End of day',
+  open: 'Open',
+};
+
 /** "HH:MM" of a wall-clock timestamp (the chart's exchange-time seconds). */
 const hhmm = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1000).toISOString().slice(11, 16));
 const mmdd = (wall: number | undefined) => (wall == null ? '' : new Date(wall * 1000).toISOString().slice(5, 10));
@@ -59,32 +76,9 @@ function GammaMark({ t }: { t: ArTrade }) {
 }
 const GAMMA_FRESH = '#b388ff';
 const GAMMA_OLD = '#6c6390';
-/** The tooltip line for a trade's gamma: when its snapshot was read and whether the strategy used its levels. */
-function gammaTip(t: ArTrade, times: number[], chartSecs: number, displayTz: string): string {
-  const g = t.gamma;
-  if (!g) return 'Gamma: no snapshot covered this trade (none recorded within 4 days before it)';
-  const close = (times[t.confirmIndex] ?? 0) + chartSecs;
-  const read = wallClock(g.asOf, displayTz);
-  const age = Math.max(0, Math.round((close - read) / 60));
-  const ageText = age >= 120 ? `${Math.round(age / 60)} h` : `${age} min`;
-  return `Gamma: snapshot read ${mmdd(read)} ${hhmm(read)}, ${ageText} before the confirmation close · ${g.regime} gamma${
-    g.fresh ? ' · current (60 min or less)' : ' · older than 60 min'
-  }${g.at ? ` · taken at ${g.at}` : ''}${g.level ? ` · target ${g.level}` : ''}\nClick: the chart shows this snapshot's levels`;
-}
-
 const UP = '#089981';
 const DOWN = '#f23645';
 const MUTED = '#787b86';
-const OPEN_KEY = 'tv:arPanelOpen';
-
-function readOpen(): boolean {
-  try {
-    return localStorage.getItem(OPEN_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
 const biasText: Record<Bias, string> = { bull: 'up', bear: 'down', neutral: 'mixed' };
 const biasColor = (b: Bias | null) => (b === 'bull' ? UP : b === 'bear' ? DOWN : MUTED);
 const biasArrow = (b: Bias | null) => (b === 'bull' ? '▲' : b === 'bear' ? '▼' : b === 'neutral' ? '◆' : '–');
@@ -136,14 +130,18 @@ export function ArPanel({
   hoverIndex,
   times,
   displayTz,
-  onFocusTrade,
+  visible,
+  onClose,
+  selectedTrade,
+  onClearSelection,
+  showTradeList,
+  onSelectTrade,
+  onShowTester,
   onGoTo,
   minVolume,
   onMinVolume,
   auto,
   onTradeGamma,
-  gammaPin,
-  chartSecs = 300,
   tradeMoney,
 }: {
   state: ArPanelState;
@@ -155,7 +153,13 @@ export function ArPanel({
   times: number[];
   /** The chart's display time zone (the clock setting), for times that are not a candle's. */
   displayTz: string;
-  onFocusTrade: (id: number | null) => void;
+  visible: boolean;
+  onClose: () => void;
+  selectedTrade: ArTrade | null;
+  onClearSelection: () => void;
+  showTradeList: boolean;
+  onSelectTrade: (trade: ArTrade) => void;
+  onShowTester: (tab: StrategyTesterTab) => void;
   onGoTo: (index: number) => void;
   /** AR Strategy on: its low-volume threshold (0 = off), shared by every chart; null hides the control. */
   minVolume?: number | null;
@@ -164,20 +168,16 @@ export function ArPanel({
   auto?: { text: string; tone: 'ok' | 'warn' | 'off'; enabled: boolean | null; onToggle: (v: boolean) => void; title?: string };
   /** A trade was clicked: show the gamma levels of its snapshot on the chart (or clear them when it had none). */
   onTradeGamma?: (t: ArTrade) => void;
-  /** The gamma levels the chart is showing for a clicked trade, and how to clear them. */
-  gammaPin?: { text: string; stale: boolean; onClear: () => void } | null;
-  /** The chart's candle length in seconds (a candle's close = its time + this). */
-  chartSecs?: number;
   /** A trade's money at the Strategy Tester's costs (size, gross, every charge, net); null when it cannot be priced. */
   tradeMoney?: (t: ArTrade) => TradeMoneyView | null;
 }) {
-  const [open, setOpenState] = useState(readOpen);
-  /** A trade clicked in the list: the checklist shows its confirmation candle until the cursor is on the chart. */
-  const [pinnedTrade, setPinnedTrade] = useState<number | null>(null);
-  /** The trade whose money breakdown is open (₹ button or double-click on its row). */
   const [moneyOpen, setMoneyOpen] = useState<number | null>(null);
-  /** The pin icon on a trade: the checklist stays on that trade while you move around the chart. */
-  const [locked, setLocked] = useState(false);
+  const [followCursor, setFollowCursor] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const selectedEntryTime = selectedTrade ? times[selectedTrade.entryIndex] : undefined;
+  useEffect(() => {
+    if (visible && selectedEntryTime != null && panelRef.current) panelRef.current.scrollTop = 0;
+  }, [visible, selectedEntryTime]);
   // Drag the left edge to resize (moving left widens it); the width is remembered. Double-click resets.
   const [width, setWidth] = useState(() => clampWidth(load<number>(WIDTH_KEY, DEFAULT_WIDTH)));
   const [dragging, setDragging] = useState(false);
@@ -198,42 +198,16 @@ export function ArPanel({
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
-  const setOpen = (v: boolean) => {
-    setOpenState(v);
-    try {
-      localStorage.setItem(OPEN_KEY, v ? '1' : '0');
-    } catch {
-      /* private window */
-    }
-  };
   const fmt = (p: number) => p.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   const env = state.env ? ENV[state.env.env] : null;
   const day = state.avr[state.avr.length - 1];
 
-  if (!open) {
-    return (
-      <aside data-tv-ui className="flex w-7 shrink-0 flex-col items-center border-l border-[#2a2e39] bg-[#131722]">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          title="Show the AR model panel"
-          className="mt-2 flex flex-col items-center gap-2 rounded px-1 py-2 text-[11px] text-[#787b86] hover:bg-[#2a2e39] hover:text-[#d1d4dc]"
-        >
-          <span>◂</span>
-          <span className="[writing-mode:vertical-rl]">
-            AR ·{' '}
-            <span style={{ color: biasColor(state.prefer) }}>trend {biasText[state.prefer]}</span>
-          </span>
-        </button>
-      </aside>
-    );
-  }
-
   const section = 'border-t border-[#2a2e39] px-2.5 py-2';
   const head = 'mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#787b86]';
+  const disclosure = 'cursor-pointer rounded py-0.5 text-[#d1d4dc] hover:bg-[#1e222d]';
   const strat = state.strat;
-  const pinned = pinnedTrade != null ? (strat?.trades.find((t) => t.id === pinnedTrade) ?? null) : null;
-  const lockedOn = locked && pinned != null && !!strat?.reads[pinned.confirmIndex];
+  const pinned = selectedTrade;
+  const lockedOn = !followCursor && pinned != null && !!strat?.reads[pinned.confirmIndex];
   const hovering = !lockedOn && hoverIndex != null && !!strat?.reads[hoverIndex];
   const readIndex = strat
     ? hovering
@@ -246,8 +220,79 @@ export function ArPanel({
   const read = strat?.reads[readIndex];
   const skipHere = strat?.skips.filter((k) => k.index === readIndex) ?? [];
   const tradeHere = read?.tradeId != null ? strat?.trades.find((t) => t.id === read.tradeId) : null;
-  const sum = strat ? arSummary(strat.trades) : null;
+  const reviewedTrade = pinned ?? tradeHere;
+  const recentTrades = showTradeList ? (strat?.trades.slice(-5).reverse() ?? []) : [];
+  const reviewedMoney = reviewedTrade ? tradeMoney?.(reviewedTrade) : null;
+  const moneyTrade = moneyOpen == null ? null : strat?.trades.find((t) => t.id === moneyOpen);
   const fmtR = (r: number | null) => (r == null ? '—' : `${r >= 0 ? '+' : ''}${r.toFixed(2)}R`);
+  const tradeSummary = reviewedTrade && (
+    <div className={`${section} ${pinned ? 'bg-[#171e2c]' : ''}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h3 className="font-semibold text-[#d1d4dc]">{pinned ? 'Selected trade' : 'Trade at candle'}</h3>
+        {pinned && (
+          <button
+            type="button"
+            onClick={() => {
+              setFollowCursor(false);
+              onClearSelection();
+            }}
+            className="rounded px-1 py-0.5 text-[#7ea4ff] hover:bg-[#2a2e39]"
+          >
+            Clear selection
+          </button>
+        )}
+      </div>
+      <p className="mt-0.5 tabular-nums">
+        <span className="capitalize" style={{ color: reviewedTrade.dir === 'long' ? UP : DOWN }}>{reviewedTrade.dir}</span>
+        {' · '}{mmdd(times[reviewedTrade.entryIndex])} {hhmm(times[reviewedTrade.entryIndex])}
+        {' · '}{OUTCOME[reviewedTrade.outcome]}
+      </p>
+      {reviewedMoney && (
+        <p className="my-1 tabular-nums">
+          <strong className="mr-1 text-[15px] font-medium" style={{ color: reviewedMoney.net < 0 ? DOWN : reviewedMoney.net > 0 ? UP : undefined }}>
+            {formatTesterMoney(reviewedMoney.net, reviewedMoney.currency)}
+          </strong>
+          <span className="text-[#9598a1]">net after costs</span>
+        </p>
+      )}
+      <dl className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1.5 tabular-nums">
+        <div className="flex-1">
+          <dt>Entry</dt>
+          <dd className="whitespace-nowrap font-medium text-[#d1d4dc]">{fmt(reviewedTrade.entry)}</dd>
+        </div>
+        <div className="flex-1">
+          <dt className="whitespace-nowrap">Initial stop</dt>
+          <dd className="whitespace-nowrap font-medium text-[#d1d4dc]">{fmt(reviewedTrade.stop)}</dd>
+        </div>
+        <div className="flex-1">
+          <dt>Target</dt>
+          <dd className="whitespace-nowrap font-medium text-[#d1d4dc]">{fmt(reviewedTrade.target)}</dd>
+        </div>
+      </dl>
+      <div className="mt-1 flex flex-wrap gap-x-2">
+        {tradeMoney && (
+          <button
+            type="button"
+            onClick={() => setMoneyOpen(reviewedTrade.id)}
+            className="rounded py-0.5 text-[#7ea4ff] hover:underline"
+          >
+            Trade breakdown
+          </button>
+        )}
+        {pinned && (
+          <button
+            type="button"
+            aria-pressed={followCursor}
+            onClick={() => setFollowCursor((follow) => !follow)}
+            className="rounded py-0.5 text-[#7ea4ff] hover:underline"
+          >
+            Follow cursor
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="relative flex shrink-0" style={{ width }} data-tv-ui>
     <div
@@ -266,17 +311,21 @@ export function ArPanel({
     />
     {dragging ? <div className="fixed inset-0 z-50 cursor-col-resize" /> : null}
     <aside
+      ref={panelRef}
+      aria-label="AR model"
       data-tv-ui
       className="w-full min-w-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
     >
       <div className="flex items-center justify-between px-2.5 py-2">
-        <span className="font-semibold text-[#d1d4dc]">
-          AR model
-          <span className="ml-1.5 font-normal text-[#787b86]">location, not entries</span>
-        </span>
+        <h2 className="flex-1 font-semibold text-[#d1d4dc]">{strat ? 'Trade review' : 'AR model'}</h2>
+        {strat && (
+          <button type="button" onClick={() => onShowTester('compare')} className="mr-1 rounded px-1 py-0.5 text-[#7ea4ff] hover:bg-[#2a2e39]">
+            Compare
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={onClose}
           title="Hide the AR model panel"
           className="rounded px-1 text-[#787b86] hover:bg-[#2a2e39] hover:text-[#d1d4dc]"
         >
@@ -284,320 +333,202 @@ export function ArPanel({
         </button>
       </div>
 
-      {minVolume != null && onMinVolume ? (
-        <label
-          className="flex items-center justify-between gap-2 border-t border-[#2a2e39] px-2.5 py-1.5 text-[#b2b5be]"
-          title={
-            'His "low participation": no trade when the last 30 minutes traded less than this × the usual volume for ' +
-            'that time of day (median of the previous 20 days). The number is ours; he gives none. 0 = off. ' +
-            'Applies to every chart.'
-          }
-        >
-          <span>
-            Low volume below <span className="text-[#787b86]">× usual · 0 = off · all charts</span>
-          </span>
-          <input
-            type="number"
-            min={0}
-            max={3}
-            step={0.1}
-            value={minVolume}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (e.target.value !== '' && Number.isFinite(n) && n >= 0) onMinVolume(Math.min(3, n));
-            }}
-            className="w-14 rounded border border-[#363a45] bg-[#131722] px-1.5 py-0.5 text-right tabular-nums text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-          />
-        </label>
-      ) : null}
+      {pinned && tradeSummary}
 
-      {auto ? (
-        <div
-          className="flex items-center justify-between gap-2 border-t border-[#2a2e39] px-2.5 py-1.5"
-          title={
-            auto.title ??
-            'The AR auto paper trader: an always-on process that runs this strategy on NIFTY futures (front month) with the ' +
-              'settings above and paper-trades it (account "AR auto" in the Paper Trading panel). Off = no new orders; an ' +
-              'open trade is still managed to its exit.'
-          }
-        >
-          <span className="min-w-0">
-            <span className="text-[#b2b5be]">Auto paper: </span>
-            <span style={{ color: auto.tone === 'ok' ? '#089981' : auto.tone === 'warn' ? '#ff9800' : '#787b86' }}>{auto.text}</span>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!!auto.enabled}
-            disabled={auto.enabled == null}
-            onClick={() => auto.onToggle(!auto.enabled)}
-            className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-40 ${auto.enabled ? 'bg-[#2962ff]' : 'bg-[#363a45]'}`}
-            title={auto.enabled ? 'Auto paper trading is on: click to stop new orders' : 'Auto paper trading is off: click to let the service place orders'}
-          >
-            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${auto.enabled ? 'left-3.5' : 'left-0.5'}`} />
-          </button>
+      {strat && showTradeList && (
+        <div className={section}>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h3 className="font-medium text-[#d1d4dc]">Recent trades</h3>
+            <button type="button" onClick={() => onShowTester('trades')} className="rounded px-1 py-0.5 text-[#7ea4ff] hover:bg-[#2a2e39]">
+              Full tester
+            </button>
+          </div>
+          {recentTrades.length ? (
+            <ul className="space-y-0.5">
+              {recentTrades.map((trade) => {
+                const money = tradeMoney?.(trade);
+                return (
+                  <li key={trade.id}>
+                    <button
+                      type="button"
+                      aria-pressed={pinned?.id === trade.id}
+                      onClick={() => onSelectTrade(trade)}
+                      className={`flex w-full flex-wrap items-center justify-between gap-x-2 rounded px-1.5 py-1 text-left tabular-nums hover:bg-[#1e222d] ${pinned?.id === trade.id ? 'bg-[#252f43] text-white' : ''}`}
+                    >
+                      <span>{mmdd(times[trade.entryIndex])} {hhmm(times[trade.entryIndex])}</span>
+                      <span className="text-[#9598a1]">{OUTCOME[trade.outcome]}</span>
+                      {money && (
+                        <span aria-label={`${formatTesterMoney(money.net, money.currency)} net after costs`} style={{ color: money.net < 0 ? DOWN : money.net > 0 ? UP : undefined }}>
+                          {formatTesterMoney(money.net, money.currency)}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="text-[#9598a1]">No trades on the loaded candles.</p>}
         </div>
-      ) : null}
+      )}
+
+      {!pinned && tradeSummary}
 
       {strat && read ? (
         <div className={section}>
-          <div className={head}>
-            Checklist · {mmdd(times[readIndex])} {hhmm(times[readIndex])}{' '}
-            <span className="normal-case tracking-normal">
-              {hovering
-                ? '(candle under the cursor)'
-                : lockedOn
-                  ? `(locked to the ${mmdd(times[pinned.entryIndex])} ${hhmm(times[pinned.entryIndex])} trade)`
-                  : showingPin
-                    ? '(the clicked trade’s confirmation candle)'
-                    : '(latest candle)'}
-            </span>
-            {lockedOn ? (
-              <button
-                type="button"
-                onClick={() => setLocked(false)}
-                title="Unlock: the checklist follows the cursor again"
-                className="ml-1 rounded px-1 normal-case tracking-normal text-[#2962ff] hover:bg-[#2a2e39]"
-              >
-                unlock ×
-              </button>
-            ) : showingPin ? (
-              <button
-                type="button"
-                onClick={() => setPinnedTrade(null)}
-                title="Back to the latest candle"
-                className="ml-1 rounded px-1 normal-case tracking-normal text-[#2962ff] hover:bg-[#2a2e39]"
-              >
-                latest ×
-              </button>
-            ) : null}
-          </div>
-          <ul className="space-y-1">
-            {STEPS.map((s, n) => {
-              const c = read.checks[s.key];
-              return (
-                <li key={s.key} className="flex gap-1.5 leading-snug">
-                  <span className="w-3 shrink-0 text-center font-semibold" style={{ color: MARK[c.state].color }}>
-                    {MARK[c.state].glyph}
-                  </span>
-                  <span>
-                    <span className="text-[#d1d4dc]">
-                      {n + 1} {s.label}
-                    </span>{' '}
-                    {c.lines ? (
-                      <>
-                        {c.lines.map((l, j) => (
-                          <span key={j} className="flex gap-1.5">
-                            <span className="w-3 shrink-0 text-center font-semibold" style={{ color: MARK[l.state].color }}>
-                              {MARK[l.state].glyph}
+          <details>
+            <summary className={disclosure}>
+              AR checklist · {mmdd(times[readIndex])} {hhmm(times[readIndex])}{' '}
+              <span className="normal-case tracking-normal">
+                {hovering ? '· hovered candle' : showingPin ? '· trade confirmation' : '· latest candle'}
+              </span>
+            </summary>
+            <ul className="space-y-1">
+              {STEPS.map((s) => {
+                const c = read.checks[s.key];
+                return (
+                  <li key={s.key}>
+                    <details>
+                      <summary className={disclosure}>
+                        {s.label}{' '}
+                        <span className="ml-1" style={{ color: MARK[c.state].color }}>{CHECK_STATUS[c.state]}</span>
+                      </summary>
+                      <div className="mb-1 space-y-0.5 pl-3 leading-snug text-[#9598a1]">
+                        {c.lines ? c.lines.map((line, index) => (
+                          <div key={index} className="flex gap-1.5">
+                            <span style={{ color: MARK[line.state].color }} aria-label={CHECK_STATUS[line.state]}>
+                              {MARK[line.state].glyph}
                             </span>
-                            <span className="text-[#9598a1]">{l.text}</span>
-                          </span>
-                        ))}
-                        {c.detail ? <span className="block pl-[18px] text-[#787b86]">{c.detail}</span> : null}
-                      </>
-                    ) : (
-                      <span className="text-[#9598a1]">{c.text}</span>
-                    )}
+                            <span>{line.text}</span>
+                          </div>
+                        )) : <p>{c.text}</p>}
+                        {c.detail && <p>{c.detail}</p>}
+                      </div>
+                    </details>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+          {(state.gamma || read.keyLevels) && (
+            <details className="mt-1 border-t border-[#2a2e39] pt-1">
+              <summary className={disclosure}>{showingPin ? 'Gamma at confirmation' : 'Gamma at candle'}</summary>
+              {state.gamma ? (
+                <div
+                  className="mt-1 flex gap-1.5 leading-snug"
+                  title="From the newest recorded gamma snapshot read before this candle closed (pnpm bt:gex), from the nearest expiry as on his screen unless set otherwise. Above the flip: positive gamma (he takes profit quickly, skips breakouts); below: negative (hold toward the next major level). Transition: between the flip and the band's edge either side of it."
+                >
+                  <span className="w-3 shrink-0 text-center" style={{ color: read.gamma ? (read.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}>
+                    γ
                   </span>
-                </li>
-              );
-            })}
-          </ul>
-          {state.gamma ? (
-            <div
-              className="mt-1 flex gap-1.5 leading-snug"
-              title="From the newest recorded gamma snapshot read before this candle closed (pnpm bt:gex), from the nearest expiry as on his screen unless set otherwise. Above the flip: positive gamma (he takes profit quickly, skips breakouts); below: negative (hold toward the next major level). Transition: between the flip and the band's edge either side of it."
-            >
-              <span className="w-3 shrink-0 text-center" style={{ color: read.gamma ? (read.gamma.regime === 'positive' ? UP : DOWN) : MUTED }}>
-                γ
-              </span>
-              <span className="text-[#9598a1]">
-                {read.gamma
-                  ? `${(read.gamma.zone ?? read.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(read.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
-                      read.gamma.flip != null
-                        ? `${read.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${fmt(read.gamma.flip)}`
-                        : 'no flip in range (net GEX sign)'
-                    }${read.gamma.scope === 'nearest' ? ' · nearest expiry' : ''} · snapshot ${mmdd(wallClock(read.gamma.asOf, displayTz))}`
-                  : state.gamma.snapshots
-                    ? 'Gamma: no snapshot covers this candle (recording started later, or it is over 4 days old)'
-                    : 'Gamma: no snapshots recorded for this symbol (pnpm bt:gex)'}
-              </span>
-            </div>
-          ) : null}
-          {read.keyLevels ? (
-            <div
-              className="mt-1 flex gap-1.5 leading-snug"
-              title="His one or two levels planned before the open: the session's first fresh gamma snapshot picks the major levels with the most labels (then the nearest to price). Only these are gamma locations today; the others are still targets."
-            >
-              <span className="w-3 shrink-0 text-center" style={{ color: GAMMA_FRESH }}>
-                ◆
-              </span>
-              <span className="text-[#9598a1]">
-                Key levels today: <span className="text-[#d1d4dc]">{read.keyLevels.names.join(' · ')}</span> (picked at{' '}
-                {new Date(wallClock(read.keyLevels.time, displayTz) * 1000).toISOString().slice(11, 16)})
-              </span>
-            </div>
-          ) : null}
+                  <span className="text-[#9598a1]">
+                    {read.gamma
+                      ? `${(read.gamma.zone ?? read.gamma.regime).replace(/^./, (c) => c.toUpperCase())}${(read.gamma.zone ?? '').includes('transition') ? '' : ' gamma'}: ${
+                          read.gamma.flip != null
+                            ? `${read.gamma.regime === 'positive' ? 'above' : 'below'} the flip ${fmt(read.gamma.flip)}`
+                            : 'no flip in range (net GEX sign)'
+                        }${read.gamma.scope === 'nearest' ? ' · nearest expiry' : ''} · snapshot ${mmdd(wallClock(read.gamma.asOf, displayTz))}`
+                      : state.gamma.snapshots
+                        ? 'Gamma: no snapshot covers this candle (recording started later, or it is over 4 days old)'
+                        : 'Gamma: no snapshots recorded for this symbol (pnpm bt:gex)'}
+                  </span>
+                </div>
+              ) : null}
+              {read.keyLevels ? (
+                <div
+                  className="mt-1 flex gap-1.5 leading-snug"
+                  title="His one or two levels planned before the open: the session's first fresh gamma snapshot picks the major levels with the most labels (then the nearest to price). Only these are gamma locations today; the others are still targets."
+                >
+                  <span className="w-3 shrink-0 text-center" style={{ color: GAMMA_FRESH }}>
+                    ◆
+                  </span>
+                  <span className="text-[#9598a1]">
+                    Session levels · {mmdd(times[readIndex])}{' '}
+                    <span className="text-[#d1d4dc]">{read.keyLevels.names.join(' · ')}</span> (picked at{' '}
+                    {hhmm(wallClock(read.keyLevels.time, displayTz))})
+                  </span>
+                </div>
+              ) : null}
+            </details>
+          )}
           {skipHere.map((k, n) => (
             <div key={n} className="mt-1 rounded bg-[#2a2e39] px-1.5 py-1 leading-snug text-[#b2b5be]">
               ✕ Skipped {k.dir}: {k.reason}
             </div>
           ))}
-          {tradeHere ? (
-            <div className="mt-1 rounded bg-[#1e222d] px-1.5 py-1 leading-snug">
-              In a {tradeHere.dir} from {fmt(tradeHere.entry)} · stop {fmt(tradeHere.stop)} · target {fmt(tradeHere.target)}
-            </div>
-          ) : null}
         </div>
       ) : null}
 
-      {strat && sum ? (
+      {auto || (minVolume != null && onMinVolume) ? (
         <div className={section}>
-          <div className={head}>Trades on this chart · before costs</div>
-          {sum.trades ? (
-            <div className="mb-1.5 grid grid-cols-3 gap-1 text-center tabular-nums">
-              <div className="rounded bg-[#1e222d] py-1">
-                <div className="text-[13px] text-[#d1d4dc]">{sum.trades}</div>
-                <div className="text-[10px] text-[#787b86]">
-                  trades · {Math.round((100 * sum.wins) / sum.trades)}% won
-                </div>
-              </div>
-              <div className="rounded bg-[#1e222d] py-1">
-                <div className="text-[13px]" style={{ color: sum.points >= 0 ? UP : DOWN }}>
-                  {sum.points >= 0 ? '+' : ''}
-                  {fmt(sum.points)}
-                </div>
-                <div className="text-[10px] text-[#787b86]">points</div>
-              </div>
-              <div className="rounded bg-[#1e222d] py-1">
-                <div className="text-[13px] text-[#d1d4dc]">{fmtR(sum.medianR)}</div>
-                <div className="text-[10px] text-[#787b86]">median · avg {fmtR(sum.avgR)}</div>
-              </div>
-            </div>
-          ) : (
-            <div className="mb-1 text-[#787b86]">No finished trades in the loaded candles yet.</div>
+          {auto && (
+            <p className="mb-1">
+              Auto paper{' '}
+              <span style={{ color: auto.tone === 'ok' ? UP : auto.tone === 'warn' ? '#ff9800' : MUTED }}>
+                {auto.text}
+              </span>
+            </p>
           )}
-          <ul className="max-h-40 space-y-0.5 overflow-y-auto">
-            {[...strat.trades].reverse().slice(0, 30).map((t) => (
-              <li
-                key={t.id}
-                className={`group flex items-center rounded hover:bg-[#2a2e39] ${pinned?.id === t.id ? 'bg-[#2a2e39]' : ''} ${
-                  lockedOn && pinned?.id === t.id ? 'ring-1 ring-[#2962ff]' : ''
-                }`}
+          <details>
+            <summary className={disclosure}>Settings</summary>
+            {minVolume != null && onMinVolume && (
+              <label
+                className="flex items-center justify-between gap-2 py-1.5"
+                title={
+                  'His "low participation": no trade when the last 30 minutes traded less than this × the usual volume for ' +
+                  'that time of day (median of the previous 20 days). The number is ours; he gives none. 0 = off. ' +
+                  'Applies to every chart.'
+                }
               >
+                <span>
+                  Low volume below <span className="text-[#787b86]">× usual · 0 = off · all charts</span>
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={3}
+                  step={0.1}
+                  value={minVolume}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (e.target.value !== '' && Number.isFinite(n) && n >= 0) onMinVolume(Math.min(3, n));
+                  }}
+                  className="w-14 rounded border border-[#363a45] bg-[#131722] px-1.5 py-0.5 text-right tabular-nums text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+                />
+              </label>
+            )}
+            {auto && (
+              <div
+                className="flex items-center justify-between gap-2 py-1.5"
+                title={auto.title ?? 'Disabling auto paper trading stops new orders. The service still manages an open position to its exit.'}
+              >
+                <span>Auto paper trading</span>
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center justify-between px-1 py-0.5 text-left tabular-nums"
-                  onMouseEnter={() => onFocusTrade(t.id)}
-                  onMouseLeave={() => onFocusTrade(null)}
-                  onClick={() => {
-                    setPinnedTrade(t.id);
-                    onGoTo(t.entryIndex);
-                    onTradeGamma?.(t);
-                  }}
-                  onDoubleClick={() => setMoneyOpen((cur) => (cur === t.id ? null : t.id))}
-                  title={[
-                    t.warnings.length ? `Taken with warnings:\n${t.warnings.join('\n')}` : 'All four steps passed',
-                    t.stack ? `Stacked-imbalance zone at the fill: ${t.stack === 'zone' ? 'yes' : t.stack === 'none' ? 'no' : 'no footprint data'}` : '',
-                    t.flow
-                      ? `Order flow (${t.flow.source === 'ticks' ? 'recorded ticks' : 'estimated footprint'}): absorption ${t.flow.volRatio.toFixed(1)}× volume, flip ${Math.round(t.flow.flipShare * 100)}% of volume`
-                      : '',
-                    t.entryRule === 'lvn' ? 'Filled at the confirmation candle’s LVN' : '',
-                    strat.trades.some((x) => x.gamma) || state.gamma?.snapshots ? gammaTip(t, times, chartSecs, displayTz) : '',
-                  ]
-                    .filter(Boolean)
-                    .join('\n')}
+                  role="switch"
+                  aria-label="Auto paper trading"
+                  aria-checked={!!auto.enabled}
+                  disabled={auto.enabled == null}
+                  onClick={() => auto.onToggle(!auto.enabled)}
+                  className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-40 ${auto.enabled ? 'bg-[#2962ff]' : 'bg-[#363a45]'}`}
+                  title={auto.enabled ? 'Auto paper trading is on: click to stop new orders' : 'Auto paper trading is off: click to let the service place orders'}
                 >
-                  <span>
-                    <span style={{ color: t.dir === 'long' ? UP : DOWN }}>{t.dir === 'long' ? '▲' : '▼'}</span>{' '}
-                    {mmdd(times[t.entryIndex])} {hhmm(times[t.entryIndex])}
-                    {t.warnings.length ? <span className="text-[#ffb74d]"> △</span> : null}
-                    {t.stack === 'zone' ? <span className="text-[#4db6ac]"> ≡</span> : null}
-                    <GammaMark t={t} />
-                  </span>
-                  <span>
-                    <span className="text-[#787b86]">{t.outcome} </span>
-                    <span style={{ color: t.r == null ? MUTED : t.r >= 0 ? UP : DOWN }}>{fmtR(t.r)}</span>
-                  </span>
+                  <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${auto.enabled ? 'left-3.5' : 'left-0.5'}`} />
                 </button>
-                {tradeMoney ? (
-                  <button
-                    type="button"
-                    aria-pressed={moneyOpen === t.id}
-                    title="Money breakdown: size, gross, every charge, net (or double-click the trade)"
-                    onClick={() => setMoneyOpen((cur) => (cur === t.id ? null : t.id))}
-                    className={`shrink-0 px-1 py-0.5 text-[11px] ${
-                      moneyOpen === t.id
-                        ? 'text-[#2962ff]'
-                        : 'text-[#5d606b] opacity-0 hover:text-[#d1d4dc] focus-visible:opacity-100 group-hover:opacity-100'
-                    }`}
-                  >
-                    ₹
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  aria-pressed={lockedOn && pinned?.id === t.id}
-                  title={
-                    lockedOn && pinned?.id === t.id
-                      ? 'Unlock: the checklist follows the cursor again'
-                      : 'Lock the checklist on this trade while you move around the chart'
-                  }
-                  onClick={() => {
-                    if (lockedOn && pinned?.id === t.id) {
-                      setLocked(false);
-                      return;
-                    }
-                    setPinnedTrade(t.id);
-                    setLocked(true);
-                    onGoTo(t.entryIndex);
-                    onTradeGamma?.(t);
-                  }}
-                  className={`shrink-0 px-1 py-0.5 ${
-                    lockedOn && pinned?.id === t.id
-                      ? 'text-[#2962ff]'
-                      : 'text-[#5d606b] opacity-0 hover:text-[#d1d4dc] focus-visible:opacity-100 group-hover:opacity-100'
-                  }`}
-                >
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    <path d="M10.5 1.5 14.5 5.5 13 6l-2.5 2.5.5 3.5-1 1-3-3-4 4.5-1-1L6.5 9l-3-3 1-1 3.5.5L10.5 3z" />
-                  </svg>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {moneyOpen != null && tradeMoney
-            ? (() => {
-                const t = strat.trades.find((x) => x.id === moneyOpen);
-                return t ? <TradeMoneyBox t={t} m={tradeMoney(t)} times={times} decimals={decimals} onClose={() => setMoneyOpen(null)} /> : null;
-              })()
-            : null}
-          {gammaPin ? (
-            <div className="mt-1 flex items-center justify-between gap-1 rounded bg-[#1e222d] px-1.5 py-1 text-[11px]">
-              <span style={{ color: gammaPin.stale ? GAMMA_OLD : GAMMA_FRESH }}>γ</span>
-              <span className="min-w-0 flex-1 text-[#b2b5be]">{gammaPin.text}</span>
-              <button type="button" onClick={gammaPin.onClear} className="shrink-0 px-1 text-[#787b86] hover:text-[#d1d4dc]" title="Remove these gamma lines">
-                ✕
-              </button>
-            </div>
-          ) : null}
-          <div className="mt-1 text-[10px] leading-snug text-[#5d606b]">
-            {strat.trades.some((x) => x.gamma) ? (
-              <>
-                <span style={{ color: GAMMA_FRESH }}>γ</span> gamma snapshot 60 min old or less,{' '}
-                <span style={{ color: GAMMA_OLD }}>γ</span> older, none = no snapshot; click a trade to draw its
-                levels.{' '}
-              </>
-            ) : null}
-            {strat.skips.length} setups skipped (✕ on the chart; hover one to read why).{' '}
-            Confirmation reads the footprint (selling or buying at the level fails, then the delta flips): only
-            footprints from recorded ticks confirm, unless the AR settings also allow 1-minute estimates (exploration;
-            those trades are marked est.).{' '}
-            Costs, drawdown and A/B comparisons: Strategy Tester (bottom bar).
-          </div>
+              </div>
+            )}
+          </details>
         </div>
       ) : null}
+
+      {moneyTrade && tradeMoney && (
+        <TradeMoneyBox t={moneyTrade} m={tradeMoney(moneyTrade)} times={times} decimals={decimals} onClose={() => setMoneyOpen(null)} />
+      )}
+
+      {!!strat?.skips.length && (
+        <p className={`${section} leading-snug text-[#9598a1]`}>
+          {strat.skips.length} skipped setups. Hover a chart marker for its reason.
+        </p>
+      )}
 
       {strat && state.gammaEffect ? (
         <GammaEffect
@@ -857,8 +788,8 @@ function GammaEffect({
   );
   const sub = 'mt-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#787b86]';
   return (
-    <div className={section}>
-      <div className={head}>{on ? 'What gamma changed' : 'What gamma would change (if on)'}</div>
+    <details className={section}>
+      <summary className={`${head} cursor-pointer`}>{on ? 'What gamma changed' : 'What gamma would change (if on)'}</summary>
       <div className="text-[#b2b5be]">
         With gamma {fmtR(d.rOn)} · without {fmtR(d.rOff)}{' '}
         <span className="text-[#787b86]">(closed trades, before costs)</span>
@@ -897,7 +828,7 @@ function GammaEffect({
         The same candles run with gamma {on ? 'off' : 'on (levels)'}, trade by trade. Each candle only sees gamma snapshots read
         before it closed.
       </div>
-    </div>
+    </details>
   );
 }
 

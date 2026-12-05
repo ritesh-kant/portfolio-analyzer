@@ -31,7 +31,7 @@ export interface ArDrawState {
   /** Stacked-imbalance zones; traded-through ones are drawn only when `stackUsed`. */
   stacks: StackZone[];
   stackUsed: boolean;
-  /** Trade to emphasise (hovered in the panel). */
+  /** Selected trade, or the hovered trade when there is no selection. */
   focusTrade: number | null;
   decimals: number;
 }
@@ -52,8 +52,8 @@ const EMPTY: ArDrawState = {
   decimals: 2,
 };
 
-const TRADE_WIN = 'rgba(8, 153, 129, 0.16)';
-const TRADE_RISK = 'rgba(242, 54, 69, 0.16)';
+const TRADE_WIN = 'rgba(8, 153, 129, 0.06)';
+const TRADE_RISK = 'rgba(242, 54, 69, 0.06)';
 
 const SESSION_STYLE: Record<SessionBox['key'], { fill: string; edge: string; text: string }> = {
   asia: { fill: 'rgba(126, 87, 194, 0.16)', edge: 'rgba(126, 87, 194, 0.55)', text: '#b39ddb' },
@@ -130,6 +130,7 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
         target.useMediaCoordinateSpace(({ context, mediaSize }) => {
           this.paintFront(context, mediaSize.width);
           this.paintTradesFront(context, mediaSize.width);
+          this.flushLabels(context, mediaSize.width);
         }),
     }),
   };
@@ -259,7 +260,16 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
       this.placed.push(boxAt(spot.x, spot.above));
       ctx.fillStyle = l.color;
       ctx.textBaseline = spot.above ? 'bottom' : 'top';
-      ctx.fillText(l.text, spot.x, spot.above ? l.y - 1 : l.y + 1);
+      const textY = spot.above ? l.y - 1 : l.y + 1;
+      if (l.prio >= 5) {
+        ctx.save();
+        ctx.strokeStyle = '#131722';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(l.text, spot.x, textY);
+        ctx.restore();
+      }
+      ctx.fillText(l.text, spot.x, textY);
     }
     this.queued = [];
   }
@@ -337,11 +347,12 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
 
   private paintTradesBack(ctx: CanvasRenderingContext2D, w: number) {
     for (const t of this.state.trades) {
+      if (this.state.focusTrade != null && this.state.focusTrade !== t.id && t.outcome !== 'open') continue;
       const x = this.span(t.entryIndex, t.exitIndex ?? this.state.lastIndex, w, t.exitIndex == null);
       if (!x) continue;
       const focus = this.state.focusTrade === t.id;
-      this.band(ctx, x, Math.min(t.entry, t.target), Math.max(t.entry, t.target), focus ? 'rgba(8, 153, 129, 0.3)' : TRADE_WIN);
-      this.band(ctx, x, Math.min(t.entry, t.stop), Math.max(t.entry, t.stop), focus ? 'rgba(242, 54, 69, 0.3)' : TRADE_RISK);
+      this.band(ctx, x, Math.min(t.entry, t.target), Math.max(t.entry, t.target), focus ? 'rgba(8, 153, 129, 0.14)' : TRADE_WIN);
+      this.band(ctx, x, Math.min(t.entry, t.stop), Math.max(t.entry, t.stop), focus ? 'rgba(242, 54, 69, 0.14)' : TRADE_RISK);
     }
   }
 
@@ -349,14 +360,23 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
     const fmtR = (r: number | null) => (r == null ? '' : `${r >= 0 ? '+' : ''}${r.toFixed(1)}R`);
     ctx.font = LABEL_FONT;
     for (const t of this.state.trades) {
+      const selected = this.state.focusTrade === t.id;
+      const subdued = this.state.focusTrade != null && !selected && t.outcome !== 'open';
       const x = this.span(t.entryIndex, t.exitIndex ?? this.state.lastIndex, w, t.exitIndex == null);
-      if (x) {
+      if (x && !subdued) {
         this.hline(ctx, x, t.entry, 'rgba(209, 212, 220, 0.8)');
         this.hline(ctx, x, t.stop, 'rgba(242, 54, 69, 0.8)');
         this.hline(ctx, x, t.target, 'rgba(8, 153, 129, 0.8)');
+        if (selected) {
+          const anchor = Math.max(x[0], x[1] - 6);
+          const fmt = (price: number) => price.toFixed(this.state.decimals);
+          this.label(`Entry ${fmt(t.entry)}`, anchor, t.entry, '#d1d4dc', true, 5);
+          this.label(`Initial stop ${fmt(t.stop)}`, anchor, t.stop, '#ef9a9a', t.dir === 'short', 5);
+          this.label(`Target ${fmt(t.target)}`, anchor, t.target, '#80cbc4', t.dir === 'long', 5);
+        }
       }
       // the stop after breakeven / trail moves: a dashed step from the candle after each move to the next one
-      const moves = t.stopMoves ?? [];
+      const moves = subdued ? [] : t.stopMoves ?? [];
       for (let k = 0; k < moves.length; k++) {
         const m = moves[k]!;
         // in force from the candle after the move through the candle that decided the next one (or the exit)
@@ -369,9 +389,9 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
       const ey = this.y(t.entry);
       const long = t.dir === 'long';
       if (ex != null && ey != null && ex > -10 && ex < w + 10) {
-        ctx.fillStyle = long ? '#26a69a' : '#ef5350';
+        ctx.fillStyle = subdued ? 'rgba(149, 152, 161, 0.38)' : long ? '#26a69a' : '#ef5350';
         ctx.beginPath();
-        const s = 6;
+        const s = subdued ? 4 : 6;
         const tip = long ? ey + 3 : ey - 3;
         const base = long ? tip + s : tip - s;
         ctx.moveTo(ex, tip);
@@ -379,19 +399,25 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
         ctx.lineTo(ex + s, base);
         ctx.closePath();
         ctx.fill();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = long ? 'top' : 'bottom';
-        ctx.fillText(`AR ${t.dir}`, ex, long ? base + 2 : base - 2);
+        if (!subdued && !selected) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = long ? 'top' : 'bottom';
+          ctx.fillText(`AR ${t.dir}`, ex, long ? base + 2 : base - 2);
+        }
       }
       // order-flow trades: the absorption candle's extreme, in orange
-      if (t.flow) {
+      if (t.flow && !subdued) {
         const ax = this.x(t.flow.absorbIndex);
         const ay = this.y(t.flow.absorbPrice);
         if (ax != null && ay != null && ax > -10 && ax < w + 10) {
-          ctx.fillStyle = '#ffa726';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = long ? 'top' : 'bottom';
-          ctx.fillText(t.flow.source === 'ticks' ? 'absorbed' : 'absorbed (est.)', ax, long ? ay + 4 : ay - 4);
+          const text = t.flow.source === 'ticks' ? 'absorbed' : 'absorbed (est.)';
+          if (selected) this.label(text, ax, t.flow.absorbPrice, '#ffa726', !long, 3);
+          else {
+            ctx.fillStyle = '#ffa726';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = long ? 'top' : 'bottom';
+            ctx.fillText(text, ax, long ? ay + 4 : ay - 4);
+          }
         }
       }
       // exit: a dot coloured by the result, with R
@@ -400,18 +426,22 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
         const xy = this.y(t.exit);
         if (xx != null && xy != null && xx > -10 && xx < w + 40) {
           const won = (t.points ?? 0) > 0;
-          ctx.fillStyle = won ? '#26a69a' : '#ef5350';
+          const color = won ? '#26a69a' : '#ef5350';
+          ctx.fillStyle = subdued ? 'rgba(149, 152, 161, 0.38)' : color;
           ctx.beginPath();
-          ctx.arc(xx, xy, 3.5, 0, Math.PI * 2);
+          ctx.arc(xx, xy, subdued ? 2.5 : 3.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(`${t.outcome} ${fmtR(t.r)}`, xx + 6, xy);
+          if (selected) this.label(`${t.outcome} ${fmtR(t.r)}`, xx + 4, t.exit, color, false, 3);
+          else if (!subdued) {
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`${t.outcome} ${fmtR(t.r)}`, xx + 6, xy);
+          }
         }
       }
     }
     // skipped setups: a small grey ✕ (hover the candle to read why in the panel)
-    ctx.fillStyle = 'rgba(149, 152, 161, 0.85)';
+    ctx.fillStyle = this.state.focusTrade == null ? 'rgba(149, 152, 161, 0.85)' : 'rgba(149, 152, 161, 0.45)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const k of this.state.skips) {
@@ -527,6 +557,5 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
       this.placed.push({ x0: px - tw / 2 - 2, x1: px + tw / 2 + 2, y0: high ? py - 4 - LABEL_H : py + 4, y1: high ? py - 4 : py + 4 + LABEL_H });
     }
     ctx.textAlign = 'start';
-    this.flushLabels(ctx, w);
   }
 }

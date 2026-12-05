@@ -1,6 +1,6 @@
 import type { ArStrategyCfg } from './ar-strategy';
 import { AVP_DEFAULTS, VP_DEFAULTS, type VpSettings } from './drawings';
-import type { GexConvention, GexStyle } from './gex';
+import type { GexConvention, GexHistogramMode, GexStyle } from './gex';
 import { DEFAULT_ROWS } from './volume-profile';
 
 /** Anchored volume profile: default number of price rows (finer than the session/fixed-range profiles). */
@@ -64,8 +64,8 @@ export interface IndicatorCfg {
   volStatus?: boolean;
   /** Gamma levels: who is assumed short the options (absent = dealers long calls, short puts). */
   gexConvention?: GexConvention;
-  /** Gamma levels: draw net GEX by strike in a column right of the prices (absent = on). */
-  gexProfile?: boolean;
+  /** Gamma histogram mode. Older saved booleans map to Compact (true) or Off (false). */
+  gexProfile?: GexHistogramMode | boolean;
   /** Gamma levels: tint the pane green above the gamma flip (HVL) and red below it (absent = on). */
   gexZones?: boolean;
   /** Gamma levels: background strength, % of the default tint (absent = 100). */

@@ -7,14 +7,17 @@ import type {
   SeriesType,
   Time,
 } from 'lightweight-charts';
-import { confluenceWord, fmtGex } from '../../lib/tv/gex';
+import { confluenceWord, fmtGex, type GexHistogramMode } from '../../lib/tv/gex';
 
 export interface GexBar {
+  strike: number;
   /** Strike as drawn on this chart (already moved by the futures premium). */
   price: number;
   /** Net GEX at the strike, money per 1% move (+ damps moves, − amplifies them). */
   net: number;
 }
+
+export type GexHistogramRow = GexBar & { y: number };
 
 /** One strike's TanukiTrade labels, at its chart price. */
 export interface GexTagRow {
@@ -47,15 +50,15 @@ const POS_TEXT = '#26a69a';
 const NEG_TEXT = '#ef5350';
 const ZONE_POS = (a: number) => `rgba(8, 153, 129, ${a})`;
 const ZONE_NEG = (a: number) => `rgba(242, 54, 69, ${a})`;
-/** Extra price-axis width the column takes, right of the price labels. */
-export const GEX_STRIP_WIDTH = 120;
+/** Extra price-axis width, in CSS pixels. */
+export const GEX_STRIP_WIDTH = { off: 0, compact: 40, full: 120 } as const;
 /** Room kept for the value label after the longest bar. */
 const LABEL_ROOM = 46;
 
 /**
  * Net gamma exposure by strike (MenthorQ's "Net GEX" column), drawn in its own strip inside the price axis,
  * right of the price labels, so it never covers candles or indicators. The chart widens the right price
- * scale by `GEX_STRIP_WIDTH` while it is on. One bar per strike grows right from the strip's left edge,
+ * scale by the selected strip width while it is on. One bar per strike grows right from the strip's left edge,
  * green where dealer hedging damps moves and red where it amplifies them; length is relative to the largest
  * strike on screen, so zooming the price axis re-scales it.
  */
@@ -63,6 +66,7 @@ export class GexProfilePrimitive implements ISeriesPrimitive<Time> {
   private series: ISeriesApi<SeriesType, Time> | null = null;
   private requestUpdate: (() => void) | null = null;
   private bars: GexBar[] = [];
+  private mode: GexHistogramMode = 'off';
   private currency: 'INR' | 'USD' = 'INR';
   /** Gamma flip as drawn on this chart; null = no regime background. */
   private flip: number | null = null;
@@ -223,11 +227,22 @@ export class GexProfilePrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate?.();
   }
 
-  /** Strikes sorted by price; pass none to draw nothing. */
-  setState(bars: GexBar[], currency: 'INR' | 'USD' = 'INR') {
+  setHistogram(bars: GexBar[], mode: GexHistogramMode, currency: 'INR' | 'USD' = 'INR') {
     this.bars = bars;
+    this.mode = mode;
     this.currency = currency;
     this.requestUpdate?.();
+  }
+
+  histogramRows(height: number, overscan = 0): GexHistogramRow[] {
+    const series = this.series;
+    if (!series || this.mode === 'off') return [];
+    const rows: GexHistogramRow[] = [];
+    for (const bar of this.bars) {
+      const y = series.priceToCoordinate(bar.price);
+      if (y != null && y >= -overscan && y <= height + overscan && bar.net !== 0) rows.push({ ...bar, y });
+    }
+    return rows;
   }
 
   private paintZones(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -265,15 +280,10 @@ export class GexProfilePrimitive implements ISeriesPrimitive<Time> {
   }
 
   private paint(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const series = this.series;
-    if (!series || !this.bars.length) return;
-    const rows: { y: number; net: number }[] = [];
-    for (const b of this.bars) {
-      const y = series.priceToCoordinate(b.price);
-      if (y != null && y >= -20 && y <= h + 20 && b.net !== 0) rows.push({ y, net: b.net });
-    }
+    const rows = this.histogramRows(h, 20);
     if (!rows.length) return;
-    const x0 = w - GEX_STRIP_WIDTH;
+    const width = GEX_STRIP_WIDTH[this.mode];
+    const x0 = w - width;
     // A hairline between the price labels and the column.
     ctx.fillStyle = '#2a2e39';
     ctx.fillRect(x0, 0, 1, h);
@@ -283,8 +293,8 @@ export class GexProfilePrimitive implements ISeriesPrimitive<Time> {
     let gap = Infinity;
     for (let i = 1; i < rows.length; i += 1) gap = Math.min(gap, Math.abs(rows[i]!.y - rows[i - 1]!.y));
     const barH = Math.max(1, Math.min(Number.isFinite(gap) ? gap - 2 : 10, 12));
-    const maxLen = GEX_STRIP_WIDTH - LABEL_ROOM - 8;
-    const showText = barH >= 7;
+    const maxLen = width - (this.mode === 'full' ? LABEL_ROOM : 0) - 8;
+    const showText = this.mode === 'full' && barH >= 7;
 
     ctx.font = '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
     ctx.textAlign = 'left';

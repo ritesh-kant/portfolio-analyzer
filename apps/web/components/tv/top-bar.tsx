@@ -1,18 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { TIMEFRAMES } from '../../lib/tv/timeframes';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { TIMEFRAMES, timeframeById } from '../../lib/tv/timeframes';
+import type { GexHistogramMode } from '../../lib/tv/gex';
 import type { FootprintStyle } from './footprint-series';
+import { GexHistogramField } from './gex-histogram';
 import { Icons } from './icons';
+import { BigTradesSettings, type BigTradesSettingsProps } from './big-trades-control';
 
 export type ChartType = 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'ha';
 
-/** Chart-type menu entries: the plain types plus Volume footprint (a mode of the candles, with its own settings). */
-export type ChartMenuId = ChartType | 'footprint';
-
-export const CHART_TYPES: {
-  id: ChartMenuId;
+const CHART_TYPES: {
+  id: ChartType;
   label: string;
   icon: (p: { size?: number }) => ReactNode;
 }[] = [
@@ -22,7 +22,6 @@ export const CHART_TYPES: {
   { id: 'bars', label: 'Bars', icon: Icons.bars },
   { id: 'line', label: 'Line', icon: Icons.line },
   { id: 'area', label: 'Area', icon: Icons.area },
-  { id: 'footprint', label: 'Volume footprint', icon: Icons.footprint },
 ];
 
 export interface FootprintUi {
@@ -49,12 +48,17 @@ function Menu({
   trigger,
   children,
 }: {
-  trigger: (open: boolean) => ReactNode;
+  trigger: (open: boolean, panelId: string) => ReactNode;
   children: (close: () => void) => ReactNode;
 }) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const panelId = useId();
   const open = pos != null;
+  const close = () => {
+    setPos(null);
+    ref.current?.querySelector('button')?.focus();
+  };
   useEffect(() => {
     if (!open) return;
     const off = (e: Event) => {
@@ -68,7 +72,15 @@ function Menu({
     };
   }, [open]);
   return (
-    <div ref={ref} className="relative shrink-0">
+    <div
+      ref={ref}
+      className="relative shrink-0"
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape') return;
+        event.stopPropagation();
+        close();
+      }}
+    >
       <div
         onClick={(e) => {
           if (open) return setPos(null);
@@ -81,21 +93,47 @@ function Menu({
           });
         }}
       >
-        {trigger(open)}
+        {trigger(open, panelId)}
       </div>
       {pos ? (
         <div
+          id={panelId}
           className="fixed z-50 max-h-[70vh] min-w-44 overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] py-1 shadow-xl"
           style={{ left: pos.left, top: pos.top }}
         >
-          {children(() => setPos(null))}
+          {children(close)}
         </div>
       ) : null}
     </div>
   );
 }
 
-const Sep = () => <div className="mx-1 h-5 w-px bg-[#2a2e39]" />;
+const Sep = ({ desktopOnly = false }: { desktopOnly?: boolean }) => (
+  <div className={`mx-1 h-5 w-px bg-[#2a2e39] ${desktopOnly ? 'hidden md:block' : ''}`} />
+);
+
+function OverlaySwitch({
+  label, on, onToggle, hint,
+}: {
+  label: string;
+  on: boolean;
+  onToggle: () => void;
+  hint: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      title={hint}
+      onClick={onToggle}
+      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-[#2a2e39]"
+    >
+      {label}
+      <span aria-hidden="true" className={on ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}>{on ? 'On' : 'Off'}</span>
+    </button>
+  );
+}
 
 interface Props {
   symbol: string;
@@ -106,13 +144,16 @@ interface Props {
   onChartType: (t: ChartType) => void;
   onIndicators: () => void;
   news: boolean;
+  newsUnavailableReason?: string;
   sessions: boolean;
   onSessions: () => void;
   onNews: () => void;
   replay: boolean;
   onReplay: () => void;
-  /** Extra control rendered right after Replay (the Big Trades switch). */
-  extra?: React.ReactNode;
+  layoutControl?: ReactNode;
+  bigTrades: BigTradesSettingsProps;
+  gammaAxisLabels?: { all: boolean; onToggle: () => void };
+  gammaHistogram?: { mode: GexHistogramMode; onChange: (mode: GexHistogramMode) => void };
   footprint: FootprintUi;
   onFootprint: (patch: Partial<FootprintUi>) => void;
   onFootprintStep: (dir: 1 | -1) => void;
@@ -130,11 +171,12 @@ interface Props {
 }
 
 export function TopBar(p: Props) {
-  const activeId: ChartMenuId = p.footprint.on ? 'footprint' : p.chartType;
-  const currentType = CHART_TYPES.find((c) => c.id === activeId)!;
+  const currentType = CHART_TYPES.find((c) => c.id === p.chartType)!;
   const TypeIcon = currentType.icon;
+  const overlaysOn = p.news || p.sessions || p.bigTrades.ui.on;
   const favs = TIMEFRAMES.filter((t) => FAVORITES.includes(t.id));
-  const extra = !FAVORITES.includes(p.tfId) ? TIMEFRAMES.find((t) => t.id === p.tfId) : undefined;
+  const currentInterval = timeframeById(p.tfId);
+  const showExtraInterval = !FAVORITES.includes(currentInterval.id);
   return (
     <div className="scrollbar-none flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[#2a2e39] bg-[#131722] px-2 text-[#d1d4dc] [&>*]:shrink-0">
       <Link
@@ -146,35 +188,45 @@ export function TopBar(p: Props) {
       </Link>
       <button
         type="button"
-        className={`${tbtn()} font-semibold md:min-w-[110px]`}
+        className="flex h-8 items-center gap-2 rounded border border-[#363a45] bg-[#1e222d] px-2.5 text-[13px] font-semibold hover:border-[#787b86] hover:bg-[#2a2e39] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ea4ff]"
         onClick={p.onOpenSearch}
-        title="Symbol search"
+        aria-label={`Search symbols, current symbol ${p.symbol}`}
+        aria-haspopup="dialog"
+        title="Search symbols"
       >
-        <Icons.search size={18} />
+        <span className="text-[#9598a1]"><Icons.search size={16} /></span>
         {p.symbol}
       </button>
-      <button type="button" className={tbtn()} onClick={p.onOpenSearch} title="Change symbol">
-        <Icons.plus size={18} />
-      </button>
       <Sep />
-      {favs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          className={tbtn(p.tfId === t.id)}
-          onClick={() => p.onTf(t.id)}
-        >
-          {t.label}
-        </button>
-      ))}
-      {extra ? (
-        <button type="button" className={tbtn(true)} onClick={() => p.onTf(extra.id)}>
-          {extra.label}
-        </button>
-      ) : null}
+      <div className="hidden items-center gap-0.5 md:flex">
+        {favs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={tbtn(p.tfId === t.id)}
+            aria-pressed={p.tfId === t.id}
+            onClick={() => p.onTf(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+        {showExtraInterval && (
+          <button type="button" className={tbtn(true)} aria-pressed onClick={() => p.onTf(currentInterval.id)}>
+            {currentInterval.label}
+          </button>
+        )}
+      </div>
       <Menu
-        trigger={() => (
-          <button type="button" className={`${tbtn()} px-1`} title="Time interval">
+        trigger={(open, panelId) => (
+          <button
+            type="button"
+            className={`${tbtn(open)} px-2 md:px-1`}
+            aria-label={`Time interval, ${currentInterval.label}`}
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            title="Time interval"
+          >
+            <span className="md:hidden">{currentInterval.label}</span>
             <Icons.chevron size={16} />
           </button>
         )}
@@ -184,6 +236,7 @@ export function TopBar(p: Props) {
             <button
               key={t.id}
               type="button"
+              aria-pressed={p.tfId === t.id}
               onClick={() => {
                 p.onTf(t.id);
                 close();
@@ -196,15 +249,23 @@ export function TopBar(p: Props) {
                   ? '1 week'
                   : t.label === 'M'
                     ? '1 month'
-                    : t.label.replace('m', ' minute').replace('h', ' hour')}
+                    : t.label.replace(/^(\d+)([mh])$/, (_, count, unit) =>
+                        `${count} ${unit === 'm' ? 'minute' : 'hour'}${count === '1' ? '' : 's'}`,
+                      )}
             </button>
           ))
         }
       </Menu>
-      <Sep />
+      <Sep desktopOnly />
       <Menu
-        trigger={() => (
-          <button type="button" className={tbtn()} title="Chart type">
+        trigger={(open, panelId) => (
+          <button
+            type="button"
+            className={tbtn(open)}
+            title="Chart type"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+          >
             <TypeIcon size={20} />
           </button>
         )}
@@ -217,15 +278,11 @@ export function TopBar(p: Props) {
                 key={c.id}
                 type="button"
                 onClick={() => {
-                  if (c.id === 'footprint') {
-                    p.onFootprint({ on: true });
-                  } else {
-                    p.onChartType(c.id);
-                    p.onFootprint({ on: false });
-                  }
+                  p.onChartType(c.id);
+                  p.onFootprint({ on: false });
                   close();
                 }}
-                className={`flex w-full items-center gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-[#2a2e39] ${activeId === c.id ? 'text-[#2962ff]' : ''}`}
+                className={`flex w-full items-center gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-[#2a2e39] ${!p.footprint.on && p.chartType === c.id ? 'text-[#2962ff]' : ''}`}
               >
                 <I size={18} />
                 {c.label}
@@ -234,29 +291,246 @@ export function TopBar(p: Props) {
           })
         }
       </Menu>
-      <Sep />
-      <button type="button" className={tbtn()} onClick={p.onIndicators}>
+      <Sep desktopOnly />
+      <button type="button" className={tbtn()} onClick={p.onIndicators} aria-label="Indicators">
         <Icons.indicators size={20} />
         <span className="hidden md:inline">Indicators</span>
       </button>
-      <button
-        type="button"
-        className={tbtn(p.news)}
-        onClick={p.onNews}
-        title="Company filings (NSE announcements / SEC EDGAR)"
+      <div className="flex items-center">
+        <button
+          type="button"
+          className={`${tbtn(p.footprint.on)} ${p.footprint.on ? 'rounded-e-none' : ''}`}
+          aria-label="Footprint"
+          aria-pressed={p.footprint.on}
+          onClick={() => p.onFootprint({ on: !p.footprint.on })}
+          title="Toggle Footprint on this chart"
+        >
+          <Icons.footprint size={18} />
+          <span className="hidden md:inline">Footprint</span>
+        </button>
+        {p.footprint.on ? (
+          <Menu
+            trigger={(open, panelId) => (
+              <button
+                type="button"
+                className={`${tbtn(true)} w-7 justify-center rounded-s-none border-s border-[#363a45] px-0 text-[#d1d4dc] ${open ? 'bg-[#363a45]' : 'hover:bg-[#363a45]'}`}
+                title="Footprint settings"
+                aria-expanded={open}
+                aria-controls={open ? panelId : undefined}
+              >
+                <Icons.chevron size={16} />
+              </button>
+            )}
+          >
+            {() => (
+              <div
+                className="w-64 space-y-3 px-4 py-3 text-[13px]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="font-semibold">Footprint settings</div>
+                <div className="flex items-center justify-between">
+                  <span>Row size</span>
+                  <span className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="h-6 w-6 rounded bg-[#2a2e39] hover:bg-[#363a45]"
+                      onClick={() => p.onFootprintStep(-1)}
+                    >
+                      −
+                    </button>
+                    <span className="w-14 text-center tabular-nums">{p.footprint.step}</span>
+                    <button
+                      type="button"
+                      className="h-6 w-6 rounded bg-[#2a2e39] hover:bg-[#363a45]"
+                      onClick={() => p.onFootprintStep(1)}
+                    >
+                      +
+                    </button>
+                  </span>
+                </div>
+                <label className="flex items-center justify-between">
+                  Style
+                  <select
+                    value={p.footprint.style}
+                    onChange={(e) => p.onFootprint({ style: e.target.value as FootprintStyle })}
+                    className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5"
+                  >
+                    <option value="profile">Bid x Ask + profile</option>
+                    <option value="split">Split (TradingView)</option>
+                  </select>
+                </label>
+                <label
+                  className="flex items-center justify-between"
+                  title="Estimate: a 1-minute bar with at least this many times the last hour's median volume. Its price range is coloured yellow (up minute) or red (down minute), with its volume in a bubble. It may be one large order or many small ones: there is no trade tape here."
+                >
+                  Big orders (est.)
+                  <select
+                    value={p.footprint.sweepX}
+                    disabled={p.footprint.style === 'split'}
+                    onChange={(e) => p.onFootprint({ sweepX: Number(e.target.value) })}
+                    className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 disabled:opacity-40"
+                  >
+                    <option value={0}>Off</option>
+                    {[3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n}× minute volume
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center justify-between">
+                  Auto row size
+                  <input
+                    type="checkbox"
+                    checked={p.footprint.auto}
+                    onChange={(e) => p.onFootprint({ auto: e.target.checked })}
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  Imbalance
+                  <select
+                    value={p.footprint.imbalance}
+                    onChange={(e) => p.onFootprint({ imbalance: Number(e.target.value) })}
+                    className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5"
+                  >
+                    {[2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {n * 100}%
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center justify-between">
+                  Highlight imbalances
+                  <input
+                    type="checkbox"
+                    checked={p.footprint.highlight}
+                    onChange={(e) => p.onFootprint({ highlight: e.target.checked })}
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  Stacked levels
+                  <select
+                    value={p.footprint.stackedLevels}
+                    disabled={!p.footprint.highlight}
+                    onChange={(e) => p.onFootprint({ stackedLevels: Number(e.target.value) })}
+                    className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 disabled:opacity-40"
+                  >
+                    <option value={0}>Off</option>
+                    {[2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {n}+ rows
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center justify-between">
+                  Value area
+                  <span className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={p.footprint.valueAreaPct}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) {
+                          p.onFootprint({ valueAreaPct: Math.min(100, Math.max(1, Math.round(v))) });
+                        }
+                      }}
+                      className="w-14 rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 text-right"
+                    />
+                    %
+                  </span>
+                </label>
+                <label className="flex items-center justify-between">
+                  Delta &amp; volume strip (bottom)
+                  <input
+                    type="checkbox"
+                    checked={p.footprint.showDelta}
+                    onChange={(e) => p.onFootprint({ showDelta: e.target.checked })}
+                  />
+                </label>
+                <p className="text-[11px] leading-snug text-[#787b86]">
+                  Where recorded ticks are unavailable, the footprint spreads each 1-minute bar&apos;s volume across its
+                  price range. See the coverage label for the data used on this chart.
+                </p>
+                <p className="text-[11px] leading-snug text-[#787b86]">
+                  <span className="text-[#e879f9]">Magenta</span> Delta cell: the candle and its delta
+                  disagree (green candle, negative delta, or red candle, positive delta).
+                </p>
+                <p className="text-[11px] leading-snug text-[#787b86]">
+                  Big orders (Bid x Ask style, estimated): a minute that traded far more than the last hour&apos;s
+                  usual, its price range in <span className="text-[#f5d90a]">yellow</span> when it went up or{' '}
+                  <span className="text-[#f23645]">red</span> when it went down, the bubble its volume. Real
+                  large-order sweeps need a trade tape this data source does not have.
+                </p>
+              </div>
+            )}
+          </Menu>
+        ) : null}
+      </div>
+      <Menu
+        trigger={(open, panelId) => (
+          <button
+            type="button"
+            className={tbtn(open || overlaysOn)}
+            aria-label="Overlays"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            title="Chart overlays"
+          >
+            <Icons.eye size={18} />
+            <span className="hidden md:inline">Overlays</span>
+            <Icons.chevron size={14} />
+          </button>
+        )}
       >
-        <Icons.bolt size={20} />
-        <span className="hidden md:inline">News</span>
-      </button>
-      <button
-        type="button"
-        className={tbtn(p.sessions)}
-        onClick={p.onSessions}
-        title="Session shading: tint hours outside regular trading, dash each trading-day start"
-      >
-        <Icons.sessions size={20} />
-        <span className="hidden md:inline">Sessions</span>
-      </button>
+        {() => (
+          <div className="w-64">
+            <OverlaySwitch
+              label="News"
+              on={p.news}
+              onToggle={p.onNews}
+              hint="Company filings (NSE announcements / SEC EDGAR)"
+            />
+            {p.news && p.newsUnavailableReason && (
+              <p className="px-3 pb-1.5 text-[11px] leading-snug text-[#9598a1]">
+                News unavailable for this symbol. {p.newsUnavailableReason}
+              </p>
+            )}
+            <OverlaySwitch
+              label="Sessions"
+              on={p.sessions}
+              onToggle={p.onSessions}
+              hint="Shade extended hours and mark the start of each trading day"
+            />
+            <OverlaySwitch
+              label={p.bigTrades.estimated ? 'Big Trades (est.)' : 'Big Trades'}
+              on={p.bigTrades.ui.on}
+              onToggle={() => p.bigTrades.onChange({ on: !p.bigTrades.ui.on })}
+              hint="Show large trades or, when tick data is unavailable, 1-minute volume spikes"
+            />
+            {p.bigTrades.ui.on && (
+              <details className="mt-1 border-t border-[#363a45]">
+                <summary className="cursor-pointer px-3 py-1.5 text-[12px] text-[#d1d4dc] hover:bg-[#2a2e39]">
+                  Big Trades settings
+                </summary>
+                <BigTradesSettings {...p.bigTrades} />
+              </details>
+            )}
+            {p.gammaAxisLabels && (
+              <OverlaySwitch
+                label="All gamma axis labels"
+                on={p.gammaAxisLabels.all}
+                onToggle={p.gammaAxisLabels.onToggle}
+                hint="Show every gamma level’s price label. The compact view labels HVL, C1, P1, and gamma levels used by the selected trade."
+              />
+            )}
+            {p.gammaHistogram && <GexHistogramField {...p.gammaHistogram} />}
+          </div>
+        )}
+      </Menu>
       <button
         type="button"
         className={tbtn(p.replay)}
@@ -266,164 +540,7 @@ export function TopBar(p: Props) {
         <Icons.replay size={20} />
         <span className="hidden md:inline">Replay</span>
       </button>
-      {p.extra}
-      {p.footprint.on ? (
-        <Menu
-          trigger={() => (
-            <button type="button" className={tbtn(true)} title="Volume footprint settings">
-              <Icons.gear size={18} />
-              <span className="hidden md:inline">Footprint</span>
-            </button>
-          )}
-        >
-          {() => (
-            <div
-              className="w-64 space-y-3 px-4 py-3 text-[13px]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="font-semibold">Footprint settings</div>
-              <div className="flex items-center justify-between">
-                <span>Row size</span>
-                <span className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    className="h-6 w-6 rounded bg-[#2a2e39] hover:bg-[#363a45]"
-                    onClick={() => p.onFootprintStep(-1)}
-                  >
-                    −
-                  </button>
-                  <span className="w-14 text-center tabular-nums">{p.footprint.step}</span>
-                  <button
-                    type="button"
-                    className="h-6 w-6 rounded bg-[#2a2e39] hover:bg-[#363a45]"
-                    onClick={() => p.onFootprintStep(1)}
-                  >
-                    +
-                  </button>
-                </span>
-              </div>
-              <label className="flex items-center justify-between">
-                Style
-                <select
-                  value={p.footprint.style}
-                  onChange={(e) => p.onFootprint({ style: e.target.value as FootprintStyle })}
-                  className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5"
-                >
-                  <option value="profile">Bid x Ask + profile</option>
-                  <option value="split">Split (TradingView)</option>
-                </select>
-              </label>
-              <label
-                className="flex items-center justify-between"
-                title="Estimate: a 1-minute bar with at least this many times the last hour's median volume. Its price range is coloured yellow (up minute) or red (down minute), with its volume in a bubble. It may be one large order or many small ones: there is no trade tape here."
-              >
-                Big orders (est.)
-                <select
-                  value={p.footprint.sweepX}
-                  disabled={p.footprint.style === 'split'}
-                  onChange={(e) => p.onFootprint({ sweepX: Number(e.target.value) })}
-                  className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 disabled:opacity-40"
-                >
-                  <option value={0}>Off</option>
-                  {[3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n}× minute volume
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center justify-between">
-                Auto row size
-                <input
-                  type="checkbox"
-                  checked={p.footprint.auto}
-                  onChange={(e) => p.onFootprint({ auto: e.target.checked })}
-                />
-              </label>
-              <label className="flex items-center justify-between">
-                Imbalance
-                <select
-                  value={p.footprint.imbalance}
-                  onChange={(e) => p.onFootprint({ imbalance: Number(e.target.value) })}
-                  className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5"
-                >
-                  {[2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      {n * 100}%
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center justify-between">
-                Highlight imbalances
-                <input
-                  type="checkbox"
-                  checked={p.footprint.highlight}
-                  onChange={(e) => p.onFootprint({ highlight: e.target.checked })}
-                />
-              </label>
-              <label className="flex items-center justify-between">
-                Stacked levels
-                <select
-                  value={p.footprint.stackedLevels}
-                  disabled={!p.footprint.highlight}
-                  onChange={(e) => p.onFootprint({ stackedLevels: Number(e.target.value) })}
-                  className="rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 disabled:opacity-40"
-                >
-                  <option value={0}>Off</option>
-                  {[2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      {n}+ rows
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center justify-between">
-                Value area
-                <span className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={p.footprint.valueAreaPct}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v)) {
-                        p.onFootprint({ valueAreaPct: Math.min(100, Math.max(1, Math.round(v))) });
-                      }
-                    }}
-                    className="w-14 rounded border border-[#363a45] bg-[#131722] px-2 py-0.5 text-right"
-                  />
-                  %
-                </span>
-              </label>
-              <label className="flex items-center justify-between">
-                Delta &amp; volume strip (bottom)
-                <input
-                  type="checkbox"
-                  checked={p.footprint.showDelta}
-                  onChange={(e) => p.onFootprint({ showDelta: e.target.checked })}
-                />
-              </label>
-              <p className="text-[11px] leading-snug text-[#787b86]">
-                Estimated from 1-minute bars: this data source has no tick or bid/ask feed, so each
-                minute&apos;s volume is spread over the rows it traded through. Needs the last ~7
-                sessions.
-              </p>
-              <p className="text-[11px] leading-snug text-[#787b86]">
-                <span className="text-[#e879f9]">Magenta</span> Delta cell: the candle and its delta
-                disagree (green candle, negative delta, or red candle, positive delta).
-              </p>
-              <p className="text-[11px] leading-snug text-[#787b86]">
-                Big orders (Bid x Ask style, estimated): a minute that traded far more than the last hour&apos;s
-                usual, its price range in <span className="text-[#f5d90a]">yellow</span> when it went up or{' '}
-                <span className="text-[#f23645]">red</span> when it went down, the bubble its volume. Real
-                large-order sweeps need a trade tape this data source does not have.
-              </p>
-            </div>
-          )}
-        </Menu>
-      ) : null}
+      {p.layoutControl}
       <Sep />
       <button
         type="button"

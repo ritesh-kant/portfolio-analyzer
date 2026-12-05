@@ -74,15 +74,20 @@ export function LayoutPicker({
   onChange,
   sync,
   onSync,
+  focused,
+  onFocus,
 }: {
   layout: ChartLayout;
   onChange: (id: string) => void;
   sync: LayoutSync;
   onSync: (patch: Partial<LayoutSync>) => void;
+  focused: boolean;
+  onFocus: (focused: boolean) => void;
 }) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const open = pos != null;
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const off = (e: Event) => {
@@ -92,10 +97,12 @@ export function LayoutPicker({
     return () => window.removeEventListener('mousedown', off);
   }, [open]);
   return (
-    <div ref={ref} className="relative shrink-0">
+    <div ref={ref} className="relative flex shrink-0 items-center gap-1">
       <button
+        ref={triggerRef}
         type="button"
         title="Chart layout"
+        aria-expanded={open}
         onClick={(e) => {
           if (open) return setPos(null);
           const r = e.currentTarget.getBoundingClientRect();
@@ -112,11 +119,37 @@ export function LayoutPicker({
           <Thumb layout={layout} />
         </span>
       </button>
+      {focused && (
+        <button
+          type="button"
+          onClick={() => {
+            setPos(null);
+            onFocus(false);
+            triggerRef.current?.focus();
+          }}
+          className="h-8 rounded border border-[#363a45] px-2 text-[12px] text-[#d1d4dc] hover:bg-[#2a2e39]"
+        >
+          Restore split
+        </button>
+      )}
       {pos ? (
         <div
           style={{ left: pos.left, top: pos.top }}
           className="fixed z-[60] max-h-[85vh] w-[min(600px,94vw)] overflow-y-auto rounded-lg border border-[#2a2e39] bg-[#141414] py-1 shadow-2xl"
         >
+          {layout.cells.length > 1 && !focused && (
+            <button
+              type="button"
+              onClick={() => {
+                setPos(null);
+                onFocus(true);
+                triggerRef.current?.focus();
+              }}
+              className="w-full border-b border-[#2a2e39] px-4 py-2.5 text-left text-[13px] font-medium text-[#d1d4dc] hover:bg-[#2a2e39]"
+            >
+              Focus active chart
+            </button>
+          )}
           {LAYOUT_GROUPS.map((g) => (
             <div
               key={g.count}
