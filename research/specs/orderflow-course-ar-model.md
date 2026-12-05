@@ -694,3 +694,83 @@ the candle's close, so it is placed later and the trade survives the dip that a 
 (NIFTY 1 Dec 13:05 breakeven → target, NIFTY 2 Dec 12:15 back to its target, RELIANCE 11:35 → trail +₹3,336).
 NIFTY's charges alone are ~15 pts ≈ 0.8R of its risk, so with breakeven at 0.6–0.9R the charges-covering stop is
 already only just placeable. Three trades decide it: chart option, default 0, re-test as days accumulate.
+
+## Stacked-imbalance continuation as a second step 4 (built 2026-12-05, chart-only, not adopted)
+
+Source: Christopher Creamer, "2 Continuation Entry Models I Trade Using Orderflow" (YouTube `raCTiS4RNno`), 15:19–24:08.
+He says the entry model comes last, after context, environment, location and bias, so it is built as a second way to
+pass step 4 inside the same checklist (same environment, Fib-zone location and path). `continuation: 'off' | 'also' |
+'only'` (default off; `traderPart` and `resolveCfg` keep it out of the AR auto trader):
+
+- **Stack candle** (since the touch, trading at the zone): closes our way in the top 30% of its range (`contClose` 0.7,
+  ours), delta our way, with a same-side stacked imbalance of `contRows` (3, ours: "only when the imbalance is extreme")
+  rows inside its body, from recorded ticks.
+- **Retest** (the next candle, `contWithin` 1, his rule): trades back into the stack, not past its far edge (one row of
+  slack: "I don't want to see it get past this"), and flips: closes our way, beyond the stack, with delta our way.
+- **Entry** at the retest's close (`contEntry: 'close'`; he enters mid-candle on the flip, which 5-minute candles cannot
+  time) or a limit at the stack's near edge (`'stack'`). **Stop** past the stack candle + 0.1 ATR.
+
+35 recorded-tick sessions (30 Nov–4 Dec, 7 futures, `live` sessions), live settings (minVolume 1, LVN entry, tree):
+
+| Arm | n / total R / median |
+|---|---|
+| now (reversal only) | 10 / +4.75 / 0.00 |
+| `also` | 10 / +4.75 / 0.00 (identical: no continuation trade) |
+| `only` (and rows 4, within 2, stack limit) | 0 |
+
+Why none: 18 stack candles at the zone got a retest candle. In 15 the retest traded through the stack; 3 confirmed and
+were all skipped by the rest of the checklist (NIFTY 30 Nov 10:25: reward ÷ risk 1.07 to the C2 gamma target; NIFTY 1
+Dec 10:20 and RELIANCE 2 Dec 09:40: shorts at gamma levels against the 4h uptrend). Most of the traded-through cases were
+also in a failing environment. Not adopted; re-test as recorded days accumulate.
+
+**Looser retest, `contHold: 'candle'`** (ours, tested the same day): the retest only has to hold the stack candle's own
+low/high (where the stop goes) and close back beyond the stack. Same 35 sessions: 7 confirmations (from 3), still 0
+trades, so `also` stays identical to now (10 / +4.75R). Every one was blocked by the rest of the checklist: 4 shorts at
+gamma levels against the 4h uptrend (NIFTY 1 Dec 10:20, 12:30, 12:40; RELIANCE 2 Dec 09:40), 2 longs in low volume
+(BANKNIFTY 2 Dec 11:00 at 0.79×, 12:35 at 0.62×, below `minVolume` 1), 1 reward ÷ risk 1.07 (NIFTY 30 Nov 10:25). Retest
+within 2 candles and the stack-limit entry also give 0. The retest rule is not the bottleneck on these days. The big-trade variant was built later the same day
+(below).
+
+### Big-trade continuation (`contSignal`, built 2026-12-05, not adopted)
+
+His other model ("big trade acceptance", `raCTiS4RNno` 1:25–5:30, live short 6:45–13:35): a big trade inside the candle's
+body (not at its extreme: "I don't really want to see the big trade printing right at the top of the candle"), a strong
+close beyond it, then the retest holds and flips; stop past the big trades / their candle. `contSignal: 'stack' |
+'bigTrade' | 'either'` (default 'stack'), chart-only like the rest of the continuation.
+
+**Data:** the Upstox feed sends an update about once a second with only the last trade, so single trades between updates
+are lost. The recorded *volume steps* (day-volume change per update, `volumeSteps`) are exact, so a big trade here is a
+1-second step traded at one price (`from` = `p`, not a sweep across rows) whose volume is at least `contBigX` (20, ours)
+× the median of the 600 steps before it (no look-ahead). One order or a cluster in that second look the same. Medians
+on 3 Dec: NIFTY 130 (2 lots), BANKNIFTY 30, RELIANCE 500, HDFCBANK 650; the 99th percentile is ~20–25× the median, so
+20× ≈ the biggest 1%. His "300 on MNQ" does not translate to NSE lots, hence a relative threshold. The big-trade price
+must be in the body and below the candle's top 20% (bottom 20% for a short; ours).
+
+Same 35 sessions, live settings:
+
+| Arm | Trades |
+|---|---|
+| now / `also` big trade 20× / `also` either | 10 / +4.75R (identical) |
+| `only` big trade 10× / 20× / 40×, with or without `contHold: 'candle'` | 0 |
+
+Big trades inside strong zone candles are rare: 38 strong candles at the zone had none. Two setups confirmed, both
+shorts blocked by the environment: ICICIBANK 1 Dec 09:50 (3 big sells, 158,900 shares, up to 147× the median, at
+1661.70; 4h sideways) and NIFTY 1 Dec 12:30 (sells up to 122× at 26,110–26,125; against the 4h uptrend). As with the
+stack version, the rest of the checklist is the binding filter on these days. Re-test as recorded days accumulate.
+
+### Continuation validation (2026-12-05)
+
+- **By hand vs engine:** ICICIBANK 1 Dec 09:45, recomputed from the raw ticks with separate code: the same three big
+  sells (16,800 / 102,900 / 39,200 at 1661.70, 24× / 147× / 56× the median 700). NIFTY 30 Nov 10:20, recomputed from
+  the footprint rows: the same 4-row buy stack 25,904–25,912 (ask ≥ 3× the bid one row below), delta +9,685, close at
+  94% of the range; the 10:25 retest (low 25,910, close 25,927.7, delta +11,700) matches the engine's read.
+- **No look-ahead:** five sessions × every candle, each read from a run cut 15 s after that candle closed vs the full
+  day: identical, except one BANKNIFTY candle where no tick arrived from 11:54:55 to 11:55:17, so its footprint was not
+  complete at the cut (the reversal read shows the same).
+- **Fixed:** (1) with `contWithin` > 1 a failed retest of the nearest stack candle returned early instead of trying the
+  older one; (2) the big-trade median now restarts each session (a break of over 30 minutes), so the chart (30 days of
+  ticks) and the trader (today's only) read the same "usual" volume; (3) the chart's strategy reads stacks at the
+  trader's fixed 3:1 × 3 rows even when the stacked-imbalance drawing is set otherwise. Results on the 35 sessions are
+  unchanged.
+- **Still differs between chart and trader (pre-existing, footprints too):** on a day the Mac recorder captured, the
+  chart reads the recorder's ticks and the trader its own feed's.

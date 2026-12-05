@@ -35,6 +35,8 @@ export const TRADER_FLOW_RULES: readonly string[] = ['tree', 'video', 'ours'];
 export function traderPart(cfg: Cfg | undefined): Cfg {
   const out = sharedPart(cfg) as Record<string, unknown>;
   if (out.flowRule !== undefined && !TRADER_FLOW_RULES.includes(out.flowRule as string)) delete out.flowRule;
+  // chart-only test settings never reach the trader
+  for (const k of ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX']) delete out[k];
   return out as Cfg;
 }
 

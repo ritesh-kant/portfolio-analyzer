@@ -238,6 +238,39 @@ export interface ArStrategyCfg {
   /** `flowRule: 'range'`: the confirming candle must also close past the low candle's high (the result). */
   rangePast: boolean;
   /**
+   * Creamer's stacked-imbalance continuation entry ("2 Continuation Entry Models", YouTube raCTiS4RNno 15:19–24:08) as a
+   * second way to pass step 4, inside the same environment, location and path: a candle at the zone prints a same-side
+   * stacked imbalance inside its body and closes strongly our way; the next candle pulls back into the stack, does not
+   * trade through it, and flips back (closes our way with delta our way). Stop past the stack candle. 'also' = his
+   * decision tree first, then this; 'only' = this alone (to see its trades); 'off' (default). Chart-only test
+   * (2026-12-05): the AR auto trader always runs with 'off'.
+   */
+  continuation: 'off' | 'also' | 'only';
+  /** Continuation: rows the stack needs (he: "only when the imbalance is extreme"; the number is ours). */
+  contRows: number;
+  /** Continuation: the stack candle closes at least this far up its range (long; mirror for shorts). Ours. */
+  contClose: number;
+  /** Continuation: candles after the stack candle that may give the retest (1 = the next one only, his rule). */
+  contWithin: number;
+  /** Continuation entry: at the retest candle's close ('close'), or a limit at the stack's near edge ('stack'). */
+  contEntry: 'close' | 'stack';
+  /**
+   * Continuation: what the retest must hold. 'stack' (default, his words: "I don't want to see it get past this"):
+   * not past the stack's far edge; 'candle' (ours, looser): not past the stack candle's own extreme, where the stop
+   * goes ("the stop goes on the other side of the candle that created that stacked imbalance"), still closing back
+   * beyond the stack.
+   */
+  contHold: 'stack' | 'candle';
+  /**
+   * Continuation: which aggression the retest is read against. 'stack' (default): a stacked imbalance; 'bigTrade':
+   * Creamer's other model ("big trade acceptance", raCTiS4RNno 1:25–5:30): a big trade inside the candle's body, not
+   * at its extreme; 'either': a stack, else a big trade. NSE big trades come from the recorded volume steps (exact
+   * volume per ~1 s update at the last-trade price), not a full tape: see `bigTradesByCandle`.
+   */
+  contSignal: 'stack' | 'bigTrade' | 'either';
+  /** Continuation, big trade: a 1-second volume step at one price at least this × the median step before it. Ours. */
+  contBigX: number;
+  /**
    * Which footprints may confirm: 'ticks' (default, the base rule since 2026-11-30) only those built from recorded
    * ticks; 'estimates' also those estimated from 1-minute bars, whose delta mostly repeats the candle's colour (an
    * exploration switch for symbols nobody records, e.g. NQ; such trades say `flow.source: 'estimated'`). The live
@@ -421,6 +454,14 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   flipPastAgg: false,
   rangeShare: 0.25,
   rangePast: false,
+  continuation: 'off',
+  contRows: 3,
+  contClose: 0.7,
+  contWithin: 1,
+  contEntry: 'close',
+  contHold: 'stack',
+  contSignal: 'stack',
+  contBigX: 20,
   footprint: 'ticks',
   absorbAt: 'extreme',
   zone: 'fib',
@@ -559,7 +600,7 @@ export interface ArTrade {
    */
   stack: StackFlag | null;
   /** Where the order rested: mid-candle, the close, or the confirmation candle's LVN ('mid' when it had none). */
-  entryRule: 'mid' | 'close' | 'lvn';
+  entryRule: 'mid' | 'close' | 'lvn' | 'stack';
   /** The order-flow confirmation that took the trade. */
   flow: TradeFlow | null;
   /** Gamma regime when it was confirmed; null when no snapshot covers it (or the run had none). */
@@ -582,6 +623,13 @@ export interface TradeFlow {
   volRatio: number;
   /** Flip candle delta as a share of its volume, on the trade's side. */
   flipShare: number;
+  /**
+   * Set when the continuation entry took the trade (`cfg.continuation`): then `absorbIndex` / `absorbPrice` are the
+   * stack candle and its extreme, and `stack` the stacked-imbalance band that was retested.
+   */
+  model?: 'continuation';
+  /** The band that was retested: a stacked imbalance (`rows`), or the big trades' prices (`rows` 0, `bigVol` their volume). */
+  stack?: { lo: number; hi: number; rows: number; bigVol?: number };
 }
 
 export type StackFlag = 'zone' | 'none' | 'no data';
@@ -819,6 +867,74 @@ function avrAt(days: AvrDay[], i: number): AvrDay | null {
   return null;
 }
 
+/** One recorded volume step (`VolumeStep` in tick-footprint.ts): the volume traded since the previous ~1 s update. */
+export interface TapeStep {
+  t: number;
+  p: number;
+  from: number;
+  vol: number;
+  side: 'buy' | 'sell' | null;
+}
+
+export interface BigTrade {
+  t: number;
+  p: number;
+  vol: number;
+  side: 'buy' | 'sell';
+  /** vol ÷ the median step volume before it. */
+  x: number;
+}
+
+/**
+ * Big trades per candle from recorded volume steps: a step whose volume traded at one price (`from` = `p`: not a sweep
+ * across rows) and is at least `minX` × the median volume of the `window` steps before it in the same session (no
+ * look-ahead; the first 50 steps of a session only build the median). The feed
+ * sends an update about once a second, so a "big trade" is the volume of one second at one price, from one order or a
+ * cluster: the tape cannot tell them apart. Side: the step's aggressor (bid/ask, else the tick rule); unknown → skipped.
+ */
+export function bigTradesByCandle(bars: Bar[], chartSecs: number, tape: TapeStep[], minX: number, window = 600): BigTrade[][] {
+  const out: BigTrade[][] = bars.map(() => []);
+  if (!bars.length) return out;
+  const hist: number[] = [];
+  const sorted: number[] = [];
+  const lb = (v: number) => {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (sorted[m]! < v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  let bi = 0;
+  let lastT = -Infinity;
+  for (const st of tape) {
+    if (!(st.vol > 0)) continue;
+    // a new session (a break of over 30 minutes): start the median afresh, so a chart holding many days of ticks
+    // and the trader holding only today's read the same "usual" volume
+    if (st.t - lastT > 30 * 60_000) {
+      hist.length = 0;
+      sorted.length = 0;
+    }
+    lastT = st.t;
+    if (sorted.length >= 50 && st.side && st.p === st.from) {
+      const m = sorted.length >> 1;
+      const med = sorted.length % 2 ? sorted[m]! : (sorted[m - 1]! + sorted[m]!) / 2;
+      if (med > 0 && st.vol >= minX * med) {
+        const ts = st.t / 1000;
+        while (bi + 1 < bars.length && bars[bi + 1]!.time <= ts) bi++;
+        const b = bars[bi]!;
+        if (ts >= b.time && ts < b.time + chartSecs) out[bi]!.push({ t: st.t, p: st.p, vol: st.vol, side: st.side, x: st.vol / med });
+      }
+    }
+    hist.push(st.vol);
+    sorted.splice(lb(st.vol), 0, st.vol);
+    if (hist.length > window) sorted.splice(lb(hist.shift()!), 1);
+  }
+  return out;
+}
+
 export function runArStrategy(
   bars: Bar[],
   opts: {
@@ -829,6 +945,11 @@ export function runArStrategy(
     formingLast?: boolean;
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
     stacks?: { zones: StackZone[]; covered: boolean[] };
+    /**
+     * Recorded volume steps (`volumeSteps(ticks).steps`, oldest first) for the big-trade continuation
+     * (`contSignal`). Only steps before a candle's close are read for it.
+     */
+    tape?: TapeStep[];
     /** Footprint per candle (index-aligned with `bars`, null where none): needed for every confirmation and `entry: 'lvn'`. */
     footprints?: (FootprintCandle | null)[];
     /** Recorded gamma snapshots for this symbol, oldest first (`parseSnapshots`); levels are scaled to the chart. */
@@ -913,6 +1034,9 @@ export function runArStrategy(
   const fps = ticksOnly ? opts.footprints?.map((f) => (f?.source === 'ticks' ? f : null)) : opts.footprints;
   /** What a missing footprint is called in the checklist. */
   const noFp = ticksOnly ? 'no recorded-tick footprint' : 'no footprint';
+  // big trades per candle for the continuation's big-trade model (only when it can be used)
+  const bigTrades =
+    cfg.continuation !== 'off' && cfg.contSignal !== 'stack' && opts.tape?.length ? bigTradesByCandle(bars, chartSecs, opts.tape, cfg.contBigX) : null;
   const snaps = opts.gamma;
   /** The newest snapshot read by candle i's close, and the regime it gives at that close. */
   const snapFor = (i: number) => (snaps ? snapAt(snaps, bars[i]!.time + chartSecs) : null);
@@ -1299,7 +1423,7 @@ export function runArStrategy(
       const long = leg.dir === 'up';
       const side: FlowSide = long ? 'long' : 'short';
       const ext = bars[leg.extremeIndex]!;
-      const read = flowRead(i, leg, side);
+      const read = stepFour(i, leg, side);
       const flow = read.flow;
       const flips = flow != null;
       const waitText = read.text;
@@ -1327,10 +1451,20 @@ export function runArStrategy(
         const decision = decide(checks, cfg);
         const dir = long ? 'long' : 'short';
         const buffer = (a14[i] ?? Math.abs(ext.high - ext.low)) * cfg.stopBuffer;
-        const stop = long ? ext.low - buffer : ext.high + buffer;
-        const lvn = cfg.entry === 'lvn' ? lvnPrice(b, fps?.[i], side) : null;
-        const rule: ArTrade['entryRule'] = cfg.entry === 'close' ? 'close' : lvn != null ? 'lvn' : 'mid';
-        const entryPx = rule === 'close' ? b.close : (lvn ?? (b.high + b.low) / 2);
+        // continuation: the stop goes past the stack candle, the entry is the retest's close or the stack's edge
+        const cont = read.cont;
+        const stop = cont ? (long ? cont.ext - buffer : cont.ext + buffer) : long ? ext.low - buffer : ext.high + buffer;
+        const lvn = !cont && cfg.entry === 'lvn' ? lvnPrice(b, fps?.[i], side) : null;
+        const rule: ArTrade['entryRule'] = cont
+          ? cfg.contEntry === 'stack'
+            ? 'stack'
+            : 'close'
+          : cfg.entry === 'close'
+            ? 'close'
+            : lvn != null
+              ? 'lvn'
+              : 'mid';
+        const entryPx = rule === 'close' ? b.close : rule === 'stack' ? cont!.edge : (lvn ?? (b.high + b.low) / 2);
         // gamma: the regime at this close, and the target (levels only from a fresh snapshot)
         const snap = snapFor(i);
         const g = readOf(snap, b.close);
@@ -1364,7 +1498,7 @@ export function runArStrategy(
         } else if (rr < cfg.minRR) {
           const why = gamma?.level ? ` (target ${gamma.level} ${target.toFixed(2)}: ${gamma.regime} gamma)` : '';
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'entry', reason: `reward ÷ risk ${rr.toFixed(2)} below ${cfg.minRR}${why}` });
-        } else if (cfg.entry === 'close') {
+        } else if (rule === 'close') {
           if (cfg.targetR > 0) target = fixedTarget(dir, b.close, stop, target);
           // market order at this (complete) close: managed from the next candle
           const flag = stackAt(dir, b.close, i, i);
@@ -1514,6 +1648,139 @@ export function runArStrategy(
       },
       text: `${aggText}, then ${after} delta ${sgn(long ? shift : -shift)} (${ticks ? 'recorded ticks' : 'estimated footprint'})`,
     };
+  }
+
+  /**
+   * Step 4 at candle i: the reversal read (`flowRead`), and/or the continuation entry (`cfg.continuation`). `cont` is
+   * set when the continuation took it: the stack candle's extreme (for the stop) and the stack's near edge (entry).
+   */
+  function stepFour(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string; cont?: { ext: number; edge: number } } {
+    if (cfg.continuation === 'off') return flowRead(i, leg, side);
+    if (cfg.continuation === 'only') return contRead(i, leg, side);
+    const rev = flowRead(i, leg, side);
+    if (rev.flow) return rev;
+    const noData = leg.flowNoData;
+    const c = contRead(i, leg, side);
+    if (c.flow) return c;
+    // no-data means neither read could look (a missing footprint stops both)
+    leg.flowNoData = noData && leg.flowNoData;
+    return { flow: null, text: `${rev.text} · continuation: ${c.text}` };
+  }
+
+  /**
+   * `cfg.continuation`: Creamer's stacked-imbalance continuation (raCTiS4RNno 15:19–24:08). Candle a (since the
+   * touch, trading at the zone) prints a same-side stacked imbalance of `contRows`+ rows inside its body and closes in
+   * the top `1 − contClose` of its range with delta our way ("strong closure ... aggressive participation"); candle i,
+   * at most `contWithin` after it, pulls back into the stack ("immediately pull back towards the stacked
+   * imbalances"), does not trade through it ("I don't want to see it get past this"), and flips back: closes our way,
+   * above the stack, with delta our way. No candle between them closed back through the stack.
+   */
+  function contRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string; cont?: { ext: number; edge: number } } {
+    const long = side === 'long';
+    const t0 = leg.touchIndex!;
+    const zones = cfg.contSignal === 'bigTrade' ? null : (opts.stacks?.zones ?? null);
+    const signalWord = cfg.contSignal === 'bigTrade' ? 'big trades' : cfg.contSignal === 'either' ? 'stacked imbalances or big trades' : 'stacked imbalances';
+    if ((!zones && !bigTrades) || !fps?.[i]) {
+      leg.flowNoData = true;
+      return { flow: null, text: `in the zone; ${noFp} to read ${signalWord}` };
+    }
+    leg.flowNoData = false;
+    const zoneTop = Math.max(leg.zoneNear, leg.zoneFar);
+    const zoneBot = Math.min(leg.zoneNear, leg.zoneFar);
+    const sgn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+    let lastWhy = 'no strong candle at the zone yet';
+    /** With `contWithin` > 1: the nearest stack candle's reason, when its retest failed and an older one is tried. */
+    let nearest: string | undefined;
+    for (let a = i - 1; a >= Math.max(t0, i - cfg.contWithin); a--) {
+      const A = bars[a]!;
+      const fa = fps[a];
+      if (!fa) continue;
+      const range = A.high - A.low;
+      if (!(range > 0)) continue;
+      const at = fmtTime(A.time, shownTz);
+      if (long ? A.low > zoneTop : A.high < zoneBot) {
+        lastWhy = `the ${at} candle did not trade at the zone`;
+        continue;
+      }
+      const pos = (A.close - A.low) / range;
+      const strong = long ? A.close > A.open && pos >= cfg.contClose : A.close < A.open && 1 - pos >= cfg.contClose;
+      if (!strong) {
+        lastWhy = `the ${at} candle did not close strongly ${long ? 'up' : 'down'}`;
+        continue;
+      }
+      if (long ? !(fa.delta > 0) : !(fa.delta < 0)) {
+        lastWhy = `the ${at} candle closed ${long ? 'up' : 'down'} but its delta ${sgn(fa.delta)} was not ${long ? 'buying' : 'selling'}`;
+        continue;
+      }
+      const [bodyLo, bodyHi] = [Math.min(A.open, A.close), Math.max(A.open, A.close)];
+      const stacks = (zones ?? [])
+        .filter((z) => z.index === a && z.side === (long ? 'buy' : 'sell') && z.rows >= cfg.contRows && !(ticksOnly && z.estimated))
+        .filter((z) => (z.lo + z.hi) / 2 >= bodyLo && (z.lo + z.hi) / 2 <= bodyHi)
+        // the one a pull-back reaches first
+        .sort((x, y) => (long ? y.hi - x.hi : x.lo - y.lo));
+      // big trades on our side inside the body, not at the candle's far end ("deeper into the body of the candle"):
+      // below the top 20% of its range for a long (ours)
+      const bigs = (bigTrades?.[a] ?? []).filter(
+        (x) => x.side === (long ? 'buy' : 'sell') && x.p >= bodyLo && x.p <= bodyHi && (long ? (x.p - A.low) / range <= 0.8 : (A.high - x.p) / range <= 0.8),
+      );
+      let z: { lo: number; hi: number; rows: number; bigVol?: number } | undefined = stacks[0];
+      let stackText: string;
+      const closed = `closed ${Math.round((long ? pos : 1 - pos) * 100)}% ${long ? 'up' : 'down'} its range, delta ${sgn(fa.delta)}`;
+      if (z) {
+        stackText = `${z.rows}-row ${long ? 'buy' : 'sell'} stack ${z.lo.toFixed(2)}–${z.hi.toFixed(2)} in the ${at} candle (${closed})`;
+      } else if (bigs.length) {
+        const vol = bigs.reduce((t, x) => t + x.vol, 0);
+        const lo = Math.min(...bigs.map((x) => x.p));
+        const hi = Math.max(...bigs.map((x) => x.p));
+        z = { lo, hi, rows: 0, bigVol: vol };
+        const maxX = Math.max(...bigs.map((x) => x.x));
+        stackText = `${bigs.length} big ${long ? 'buy' : 'sell'} trade${bigs.length > 1 ? 's' : ''} (${Math.round(vol).toLocaleString('en-US')}, up to ${Math.round(maxX)}× usual) at ${lo === hi ? lo.toFixed(2) : `${lo.toFixed(2)}–${hi.toFixed(2)}`} in the ${at} candle (${closed})`;
+      } else {
+        const what = cfg.contSignal === 'bigTrade' ? `big ${long ? 'buy' : 'sell'} trade (${cfg.contBigX}× usual) inside its body` : cfg.contSignal === 'either' ? `${cfg.contRows}+ row stack or big trade in its body` : `${cfg.contRows}+ row ${long ? 'buy' : 'sell'} stack in its body`;
+        lastWhy = `the ${at} candle closed strongly ${long ? 'up' : 'down'} but has no ${what}`;
+        continue;
+      }
+      // nothing between closed back through the stack
+      // the line the retest must hold: the stack's far edge, or (`contHold: 'candle'`) the stack candle's extreme
+      const holdLine = cfg.contHold === 'candle' ? (long ? A.low : A.high) : long ? z.lo : z.hi;
+      let broke = false;
+      for (let k = a + 1; k < i; k++) if (long ? bars[k]!.close < holdLine : bars[k]!.close > holdLine) broke = true;
+      if (broke) {
+        nearest ??= `${stackText}; price closed back through it`;
+        continue;
+      }
+      const B = bars[i]!;
+      const fb = fps[i]!;
+      const slack = cfg.contHold === 'candle' ? 0 : (fa.step ?? 0);
+      if (long ? !(B.low <= z.hi) : !(B.high >= z.lo)) {
+        nearest ??= `${stackText}; waiting for a pull-back into it`;
+        continue;
+      }
+      if (long ? B.low < holdLine - slack : B.high > holdLine + slack) {
+        nearest ??= `${stackText}; the pull-back traded through ${cfg.contHold === 'candle' ? "the stack candle's " + (long ? 'low' : 'high') : 'it'}`;
+        continue;
+      }
+      const flipped = long ? B.close > B.open && B.close > z.hi && fb.delta > 0 : B.close < B.open && B.close < z.lo && fb.delta < 0;
+      if (!flipped) {
+        nearest ??= `${stackText}; pulled back into it at ${fmtTime(B.time, shownTz)}, waiting for the flip (close ${long ? 'up, above' : 'down, below'} the stack with delta ${long ? 'buying' : 'selling'}: delta ${sgn(fb.delta)})`;
+        continue;
+      }
+      const usual = usualVolume(bars, a);
+      return {
+        flow: {
+          source: 'ticks' === fa.source && fb.source === 'ticks' ? 'ticks' : 'estimated',
+          absorbIndex: a,
+          absorbPrice: long ? A.low : A.high,
+          volRatio: usual > 0 ? A.volume / usual : 0,
+          flipShare: fb.total > 0 ? (long ? fb.delta : -fb.delta) / fb.total : 0,
+          model: 'continuation',
+          stack: z.bigVol != null ? { lo: z.lo, hi: z.hi, rows: 0, bigVol: z.bigVol } : { lo: z.lo, hi: z.hi, rows: z.rows },
+        },
+        text: `continuation: ${stackText}; ${fmtTime(B.time, shownTz)} pulled back into it, held, and flipped (delta ${sgn(fb.delta)})`,
+        cont: { ext: long ? A.low : A.high, edge: long ? z.hi : z.lo },
+      };
+    }
+    return { flow: null, text: nearest ?? lastWhy };
   }
 
   /**

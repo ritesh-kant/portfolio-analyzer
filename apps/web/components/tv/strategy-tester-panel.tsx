@@ -134,6 +134,14 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   flipPastAgg: 'Tree: flip closes past the failed candle',
   rangeShare: 'Range: buying after the low ≥ × selling into it',
   rangePast: 'Range: close past the low candle',
+  continuation: 'Continuation entry (stacked imbalance)',
+  contRows: 'Continuation: stack rows',
+  contClose: 'Continuation: stack candle close (share of range)',
+  contWithin: 'Continuation: retest within (candles)',
+  contEntry: 'Continuation: entry',
+  contHold: 'Continuation: retest must hold',
+  contSignal: 'Continuation: aggression read',
+  contBigX: 'Continuation: big trade (× median 1 s volume)',
   flowRule: 'Order-flow rule',
   footprint: 'Footprint that confirms',
   absorbAt: 'Absorption candle',
@@ -344,6 +352,7 @@ export function StrategyTesterPanel(p: Props) {
             <ArStrategyFields
               cfg={{ ...p.cfg, arStrat: b }}
               timeZone={p.timeZone}
+              baseline={{ cfg: p.cfg.arStrat, label: 'changed vs chart' }}
               onChange={(c) => setB({ ...(c.arStrat ?? {}) })}
             />
           }

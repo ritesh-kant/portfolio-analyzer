@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 
 const TZ = 'America/New_York';
@@ -1202,4 +1202,118 @@ test('gamma levels: a location price has left gives way to the zone price is in 
   assert.ok(long, JSON.stringify(r.skips));
   assert.deepEqual([long.gamma.at, long.gamma.level, long.target, long.confirmIndex], ['P1', 'HVL', 180, W + 19]);
   assert.match(r.reads[W + 18].checks.location.text, /^price reached P1 120\.00 \(put wall\) from above/);
+});
+
+test('continuation (stacked-imbalance retest): stack candle at the zone, next candle pulls back into the stack, holds, flips → trade; stop past the stack candle', () => {
+  const scenario = (retestLow, zone = {}) => {
+    const bars = segments(50, UP);
+    const r = bars[W + 41];
+    bars[W + 41] = bar(r.time, 129, 140, retestLow, 138); // pulls back from 129 into the 112–115 stack, closes 138
+    const stack = { index: W + 40, side: 'buy', lo: 112, hi: 115, rows: 3, usedAt: null, estimated: false, ...zone };
+    return { bars, stacks: { zones: [stack], covered: bars.map(() => true) } };
+  };
+  const go = (s, cfg = {}) => runAr(s.bars, { timeZone: TZ, chartSecs: H, stacks: s.stacks, cfg: { ...ALL_DAY, continuation: 'only', entry: 'close', ...cfg } });
+
+  const ok = go(scenario(113));
+  assert.equal(ok.trades.length, 1, JSON.stringify(ok.reads.slice(W + 39, W + 42).map((r) => r.checks.confirmation.text)));
+  const t = ok.trades[0];
+  assert.equal(t.confirmIndex, W + 41);
+  assert.equal(t.flow.model, 'continuation');
+  assert.equal(t.flow.absorbIndex, W + 40);
+  assert.deepEqual(t.flow.stack, { lo: 112, hi: 115, rows: 3 });
+  assert.equal(t.entry, 138);
+  assert.equal(t.entryRule, 'close');
+  assert.ok(t.stop < 110 && t.stop > 105, `stop ${t.stop} just under the stack candle's low 110`);
+  assert.match(ok.reads[W + 41].checks.confirmation.text, /^continuation: 3-row buy stack 112\.00–115\.00/);
+
+  // a limit at the stack's edge instead: price runs from 138 and never comes back to 115, so it never fills
+  // ("sometimes ... price just runs. And if that happens, I just let it go")
+  assert.equal(go(scenario(113), { contEntry: 'stack' }).trades.length, 0);
+  const back = scenario(113);
+  const n = back.bars[W + 42];
+  back.bars[W + 42] = bar(n.time, 138, 150, 114.5, 148); // the next candle comes back to the stack's top
+  const lim = go(back, { contEntry: 'stack' });
+  assert.equal(lim.trades[0]?.entryRule, 'stack');
+  assert.equal(lim.trades[0]?.entry, 115);
+
+  // the retest trades through the stack (below 112 − one row): no trade, with the reason
+  const through = go(scenario(110.5));
+  assert.equal(through.trades.length, 0);
+  assert.match(through.reads[W + 41].checks.confirmation.text, /pull-back traded through it/);
+  // contHold 'candle': the same retest only has to hold the stack candle's low (110) and close back above the stack
+  const loose = go(scenario(110.5), { contHold: 'candle' });
+  assert.equal(loose.trades.length, 1);
+  assert.equal(loose.trades[0].confirmIndex, W + 41);
+  assert.equal(go(scenario(109.5), { contHold: 'candle' }).trades.length, 0, 'below the stack candle low: no trade');
+  // too few rows for `contRows`, or a stack estimated from 1-minute bars: no trade
+  assert.equal(go(scenario(113), { contRows: 4 }).trades.length, 0);
+  assert.equal(go(scenario(113, { estimated: true })).trades.length, 0);
+  // off by default: the reversal alone, as before
+  const off = runAr(scenario(113).bars, { timeZone: TZ, chartSecs: H, stacks: scenario(113).stacks, cfg: { ...ALL_DAY, entry: 'close' } });
+  assert.ok(off.trades.every((x) => x.flow?.model !== 'continuation'));
+});
+
+test('big trades from recorded volume steps: one price, ≥ minX × the median step before it, no look-ahead', () => {
+  const bars = [bar(0, 1, 2, 0, 1), bar(60, 1, 2, 0, 1)];
+  const small = Array.from({ length: 60 }, (_, k) => ({ t: k * 500, p: 1, from: 1, vol: 10, side: 'buy' }));
+  const tape = [...small, { t: 61_000, p: 1.5, from: 1.5, vol: 300, side: 'sell' }, { t: 62_000, p: 1.5, from: 1.2, vol: 400, side: 'buy' }, { t: 63_000, p: 1.5, from: 1.5, vol: 150, side: 'buy' }];
+  const out = bigTradesByCandle(bars, 60, tape, 20);
+  assert.equal(out[0].length, 0);
+  // 300 = 30× the median 10 → big; 400 swept 1.2 → 1.5 (not one price) → no; 150 = 15× → below 20×
+  assert.deepEqual(out[1].map((x) => [x.p, x.vol, x.side, x.x]), [[1.5, 300, 'sell', 30]]);
+});
+
+test('continuation, big-trade model: a big buy inside the stack candle body, then a retest that holds and flips → trade', () => {
+  const scenario = (bigAt) => {
+    const bars = segments(50, UP);
+    const r = bars[W + 41];
+    bars[W + 41] = bar(r.time, 129, 140, 113, 138);
+    const t0 = bars[W + 40].time * 1000;
+    const small = Array.from({ length: 80 }, (_, k) => ({ t: t0 - 100_000 + k * 1000, p: 112, from: 112, vol: 10, side: 'buy' }));
+    return { bars, tape: [...small, { t: t0 + 60_000, p: bigAt, from: bigAt, vol: 300, side: 'buy' }] };
+  };
+  const go = (sc, cfg = {}) => runAr(sc.bars, { timeZone: TZ, chartSecs: H, tape: sc.tape, cfg: { ...ALL_DAY, continuation: 'only', contSignal: 'bigTrade', entry: 'close', ...cfg } });
+  const ok = go(scenario(113));
+  assert.equal(ok.trades.length, 1, JSON.stringify(ok.reads.slice(W + 40, W + 42).map((r) => r.checks.confirmation.text)));
+  assert.equal(ok.trades[0].confirmIndex, W + 41);
+  assert.deepEqual(ok.trades[0].flow.stack, { lo: 113, hi: 113, rows: 0, bigVol: 300 });
+  assert.match(ok.reads[W + 41].checks.confirmation.text, /^continuation: 1 big buy trade \(300, up to 30× usual\) at 113\.00/);
+  // at the top of the candle ("I don't really want to see the big trade printing right at the top"): no trade
+  assert.equal(go(scenario(128)).trades.length, 0);
+  // a higher threshold than its size: no trade; the stack model ignores the tape
+  assert.equal(go(scenario(113), { contBigX: 40 }).trades.length, 0);
+  assert.equal(go(scenario(113), { contSignal: 'stack' }).trades.length, 0);
+});
+
+test('big trades: the median restarts each session, so many days of ticks (chart) and one day (trader) agree', () => {
+  const day1 = Array.from({ length: 100 }, (_, k) => ({ t: k * 1000, p: 1, from: 1, vol: 1000, side: 'buy' }));
+  const d2 = 86_400_000;
+  const day2 = Array.from({ length: 60 }, (_, k) => ({ t: d2 + k * 1000, p: 1, from: 1, vol: 10, side: 'buy' }));
+  const big = { t: d2 + 70_000, p: 1, from: 1, vol: 300, side: 'buy' };
+  const bars = [bar(d2 / 1000, 1, 2, 0, 1)];
+  const many = bigTradesByCandle(bars, 300, [...day1, ...day2, big], 20)[0];
+  const one = bigTradesByCandle(bars, 300, [...day2, big], 20)[0];
+  assert.deepEqual(many, one);
+  assert.equal(one.length, 1, '300 = 30× the session median 10 (yesterday’s 1,000s do not count)');
+});
+
+test('continuation with contWithin 2: when the nearest stack candle\'s retest fails, the older stack candle is still tried', () => {
+  const bars = segments(50, UP);
+  const m = bars[W + 41];
+  bars[W + 41] = bar(m.time, 129, 148, 115, 146); // dips back to the zone, then closes strongly up with its own stack
+  const n = bars[W + 42];
+  bars[W + 42] = bar(n.time, 130, 138, 126, 134); // through the W+41 stack (140–143), into and above the W+40 one (124–127)
+  const zones = [
+    { index: W + 40, side: 'buy', lo: 124, hi: 127, rows: 3, usedAt: null, estimated: false },
+    { index: W + 41, side: 'buy', lo: 140, hi: 143, rows: 3, usedAt: null, estimated: false },
+  ];
+  const go = (cfg) => runAr(bars, { timeZone: TZ, chartSecs: H, stacks: { zones, covered: bars.map(() => true) }, cfg: { ...ALL_DAY, continuation: 'only', entry: 'close', ...cfg } });
+  const two = go({ contWithin: 2 });
+  assert.equal(two.trades.length, 1, JSON.stringify([two.reads.slice(W + 40, W + 43).map((r) => r.checks.confirmation.text), two.skips.filter((k) => k.index >= W + 40)]));
+  assert.equal(two.trades[0].confirmIndex, W + 42);
+  assert.deepEqual(two.trades[0].flow.stack, { lo: 124, hi: 127, rows: 3 });
+  // within 1: only the W+41 stack is looked at, and the retest went through it
+  const one = go({ contWithin: 1 });
+  assert.equal(one.trades.length, 0);
+  assert.match(one.reads[W + 42].checks.confirmation.text, /140\.00–143\.00.*pull-back traded through it/);
 });

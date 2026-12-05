@@ -1754,7 +1754,11 @@ export function TvChart({
       (arStackCfg || arStratCfg) && covered.some(Boolean)
         ? stackedZones(bars, footprints, { ratio: arStackCfg?.mult ?? 3, minRows: arStackCfg?.length || 3 })
         : [];
-    const stacks = covered.some(Boolean) ? { zones: stackZones, covered } : undefined;
+    // the strategy reads stacks at the AR trader's fixed 3:1 × 3 rows (core.ts), whatever the drawing is set to, so
+    // the chart's stack flag and continuation entries match the trader's
+    const sameAsTrader = !arStackCfg || ((arStackCfg.mult ?? 3) === 3 && (arStackCfg.length || 3) === 3);
+    const stratZones = sameAsTrader ? stackZones : covered.some(Boolean) ? stackedZones(bars, footprints, { ratio: 3, minRows: 3 }) : [];
+    const stacks = covered.some(Boolean) ? { zones: stratZones, covered } : undefined;
     const gammaSnaps = arGamma.symbol === symbol && arGamma.snaps.length ? arGamma.snaps : undefined;
     // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
     const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
@@ -1762,6 +1766,8 @@ export function TvChart({
     // breakeven past the charges (`breakevenCosts`): the Strategy Tester's own cost settings, so its net agrees
     const contract = meta?.lotSize ? { lotSize: meta.lotSize, tickSize: meta.tickSize } : undefined;
     const costPts = breakevenCosts ? (price: number) => testerCostPoints(breakevenCosts, price, contract) : undefined;
+    const tapeCut = replayEnd == null ? Infinity : replayEnd * 1000;
+    const tapeSteps = tickSteps.series.steps.length ? tickSteps.series.steps.filter((x) => x.t < tapeCut) : undefined;
     const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
       runArStrategy(bars, {
         costPoints: costPts,
@@ -1774,6 +1780,8 @@ export function TvChart({
         footprints: covered.length ? footprints : undefined,
         gamma: gammaSnaps,
         volumeSince: volumeSince ?? undefined,
+        // recorded volume steps for the continuation's big-trade model (replay: only those before its end)
+        tape: tapeSteps,
         cfg,
       });
     // gamma is fixed ('levels', "as he trades it") since 2026-11-29: a saved `gamma` is ignored
@@ -1887,6 +1895,7 @@ export function TvChart({
     meta?.lotSize,
     meta?.tickSize,
     replayEnd,
+    tickSteps.series,
   ]);
 
   // ── gamma levels (GEX) ────────────────────────────────────────────────

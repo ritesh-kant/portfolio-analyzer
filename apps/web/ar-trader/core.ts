@@ -114,7 +114,7 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined): Ar
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
   // 'range' is a chart-only test rule (2026-12-02): the trader keeps the decision tree
   const flowRule = rest.flowRule === 'range' ? 'tree' : rest.flowRule;
-  return { ...arStrategyDefaults(NSE_TZ), ...rest, ...(flowRule ? { flowRule } : {}), footprint: 'ticks' };
+  return { ...arStrategyDefaults(NSE_TZ), ...rest, ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
 }
 
 export interface Run {
@@ -153,7 +153,8 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
   const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
   const cut = (nowS + 1) * 1000;
   const ticks = data.ticks.filter((k) => k.t < cut);
-  const built = ticks.length ? buildTickFootprints(bars, volumeSteps(ticks), CANDLE_SECS, data.step) : [];
+  const series = ticks.length ? volumeSteps(ticks) : null;
+  const built = series ? buildTickFootprints(bars, series, CANDLE_SECS, data.step) : [];
   const tickFps = syntheticTicks
     ? built.map((f) => {
         if (!f) return null;
@@ -181,6 +182,7 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
     footprints: covered.some(Boolean) ? footprints : undefined,
     volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
     gamma: data.gamma?.length ? data.gamma : undefined,
+    tape: series?.steps,
     cfg,
   });
   return {

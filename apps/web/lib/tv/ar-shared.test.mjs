@@ -37,4 +37,6 @@ test('gamma is fixed: a saved gamma is never shared and is dropped from saved se
 test('traderPart leaves a chart-only flowRule out of what the AR auto trader receives', () => {
   assert.deepEqual(traderPart({ flowRule: 'range', rangeShare: 0.25, minVolume: 1, windowStart: 555 }), { rangeShare: 0.25, minVolume: 1 });
   assert.deepEqual(traderPart({ flowRule: 'tree', minVolume: 1 }), { flowRule: 'tree', minVolume: 1 });
+  // the continuation test entry never reaches the trader
+  assert.deepEqual(traderPart({ continuation: 'also', contRows: 4, contClose: 0.7, contWithin: 2, contEntry: 'stack', contHold: 'candle', contSignal: 'bigTrade', contBigX: 20, minVolume: 1 }), { minVolume: 1 });
 });

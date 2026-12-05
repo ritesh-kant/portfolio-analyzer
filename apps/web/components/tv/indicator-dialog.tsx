@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   AR_TEMPLATE,
   CATALOG,
@@ -609,20 +609,90 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
   );
 }
 
+/** The AR strategy's settings, grouped by his four steps, then entries, exits, gamma and the session. */
+const GROUP_KEYS = {
+  market: ['envRule', 'sideways', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'sidewaysWhen', 'envWindow', 'envWindow4h'],
+  location: ['range', 'legRule', 'rangeDays', 'legTrades', 'trendRule', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue'],
+  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin', 'requireStack'],
+  continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold'],
+  entry: ['entry', 'entryWait', 'stopBuffer', 'minRR'],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner'],
+  gamma: ['gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack'],
+  session: ['windowStart', 'windowEnd', 'flatAt', 'allowWarnings'],
+} satisfies Record<string, (keyof ArStrategyCfg)[]>;
+type GroupId = keyof typeof GROUP_KEYS;
+const GROUP_IDS = Object.keys(GROUP_KEYS) as GroupId[];
+
+/** One collapsible section of the AR strategy settings; the header counts the settings that differ. */
+function Group({
+  title,
+  changed,
+  changedLabel,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  changed: number;
+  changedLabel: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="border-t border-[#2a2e39] first-of-type:border-t-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center gap-2 py-2 text-left text-[13px] font-semibold text-[#d1d4dc] hover:text-white"
+      >
+        <span aria-hidden className={`inline-block w-3 text-[10px] text-[#787b86] transition-transform ${open ? 'rotate-90' : ''}`}>
+          ▶
+        </span>
+        <span className="flex-1">{title}</span>
+        {changed > 0 && (
+          <span className="rounded bg-[#2962ff]/20 px-1.5 py-0.5 text-[11px] font-normal text-[#7ea4ff]">
+            {changed} {changedLabel}
+          </span>
+        )}
+      </button>
+      {open && <div className="pb-2 pl-5">{children}</div>}
+    </section>
+  );
+}
+
 /** The AR strategy's rules, editable, in plain words. */
 export function ArStrategyFields({
   cfg,
   onChange,
   timeZone,
+  baseline,
 }: {
   cfg: IndicatorCfg;
   onChange: (cfg: IndicatorCfg) => void;
   /** The chart's exchange time zone: the default window and the clock follow the market (`arMarket`). */
   timeZone?: string;
+  /** What each group's "changed" count compares against (the Strategy Tester's variant passes the chart's settings). */
+  baseline?: { cfg: Partial<ArStrategyCfg> | undefined; label: string };
 }) {
-  const v: ArStrategyCfg = { ...(timeZone ? arStrategyDefaults(timeZone) : AR_STRATEGY_DEFAULTS), ...cfg.arStrat };
+  const defaults = timeZone ? arStrategyDefaults(timeZone) : AR_STRATEGY_DEFAULTS;
+  const v: ArStrategyCfg = { ...defaults, ...cfg.arStrat };
+  const base: ArStrategyCfg = { ...defaults, ...baseline?.cfg };
   const market = arMarket(timeZone ?? 'America/New_York');
   const set = (patch: Partial<ArStrategyCfg>) => onChange({ ...cfg, arStrat: { ...cfg.arStrat, ...patch } });
+  const differs = (keys: (keyof ArStrategyCfg)[]) => keys.filter((k) => v[k] !== base[k]).length;
+  // Groups open at first only where something differs, so the panel starts short.
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(Object.entries(GROUP_KEYS).map(([id, keys]) => [id, differs(keys) > 0])),
+  );
+  const allOpen = GROUP_IDS.every((id) => open[id]);
+  const group = (id: GroupId) => ({
+    changed: differs(GROUP_KEYS[id]),
+    changedLabel: baseline?.label ?? 'changed',
+    open: !!open[id],
+    onToggle: () => setOpen((o) => ({ ...o, [id]: !o[id] })),
+  });
   const time = (label: string, value: number, key: 'windowStart' | 'windowEnd' | 'flatAt') => (
     <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
       {label}
@@ -645,416 +715,511 @@ export function ArStrategyFields({
         {market.key === 'nse' ? ' (NSE: entries all session, 09:15–15:15)' : ' (entries 09:30–16:00 New York)'}; his own rule was only the first 90 minutes. Results
         are in points before costs.
       </div>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Entry
-        <select
-          value={v.entry}
-          onChange={(e) => set({ entry: e.target.value as ArStrategyCfg['entry'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+      <div className="mb-1 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setOpen(Object.fromEntries(GROUP_IDS.map((id) => [id, !allOpen])))}
+          className="text-[12px] text-[#7ea4ff] hover:underline"
         >
-          <option value="pullback">Pull-back to mid-candle</option>
-          <option value="lvn">Pull-back to the candle&apos;s LVN (his)</option>
-          <option value="close">At the confirmation close</option>
-        </select>
-      </label>
-      {v.entry !== 'close' ? (
-        <NumberField label="Order waits (candles)" value={v.entryWait} min={1} onChange={(n) => set({ entryWait: Math.min(20, n) })} />
-      ) : null}
-      <>
-          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-            Confirmation (footprint)
-            <select
-              value={v.flowRule}
-              onChange={(e) => set({ flowRule: e.target.value as ArStrategyCfg['flowRule'] })}
-              className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-            >
-              <option value="tree">His decision tree: aggression fails, delta flips</option>
-              <option value="range">Over stretches: selling into the low fails, buying after it wins (test)</option>
-              <option value="video">One absorption candle (POC in the wick)</option>
-              <option value="ours">Our thresholds</option>
-            </select>
-          </label>
-          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-            Footprint that confirms
-            <select
-              value={v.footprint ?? 'ticks'}
-              onChange={(e) => set({ footprint: e.target.value as ArStrategyCfg['footprint'] })}
-              className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-            >
-              <option value="ticks">Recorded ticks only</option>
-              <option value="estimates">Also 1-minute estimates (exploration)</option>
-            </select>
-          </label>
-          {v.flowRule === 'range' && (
-            <>
-              <NumberField
-                label="Buying after the low (% of the selling into it)"
-                value={Math.round((v.rangeShare ?? 0.25) * 100)}
-                min={0}
-                onChange={(n) => set({ rangeShare: Math.min(500, n) / 100 })}
-              />
-              <Check label="Also close above the low candle's high" checked={v.rangePast ?? false} onChange={(on) => set({ rangePast: on })} />
-              <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-                Test rule, chart only: the AR auto trader keeps his decision tree. Absorption = the selling summed from the
-                touch to the low; the shift = the buying summed from the candle after the low (mirror for shorts). Tested
-                2026-12-02 on 21 recorded-tick sessions: 25% was best, on ~9 trades.
-              </div>
-            </>
-          )}
-          {v.flowRule === 'ours' && (
-            <>
-          <NumberField
-            label="Absorption volume (× usual)"
-            value={v.absorbVol}
-            min={0}
-            onChange={(n) => set({ absorbVol: Math.min(10, n) })}
-          />
-          <NumberField
-            label="Delta flip (% of volume)"
-            value={Math.round(v.flipShare * 100)}
-            min={0}
-            onChange={(n) => set({ flipShare: Math.min(100, n) / 100 })}
-          />
-            </>
-          )}
-          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-            Reads the footprint: real volume only where ticks were recorded (the Mac recorder, or the AR auto trader&apos;s
-            own feed for the futures it trades); elsewhere it is estimated from 1-minute bars, where the delta mostly
-            repeats the candle&apos;s colour. By default only recorded ticks confirm, so symbols nobody records (NQ, most
-            stocks) take no trades. &quot;Also 1-minute estimates&quot; lets estimates confirm for exploration; those trades
-            are marked est. The AR auto trader always uses recorded ticks only.
-          </div>
-      </>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Breakeven after
-        <span className="flex items-center gap-1">
-          <input
-            type="number"
-            min={0}
-            step={v.breakevenUnit === 'R' ? 0.1 : 1}
-            value={v.breakeven}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n) && n >= 0) set({ breakeven: n });
-            }}
-            className="w-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-          />
-          <select
-            value={v.breakevenUnit}
-            onChange={(e) => set({ breakevenUnit: e.target.value as ArStrategyCfg['breakevenUnit'] })}
-            className="w-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-          >
-            <option value="points">points</option>
-            <option value="R">R</option>
-          </select>
-        </span>
-      </label>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Breakeven when
-        <select
-          value={v.breakevenRule ?? 'distance'}
-          onChange={(e) => set({ breakevenRule: e.target.value as ArStrategyCfg['breakevenRule'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="distance">Price goes that far our way</option>
-          <option value="prevCandle">A candle breaks the previous candle (test)</option>
-        </select>
-      </label>
-      <Check
-        label="Breakeven covers charges: stop at entry ± the round trip's brokerage, taxes and fees (Strategy Tester costs)"
-        checked={v.breakevenCosts ?? false}
-        onChange={(breakevenCosts) => set({ breakevenCosts })}
-      />
-      <NumberField
-        label="Breakeven profit cushion (R past the entry, after charges; test)"
-        value={v.breakevenExtraR ?? 0}
-        min={0}
-        step={0.1}
-        onChange={(n) => set({ breakevenExtraR: Math.min(2, n) })}
-      />
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Trailing stop
-        <select
-          value={v.trail}
-          onChange={(e) => set({ trail: e.target.value as ArStrategyCfg['trail'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="candle">Behind each candle (his)</option>
-          <option value="poc15">Past the last 15-min POC (footprint)</option>
-          <option value="off">Off</option>
-        </select>
-      </label>
-      <NumberField label="Fixed target in R (0 = level target, test)" value={v.targetR ?? 0} min={0} step={0.5} onChange={(n) => set({ targetR: Math.min(10, n) })} />
-      <Check
-        label="Run past the target: if a candle closes beyond it, stop to the target and trail (test)"
-        checked={v.runner ?? false}
-        onChange={(runner) => set({ runner })}
-      />
-      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        His live trades: at +25 points the stop goes to breakeven, then it trails just past each 5-minute candle. Both use
-        completed candles only and apply from the next candle. 0 = no breakeven (the trail then starts right after the
-        fill). On NSE the default is 0.6 R, since 25 points means very different things per stock.
+          {allOpen ? 'Collapse all' : 'Expand all'}
+        </button>
       </div>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Range (where the Fib is drawn)
-        <select
-          value={v.range}
-          onChange={(e) => set({ range: e.target.value as ArStrategyCfg['range'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="both">Week range + latest intraday swing</option>
-          <option value="week">Week range only (his)</option>
-          <option value="swing">Latest swing only</option>
-        </select>
-      </label>
-      {v.range !== 'week' && (
+      <Group title="Market (environment)" {...group('market')}>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-          Intraday leg
+          Market read
           <select
-            value={v.legRule}
-            onChange={(e) => set({ legRule: e.target.value as ArStrategyCfg['legRule'] })}
+            value={v.envRule}
+            onChange={(e) => set({ envRule: e.target.value as ArStrategyCfg['envRule'] })}
             className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
           >
-            <option value="structure">Today&apos;s structure leg (pull-backs inside it don&apos;t replace it)</option>
-            <option value="latest">Latest swing (older rule)</option>
+            <option value="structure">4h swings + day range</option>
+            <option value="efficiency">Efficiency (older)</option>
           </select>
         </label>
-      )}
-      {v.range !== 'swing' ? (
-        <>
-          <NumberField label="Week range (days back)" value={v.rangeDays} min={2} onChange={(n) => set({ rangeDays: Math.min(60, n) })} />
-          <NumberField label="Trades per week range" value={v.legTrades} min={1} onChange={(n) => set({ legTrades: Math.min(10, n) })} />
-          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-            His &quot;most active range&quot;: the highest high and lowest low of the last week, drawn from the earlier one to
-            the later one. It also sets the trend: high first = down (sell its premium), low first = up (buy its
-            discount). A close past its 0.886 makes the trend unclear until a new high or low. While price sits in the
-            zone the setup is watched again after each confirmation window, up to this many trades.
-            {v.range === 'both' &&
-              ' Both: the latest swing leg on the chart in the 4h trend\'s direction is watched too (with the structure read; none while the 4h is sideways), and whichever zone price reaches first is traded.'}
-          </div>
-        </>
-      ) : (
-        <>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        1h trend
-        <select
-          value={v.trendRule}
-          onChange={(e) => set({ trendRule: e.target.value as ArStrategyCfg['trendRule'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="swings">Latest swings: up / down / unclear</option>
-          <option value="break">Break of structure (never unclear)</option>
-        </select>
-      </label>
-      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        Up = higher high and higher low, down = lower high and lower low; anything else is unclear and takes no trade.
-        A close through the latest swing makes it unclear until new swings confirm a direction.
-      </div>
-        </>
-      )}
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Market read
-        <select
-          value={v.envRule}
-          onChange={(e) => set({ envRule: e.target.value as ArStrategyCfg['envRule'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="structure">4h swings + day range</option>
-          <option value="efficiency">Efficiency (older)</option>
-        </select>
-      </label>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Sideways market
-        <select
-          value={v.sideways}
-          onChange={(e) => set({ sideways: e.target.value as ArStrategyCfg['sideways'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="block">No trade</option>
-          <option value="warn">Warn only</option>
-        </select>
-      </label>
-      <NumberField
-        label="Low volume below (× usual, 0 = off)"
-        value={v.minVolume}
-        min={0}
-        step={0.1}
-        onChange={(n) => set({ minVolume: Math.min(3, n) })}
-      />
-      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        His &quot;low participation&quot;: no trade when the last 30 minutes traded less than this × the usual volume
-        for that time of day (median of the previous 20 days). The number is ours; he gives none. NSE futures compare
-        only with days since the previous expiry, so it warns &quot;not checked&quot; for the first 5 days of a contract.
-      </div>
-      {v.envRule === 'structure' ? (
-        <>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Sideways market
+          <select
+            value={v.sideways}
+            onChange={(e) => set({ sideways: e.target.value as ArStrategyCfg['sideways'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="block">No trade</option>
+            <option value="warn">Warn only</option>
+          </select>
+        </label>
+        <NumberField
+          label="Low volume below (× usual, 0 = off)"
+          value={v.minVolume}
+          min={0}
+          step={0.1}
+          onChange={(n) => set({ minVolume: Math.min(3, n) })}
+        />
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          His &quot;low participation&quot;: no trade when the last 30 minutes traded less than this × the usual volume
+          for that time of day (median of the previous 20 days). The number is ours; he gives none. NSE futures compare
+          only with days since the previous expiry, so it warns &quot;not checked&quot; for the first 5 days of a contract.
+        </div>
+        {v.envRule === 'structure' ? (
+          <>
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Choppy read
+              <select
+                value={v.chopRule}
+                onChange={(e) => set({ chopRule: e.target.value as ArStrategyCfg['chopRule'] })}
+                className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+              >
+                <option value="hour">Last hour vs usual</option>
+                <option value="day">Last day&apos;s range (older)</option>
+              </select>
+            </label>
+            <NumberField
+              label={v.chopRule === 'hour' ? 'Choppy: range below (× usual for the hour)' : "Choppy below (× a normal day's range)"}
+              value={v.compress}
+              min={0}
+              step={0.05}
+              onChange={(n) => set({ compress: Math.min(1.5, n) })}
+            />
+            {v.chopRule === 'hour' ? (
+              <NumberField
+                label="Choppy: and volume below (× usual, 0 = range alone)"
+                value={v.chopVolume}
+                min={0}
+                step={0.1}
+                onChange={(n) => set({ chopVolume: Math.min(3, n) })}
+              />
+            ) : null}
+            <Check
+              label="A close past a 4h swing holds until a new swing forms"
+              checked={v.breakHolds}
+              onChange={(on) => set({ breakHolds: on })}
+            />
+            <NumberField
+              label="Equal highs / lows within (× ATR, 0 = off)"
+              value={v.equalSwings}
+              min={0}
+              step={0.05}
+              onChange={(n) => set({ equalSwings: Math.min(2, n) })}
+            />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
+              down; overlapping swings = sideways (no trade by default; &quot;warn only&quot; allows a fade of the range&apos;s edge). Highs or lows closer than the
+              &quot;equal&quot; setting are not a step, so they read sideways. Choppy = the last hour&apos;s range and
+              volume are both small next to the usual for that hour of the day (median of the previous 20 days): no
+              trade. These numbers are ours; he gives none. The 1h is shown but does not decide.
+            </div>
+          </>
+        ) : (
+          <>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Sideways means
+          <select
+            value={v.sidewaysWhen}
+            onChange={(e) => set({ sidewaysWhen: e.target.value as ArStrategyCfg['sidewaysWhen'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="both">1h and 4h both sideways</option>
+            <option value="either">1h or 4h sideways (stricter)</option>
+          </select>
+        </label>
+        <NumberField label="Market read: 1h candles" value={v.envWindow} min={4} onChange={(n) => set({ envWindow: Math.min(48, n) })} />
+        <NumberField label="Market read: 4h candles" value={v.envWindow4h} min={3} onChange={(n) => set({ envWindow4h: Math.min(30, n) })} />
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Trending, sideways or choppy is read on completed 1-hour and 4-hour candles, not on the pull-back itself.
+          Choppy on either one is no trade.
+        </div>
+          </>
+        )}
+      </Group>
+      <Group title="Location (range and zone)" {...group('location')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Range (where the Fib is drawn)
+          <select
+            value={v.range}
+            onChange={(e) => set({ range: e.target.value as ArStrategyCfg['range'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="both">Week range + latest intraday swing</option>
+            <option value="week">Week range only (his)</option>
+            <option value="swing">Latest swing only</option>
+          </select>
+        </label>
+        {v.range !== 'week' && (
           <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-            Choppy read
+            Intraday leg
             <select
-              value={v.chopRule}
-              onChange={(e) => set({ chopRule: e.target.value as ArStrategyCfg['chopRule'] })}
+              value={v.legRule}
+              onChange={(e) => set({ legRule: e.target.value as ArStrategyCfg['legRule'] })}
               className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
             >
-              <option value="hour">Last hour vs usual</option>
-              <option value="day">Last day&apos;s range (older)</option>
+              <option value="structure">Today&apos;s structure leg (pull-backs inside it don&apos;t replace it)</option>
+              <option value="latest">Latest swing (older rule)</option>
             </select>
           </label>
-          <NumberField
-            label={v.chopRule === 'hour' ? 'Choppy: range below (× usual for the hour)' : "Choppy below (× a normal day's range)"}
-            value={v.compress}
-            min={0}
-            step={0.05}
-            onChange={(n) => set({ compress: Math.min(1.5, n) })}
-          />
-          {v.chopRule === 'hour' ? (
-            <NumberField
-              label="Choppy: and volume below (× usual, 0 = range alone)"
-              value={v.chopVolume}
-              min={0}
-              step={0.1}
-              onChange={(n) => set({ chopVolume: Math.min(3, n) })}
-            />
-          ) : null}
-          <Check
-            label="A close past a 4h swing holds until a new swing forms"
-            checked={v.breakHolds}
-            onChange={(on) => set({ breakHolds: on })}
-          />
-          <NumberField
-            label="Equal highs / lows within (× ATR, 0 = off)"
-            value={v.equalSwings}
-            min={0}
-            step={0.05}
-            onChange={(n) => set({ equalSwings: Math.min(2, n) })}
-          />
-          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-            Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
-            down; overlapping swings = sideways (no trade by default; &quot;warn only&quot; allows a fade of the range&apos;s edge). Highs or lows closer than the
-            &quot;equal&quot; setting are not a step, so they read sideways. Choppy = the last hour&apos;s range and
-            volume are both small next to the usual for that hour of the day (median of the previous 20 days): no
-            trade. These numbers are ours; he gives none. The 1h is shown but does not decide.
-          </div>
-        </>
-      ) : (
-        <>
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Sideways means
-        <select
-          value={v.sidewaysWhen}
-          onChange={(e) => set({ sidewaysWhen: e.target.value as ArStrategyCfg['sidewaysWhen'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="both">1h and 4h both sideways</option>
-          <option value="either">1h or 4h sideways (stricter)</option>
-        </select>
-      </label>
-      <NumberField label="Market read: 1h candles" value={v.envWindow} min={4} onChange={(n) => set({ envWindow: Math.min(48, n) })} />
-      <NumberField label="Market read: 4h candles" value={v.envWindow4h} min={3} onChange={(n) => set({ envWindow4h: Math.min(30, n) })} />
-      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        Trending, sideways or choppy is read on completed 1-hour and 4-hour candles, not on the pull-back itself.
-        Choppy on either one is no trade.
-      </div>
-        </>
-      )}
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Zone
-        <select
-          value={v.zone}
-          onChange={(e) => set({ zone: e.target.value as ArStrategyCfg['zone'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="fib">0.705–0.886 (his rule)</option>
-          <option value="decoder">Decoder box 0.62–0.81 (fitted)</option>
-        </select>
-      </label>
-      {v.zone === 'decoder' ? (
+        )}
+        {v.range !== 'swing' ? (
+          <>
+            <NumberField label="Week range (days back)" value={v.rangeDays} min={2} onChange={(n) => set({ rangeDays: Math.min(60, n) })} />
+            <NumberField label="Trades per week range" value={v.legTrades} min={1} onChange={(n) => set({ legTrades: Math.min(10, n) })} />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              His &quot;most active range&quot;: the highest high and lowest low of the last week, drawn from the earlier one to
+              the later one. It also sets the trend: high first = down (sell its premium), low first = up (buy its
+              discount). A close past its 0.886 makes the trend unclear until a new high or low. While price sits in the
+              zone the setup is watched again after each confirmation window, up to this many trades.
+              {v.range === 'both' &&
+                ' Both: the latest swing leg on the chart in the 4h trend\'s direction is watched too (with the structure read; none while the 4h is sideways), and whichever zone price reaches first is traded.'}
+            </div>
+          </>
+        ) : (
+          <>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          1h trend
+          <select
+            value={v.trendRule}
+            onChange={(e) => set({ trendRule: e.target.value as ArStrategyCfg['trendRule'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="swings">Latest swings: up / down / unclear</option>
+            <option value="break">Break of structure (never unclear)</option>
+          </select>
+        </label>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          A stand-in for his private &quot;dark pool decoder&quot;: fitted to boxes measured off his screen, not his
-          formula. Two of his three filmed drags measure 0.61–0.62 / 0.75 / 0.81; one measures 0.55 / 0.70 / 0.78.
-          A close past 0.81 cancels it.
+          Up = higher high and higher low, down = lower high and lower low; anything else is unclear and takes no trade.
+          A close through the latest swing makes it unclear until new swings confirm a direction.
         </div>
-      ) : null}
-      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-        Gamma read from
-        <select
-          value={v.gammaScope}
-          onChange={(e) => set({ gammaScope: e.target.value as ArStrategyCfg['gammaScope'] })}
-          className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
-        >
-          <option value="nearest">Nearest expiry (his screen: 0 DTE)</option>
-          <option value="all">Every expiry recorded</option>
-        </select>
-      </label>
-      {v.gammaBand != null ? (
-        <NumberField
-          label="Gamma level band (× ATR 14, ours)"
-          value={v.gammaBand}
-          min={0.1}
-          step={0.1}
-          onChange={(n) => set({ gammaBand: Math.min(3, n) })}
+          </>
+        )}
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Zone
+          <select
+            value={v.zone}
+            onChange={(e) => set({ zone: e.target.value as ArStrategyCfg['zone'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="fib">0.705–0.886 (his rule)</option>
+            <option value="decoder">Decoder box 0.62–0.81 (fitted)</option>
+          </select>
+        </label>
+        {v.zone === 'decoder' ? (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            A stand-in for his private &quot;dark pool decoder&quot;: fitted to boxes measured off his screen, not his
+            formula. Two of his three filmed drags measure 0.61–0.62 / 0.75 / 0.81; one measures 0.55 / 0.70 / 0.78.
+            A close past 0.81 cancels it.
+          </div>
+        ) : null}
+        <NumberField label="Swing size (× ATR 14)" value={v.swingMult} min={0.5} onChange={(n) => set({ swingMult: Math.min(10, n) })} />
+        <Check
+          label="Swings start inside today's session (not across the overnight gap)"
+          checked={v.sessionLegs}
+          onChange={(on) => set({ sessionLegs: on })}
         />
-      ) : null}
-      {v.gammaFresh != null ? (
-        <>
+        <Check
+          label="Zone must sit outside the value area"
+          checked={v.requireOutsideValue}
+          onChange={(on) => set({ requireOutsideValue: on })}
+        />
+      </Group>
+      <Group title="Confirmation (footprint)" {...group('confirmation')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Rule
+          <select
+            value={v.flowRule}
+            onChange={(e) => set({ flowRule: e.target.value as ArStrategyCfg['flowRule'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="tree">His decision tree: aggression fails, delta flips</option>
+            <option value="range">Over stretches: selling into the low fails, buying after it wins (test)</option>
+            <option value="video">One absorption candle (POC in the wick)</option>
+            <option value="ours">Our thresholds</option>
+          </select>
+        </label>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Footprint that confirms
+          <select
+            value={v.footprint ?? 'ticks'}
+            onChange={(e) => set({ footprint: e.target.value as ArStrategyCfg['footprint'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="ticks">Recorded ticks only</option>
+            <option value="estimates">Also 1-minute estimates (exploration)</option>
+          </select>
+        </label>
+        {v.flowRule === 'range' && (
+          <>
+            <NumberField
+              label="Buying after the low (% of the selling into it)"
+              value={Math.round((v.rangeShare ?? 0.25) * 100)}
+              min={0}
+              onChange={(n) => set({ rangeShare: Math.min(500, n) / 100 })}
+            />
+            <Check label="Also close above the low candle's high" checked={v.rangePast ?? false} onChange={(on) => set({ rangePast: on })} />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              Test rule, chart only: the AR auto trader keeps his decision tree. Absorption = the selling summed from the
+              touch to the low; the shift = the buying summed from the candle after the low (mirror for shorts). Tested
+              2026-12-02 on 21 recorded-tick sessions: 25% was best, on ~9 trades.
+            </div>
+          </>
+        )}
+        {v.flowRule === 'ours' && (
+          <>
+        <NumberField
+          label="Absorption volume (× usual)"
+          value={v.absorbVol}
+          min={0}
+          onChange={(n) => set({ absorbVol: Math.min(10, n) })}
+        />
+        <NumberField
+          label="Delta flip (% of volume)"
+          value={Math.round(v.flipShare * 100)}
+          min={0}
+          onChange={(n) => set({ flipShare: Math.min(100, n) / 100 })}
+        />
+          </>
+        )}
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Reads the footprint: real volume only where ticks were recorded (the Mac recorder, or the AR auto trader&apos;s
+          own feed for the futures it trades); elsewhere it is estimated from 1-minute bars, where the delta mostly
+          repeats the candle&apos;s colour. By default only recorded ticks confirm, so symbols nobody records (NQ, most
+          stocks) take no trades. &quot;Also 1-minute estimates&quot; lets estimates confirm for exploration; those trades
+          are marked est. The AR auto trader always uses recorded ticks only.
+        </div>
+        <NumberField
+          label="Confirm within (candles of the touch)"
+          value={v.confirmWithin}
+          min={1}
+          onChange={(n) => set({ confirmWithin: Math.min(50, n) })}
+        />
+        <Check
+          label="Fill must be in a stacked-imbalance zone (estimated)"
+          checked={v.requireStack}
+          onChange={(on) => set({ requireStack: on })}
+        />
+      </Group>
+      <Group title="Continuation entry (test)" {...group('continuation')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Use it
+          <select
+            value={v.continuation ?? 'off'}
+            onChange={(e) => set({ continuation: e.target.value as ArStrategyCfg['continuation'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="off">Off</option>
+            <option value="also">Also: stack retest when the reversal does not confirm</option>
+            <option value="only">Only the stack retest</option>
+          </select>
+        </label>
+        {(v.continuation ?? 'off') !== 'off' && (
+          <>
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Aggression to retest
+              <select
+                value={v.contSignal ?? 'stack'}
+                onChange={(e) => set({ contSignal: e.target.value as ArStrategyCfg['contSignal'] })}
+                className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+              >
+                <option value="stack">Stacked imbalance</option>
+                <option value="bigTrade">Big trade (sampled feed)</option>
+                <option value="either">Either: stack, else big trade</option>
+              </select>
+            </label>
+            {(v.contSignal ?? 'stack') !== 'stack' && (
+              <NumberField
+                label="Big trade: × the usual 1-second volume"
+                value={v.contBigX ?? 20}
+                min={2}
+                onChange={(n) => set({ contBigX: Math.min(500, Math.max(2, n)) })}
+              />
+            )}
+            <NumberField label="Stack rows (at least)" value={v.contRows ?? 3} min={3} onChange={(n) => set({ contRows: Math.min(12, Math.max(3, n)) })} />
+            <NumberField
+              label="Stack candle closes in its top (% of range)"
+              value={Math.round((1 - (v.contClose ?? 0.7)) * 100)}
+              min={5}
+              onChange={(n) => set({ contClose: 1 - Math.min(95, Math.max(5, n)) / 100 })}
+            />
+            <NumberField label="Retest within (candles)" value={v.contWithin ?? 1} min={1} onChange={(n) => set({ contWithin: Math.min(6, Math.max(1, n)) })} />
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Continuation entry at
+              <select
+                value={v.contEntry ?? 'close'}
+                onChange={(e) => set({ contEntry: e.target.value as ArStrategyCfg['contEntry'] })}
+                className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+              >
+                <option value="close">The retest candle's close</option>
+                <option value="stack">A limit at the stack's edge</option>
+              </select>
+            </label>
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Retest must hold
+              <select
+                value={v.contHold ?? 'stack'}
+                onChange={(e) => set({ contHold: e.target.value as ArStrategyCfg['contHold'] })}
+                className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+              >
+                <option value="stack">The stack (his rule)</option>
+                <option value="candle">The stack candle's low/high (looser)</option>
+              </select>
+            </label>
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              Test rule, chart only: the AR auto trader never uses it. Creamer's stacked-imbalance continuation, inside the
+              same environment, location and path: a candle at the zone with a stack in its body closes strongly our way;
+              the next candle pulls back into the stack, holds, and flips back. Stop past the stack candle. The row and close
+              thresholds are ours.
+            </div>
+          </>
+        )}
+      </Group>
+      <Group title="Entry and stop" {...group('entry')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Entry
+          <select
+            value={v.entry}
+            onChange={(e) => set({ entry: e.target.value as ArStrategyCfg['entry'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="pullback">Pull-back to mid-candle</option>
+            <option value="lvn">Pull-back to the candle&apos;s LVN (his)</option>
+            <option value="close">At the confirmation close</option>
+          </select>
+        </label>
+        {v.entry !== 'close' ? (
+          <NumberField label="Order waits (candles)" value={v.entryWait} min={1} onChange={(n) => set({ entryWait: Math.min(20, n) })} />
+        ) : null}
+        <NumberField label="Stop buffer (× ATR 14)" value={v.stopBuffer} min={0} onChange={(n) => set({ stopBuffer: Math.min(2, n) })} />
+        <NumberField label="Min reward ÷ risk" value={v.minRR} min={0} onChange={(n) => set({ minRR: Math.min(10, n) })} />
+      </Group>
+      <Group title="Exits (breakeven, trail, target)" {...group('exits')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Breakeven after
+          <span className="flex items-center gap-1">
+            <input
+              type="number"
+              min={0}
+              step={v.breakevenUnit === 'R' ? 0.1 : 1}
+              value={v.breakeven}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isFinite(n) && n >= 0) set({ breakeven: n });
+              }}
+              className="w-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+            />
+            <select
+              value={v.breakevenUnit}
+              onChange={(e) => set({ breakevenUnit: e.target.value as ArStrategyCfg['breakevenUnit'] })}
+              className="w-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+            >
+              <option value="points">points</option>
+              <option value="R">R</option>
+            </select>
+          </span>
+        </label>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Breakeven when
+          <select
+            value={v.breakevenRule ?? 'distance'}
+            onChange={(e) => set({ breakevenRule: e.target.value as ArStrategyCfg['breakevenRule'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="distance">Price goes that far our way</option>
+            <option value="prevCandle">A candle breaks the previous candle (test)</option>
+          </select>
+        </label>
+        <Check
+          label="Breakeven covers charges: stop at entry ± the round trip's brokerage, taxes and fees (Strategy Tester costs)"
+          checked={v.breakevenCosts ?? false}
+          onChange={(breakevenCosts) => set({ breakevenCosts })}
+        />
+        <NumberField
+          label="Breakeven profit cushion (R past the entry, after charges; test)"
+          value={v.breakevenExtraR ?? 0}
+          min={0}
+          step={0.1}
+          onChange={(n) => set({ breakevenExtraR: Math.min(2, n) })}
+        />
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Trailing stop
+          <select
+            value={v.trail}
+            onChange={(e) => set({ trail: e.target.value as ArStrategyCfg['trail'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="candle">Behind each candle (his)</option>
+            <option value="poc15">Past the last 15-min POC (footprint)</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <NumberField label="Fixed target in R (0 = level target, test)" value={v.targetR ?? 0} min={0} step={0.5} onChange={(n) => set({ targetR: Math.min(10, n) })} />
+        <Check
+          label="Run past the target: if a candle closes beyond it, stop to the target and trail (test)"
+          checked={v.runner ?? false}
+          onChange={(runner) => set({ runner })}
+        />
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          His live trades: at +25 points the stop goes to breakeven, then it trails just past each 5-minute candle. Both use
+          completed candles only and apply from the next candle. 0 = no breakeven (the trail then starts right after the
+          fill). On NSE the default is 0.6 R, since 25 points means very different things per stock.
+        </div>
+      </Group>
+      <Group title="Gamma" {...group('gamma')}>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Gamma read from
+          <select
+            value={v.gammaScope}
+            onChange={(e) => set({ gammaScope: e.target.value as ArStrategyCfg['gammaScope'] })}
+            className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+          >
+            <option value="nearest">Nearest expiry (his screen: 0 DTE)</option>
+            <option value="all">Every expiry recorded</option>
+          </select>
+        </label>
+        {v.gammaBand != null ? (
           <NumberField
-            label="Gamma snapshot max age (minutes, ours)"
-            value={v.gammaFresh}
-            min={5}
-            step={5}
-            onChange={(n) => set({ gammaFresh: Math.min(600, Math.round(n)) })}
+            label="Gamma level band (× ATR 14, ours)"
+            value={v.gammaBand}
+            min={0.1}
+            step={0.1}
+            onChange={(n) => set({ gammaBand: Math.min(3, n) })}
           />
-          <NumberField
-            label="Stacked strike: labels needed"
-            value={v.gammaStack}
-            min={2}
-            step={1}
-            onChange={(n) => set({ gammaStack: Math.min(8, Math.round(n)) })}
-          />
-        </>
-      ) : null}
-      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-        Uses recorded gamma snapshots (<code>pnpm bt:gex</code>; QQQ options scaled to NQ, NIFTY index options scaled to
-        the future): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
-        live trades):</b> gamma never triggers an entry. The target is the next gamma level: in positive gamma the first
-        level on the way (take profit quickly; breakeven at the usual distance, as he gives no sooner one), in negative
-        gamma the first major one (gamma flip, C1, P1, a stacked strike). <b>Levels as locations:</b> the gamma flip,
-        C1, P1 and stacked strikes are places to trade on their own: a short if buyers fail there coming from below, a
-        long if sellers fail coming from above, confirmed by the footprint, cancelled by a close through the band,
-        target the next major level. The band, the snapshot age and which levels count in which regime are ours.
-        Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
-      </div>
-      {time('Trade window from', v.windowStart, 'windowStart')}
-      {time('Trade window to', v.windowEnd, 'windowEnd')}
-      {time('Flat by', v.flatAt, 'flatAt')}
-      <NumberField label="Min reward ÷ risk" value={v.minRR} min={0} onChange={(n) => set({ minRR: Math.min(10, n) })} />
-      <NumberField label="Swing size (× ATR 14)" value={v.swingMult} min={0.5} onChange={(n) => set({ swingMult: Math.min(10, n) })} />
-      <NumberField
-        label="Confirm within (candles of the touch)"
-        value={v.confirmWithin}
-        min={1}
-        onChange={(n) => set({ confirmWithin: Math.min(50, n) })}
-      />
-      <NumberField label="Stop buffer (× ATR 14)" value={v.stopBuffer} min={0} onChange={(n) => set({ stopBuffer: Math.min(2, n) })} />
-      <Check
-        label="Take setups where a step only warns"
-        checked={v.allowWarnings}
-        onChange={(on) => set({ allowWarnings: on })}
-      />
-      <Check
-        label="Swings start inside today's session (not across the overnight gap)"
-        checked={v.sessionLegs}
-        onChange={(on) => set({ sessionLegs: on })}
-      />
-      <Check
-        label="Zone must sit outside the value area"
-        checked={v.requireOutsideValue}
-        onChange={(on) => set({ requireOutsideValue: on })}
-      />
-      <Check
-        label="Fill must be in a stacked-imbalance zone (estimated)"
-        checked={v.requireStack}
-        onChange={(on) => set({ requireStack: on })}
-      />
+        ) : null}
+        {v.gammaFresh != null ? (
+          <>
+            <NumberField
+              label="Gamma snapshot max age (minutes, ours)"
+              value={v.gammaFresh}
+              min={5}
+              step={5}
+              onChange={(n) => set({ gammaFresh: Math.min(600, Math.round(n)) })}
+            />
+            <NumberField
+              label="Stacked strike: labels needed"
+              value={v.gammaStack}
+              min={2}
+              step={1}
+              onChange={(n) => set({ gammaStack: Math.min(8, Math.round(n)) })}
+            />
+          </>
+        ) : null}
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Uses recorded gamma snapshots (<code>pnpm bt:gex</code>; QQQ options scaled to NQ, NIFTY index options scaled to
+          the future): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
+          live trades):</b> gamma never triggers an entry. The target is the next gamma level: in positive gamma the first
+          level on the way (take profit quickly; breakeven at the usual distance, as he gives no sooner one), in negative
+          gamma the first major one (gamma flip, C1, P1, a stacked strike). <b>Levels as locations:</b> the gamma flip,
+          C1, P1 and stacked strikes are places to trade on their own: a short if buyers fail there coming from below, a
+          long if sellers fail coming from above, confirmed by the footprint, cancelled by a close through the band,
+          target the next major level. The band, the snapshot age and which levels count in which regime are ours.
+          Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
+        </div>
+      </Group>
+      <Group title="Session" {...group('session')}>
+        {time('Trade window from', v.windowStart, 'windowStart')}
+        {time('Trade window to', v.windowEnd, 'windowEnd')}
+        {time('Flat by', v.flatAt, 'flatAt')}
+        <Check
+          label="Take setups where a step only warns"
+          checked={v.allowWarnings}
+          onChange={(on) => set({ allowWarnings: on })}
+        />
+      </Group>
       <button
         type="button"
         onClick={() => onChange({ ...cfg, arStrat: undefined })}
