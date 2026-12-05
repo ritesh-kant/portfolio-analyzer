@@ -96,6 +96,29 @@ async function call(url: string, s: Session, init?: RequestInit): Promise<unknow
   return res.json();
 }
 
+// ── batch quotes (/board) ───────────────────────────────────────────────────
+
+export interface YahooBatchQuote {
+  symbol: string;
+  regularMarketPrice?: number;
+  regularMarketOpen?: number;
+  regularMarketDayHigh?: number;
+  regularMarketDayLow?: number;
+  regularMarketPreviousClose?: number;
+  regularMarketChangePercent?: number;
+  regularMarketTime?: number;
+}
+
+/** Last price, day range and change for up to 100 Yahoo symbols in one call (the v7 quote endpoint needs the crumb). */
+export async function quoteBatch(symbols: readonly string[]): Promise<YahooBatchQuote[]> {
+  if (!symbols.length) return [];
+  return withSession(async (s) => {
+    const url = `https://${HOSTS[0]}/v7/finance/quote?symbols=${encodeURIComponent(symbols.slice(0, 100).join(','))}&crumb=${encodeURIComponent(s.crumb)}`;
+    const body = (await call(url, s)) as { quoteResponse?: { result?: YahooBatchQuote[] } };
+    return body.quoteResponse?.result ?? [];
+  });
+}
+
 // ── option chains (gamma levels) ────────────────────────────────────────────
 
 export interface YahooOptionChain {

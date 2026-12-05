@@ -8,6 +8,7 @@ const LINKS = [
   { href: '/tax', label: 'Tax' },
   { href: '/signals', label: 'Signals' },
   { href: '/trading', label: 'Trading' },
+  { href: '/board', label: 'Board' },
   { href: '/momentum', label: 'Momentum' },
   { href: '/ar-auto', label: 'AR auto' },
   { href: '/chart', label: 'Chart' },

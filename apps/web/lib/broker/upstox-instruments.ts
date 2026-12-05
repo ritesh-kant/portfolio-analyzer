@@ -86,6 +86,22 @@ export async function futureContracts(): Promise<FutureContract[]> {
   return out.sort((a, b) => a.expiry - b.expiry);
 }
 
+/** NSE stocks with a listed future (indices excluded: they have no NSE_EQ row), with their equity instrument keys. */
+export async function fnoStocks(): Promise<{ symbol: string; key: string }[]> {
+  const m = await loadMaster();
+  const now = Date.now();
+  const seen = new Set<string>();
+  const out: { symbol: string; key: string }[] = [];
+  for (const r of m.rows) {
+    const u = r.underlying_symbol;
+    if (r.segment !== 'NSE_FO' || !u || !r.expiry || r.expiry < now || seen.has(u)) continue;
+    seen.add(u);
+    const key = m.bySymbol.get(u);
+    if (key) out.push({ symbol: u, key });
+  }
+  return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
 /** Resolve a `.NFO` chart symbol: `NIFTY26NOVFUT.NFO` exactly, or `NIFTY1!.NFO` / `NIFTY1!` for the front month. */
 export async function futureBySymbol(symbol: string): Promise<FutureContract | undefined> {
   const all = await futureContracts();
