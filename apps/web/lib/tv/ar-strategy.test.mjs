@@ -164,6 +164,64 @@ test('pull-back entry fills at the middle of the confirmation candle, or is skip
   assert.ok(Math.abs(trades[0].entry - mid) < 1e-9);
 });
 
+/** Minutes after midnight, New York, of a candle's start (the market clock of these tests). */
+const nyMinute = (t) => {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t * 1000));
+  return Number(p.find((x) => x.type === 'hour').value) * 60 + Number(p.find((x) => x.type === 'minute').value);
+};
+
+test('flat time: a confirmation by the candle that closes at the flat time takes no trade (2026-12-05 fix)', () => {
+  const bars = segments(50, UP);
+  const confirm = run(bars, { entry: 'close' }).trades[0].confirmIndex;
+  const closes = nyMinute(bars[confirm].time) + 60;
+  const { trades, skips, reads } = run(bars, { entry: 'close', flatAt: closes });
+  assert.equal(trades.length, 0, 'the entry would have been flattened at once');
+  assert.ok(skips.some((s) => s.index === confirm && s.step === 'confirmation' && /flat time/.test(s.reason)), JSON.stringify(skips));
+  assert.equal(reads[confirm].checks.confirmation.state, 'fail');
+  // one candle earlier is still fine: the flat time after the confirmation candle's close leaves room
+  assert.equal(run(bars, { entry: 'close', flatAt: closes + 60 }).trades.length, 1);
+});
+
+test('flat time: a resting pull-back order is cancelled, not filled, on a candle that closes at the flat time', () => {
+  const bars = segments(50, UP);
+  const confirm = run(bars, { entry: 'close' }).trades[0].confirmIndex;
+  const c = bars[confirm];
+  const mid = (c.high + c.low) / 2;
+  const next = bars[confirm + 1];
+  bars[confirm + 1] = bar(next.time, next.open, next.high, mid - 1, next.close);
+  assert.equal(run(bars, { entry: 'pullback', entryWait: 3 }).trades.length, 1, 'fills without a flat time');
+  const flatAt = nyMinute(next.time) + 60;
+  const { trades, skips } = run(bars, { entry: 'pullback', entryWait: 3, flatAt });
+  assert.equal(trades.length, 0);
+  assert.ok(skips.some((s) => s.step === 'entry' && /flat time/.test(s.reason)), JSON.stringify(skips));
+});
+
+test('a fill candle that opens past the stop exits at its open (the fill), never at the better stop price (2026-12-05 fix)', () => {
+  const bars = segments(50, UP);
+  const ref = run(bars, { entry: 'close' }).trades[0];
+  const confirm = ref.confirmIndex;
+  const next = bars[confirm + 1];
+  const s = ref.stop;
+  // gaps down through the stop: the buy limit fills at the open, already under the stop
+  bars[confirm + 1] = bar(next.time, s - 5, s - 1, s - 6, s - 2);
+  const t = run(bars, { entry: 'pullback', entryWait: 3 }).trades[0];
+  assert.equal(t.entryIndex, confirm + 1);
+  assert.ok(Math.abs(t.stop - s) < 1e-9);
+  assert.ok(Math.abs(t.entry - (s - 5)) < 1e-9, `filled at the open: ${t.entry}`);
+  assert.equal(t.outcome, 'stop');
+  assert.ok(Math.abs(t.exit - t.entry) < 1e-9, `exit ${t.exit} must be the fill, not the stop ${s}`);
+  assert.ok(t.points <= 0, 'a gap through the stop is never booked as a profit');
+});
+
+test('4-hour candles: consecutive candles are not a session break, so a trade is not flattened after one candle', () => {
+  const H4 = 4 * H;
+  const bars = segments(50, UP).map((b, k) => ({ ...b, time: T0 - W * H4 + k * H4 }));
+  const { trades, skips } = runAr(bars, { timeZone: TZ, chartSecs: H4, cfg: { ...ALL_DAY, entry: 'close' } });
+  assert.equal(trades.length, 1, JSON.stringify(skips));
+  assert.equal(trades[0].outcome, 'target');
+  assert.ok(trades[0].exitIndex > trades[0].entryIndex + 1);
+});
+
 test('a close past 0.886 cancels the zone: no trade', () => {
   const bars = segments(50, [
     [120, 10],

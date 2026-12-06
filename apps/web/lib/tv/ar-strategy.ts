@@ -1098,9 +1098,13 @@ export function runArStrategy(
   let sessionStart = 0;
   let prevSessionStart = 0;
   const structMemo: { key: string; pair: [Pivot, Pivot] | null } = { key: '', pair: null };
+  // a gap longer than this between candles starts a new session: an hour, or one candle on a chart coarser than that
+  // (on 4-hour candles consecutive candles are 4 hours apart without any break)
+  const sessionGap = Math.max(3600, chartSecs);
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]!;
-    if (i > 0 && b.time - bars[i - 1]!.time > 3600) {
+    const newSession = i > 0 && b.time - bars[i - 1]!.time > sessionGap;
+    if (newSession) {
       prevSessionStart = sessionStart;
       sessionStart = i;
     }
@@ -1110,7 +1114,7 @@ export function runArStrategy(
     let trend = bias[i]!;
 
     // ── a session break (gap over an hour, e.g. after an early close) flattens at the last candle before it ──
-    if (open && i > open.entryIndex && b.time - bars[i - 1]!.time > 3600) {
+    if (open && i > open.entryIndex && newSession) {
       closeTrade(open, i - 1, bars[i - 1]!.close, 'time');
       open = null;
     }
@@ -1164,6 +1168,20 @@ export function runArStrategy(
         skips.push({ index: pending.confirmIndex, price: bars[pending.confirmIndex]!.close, dir: pending.dir, step: 'entry', reason: `pull-back to ${pending.limit.toFixed(2)} never came` });
         retire(pending.leg, 'expired', i);
         pending = null;
+      } else if (closesAt >= cfg.flatAt || newSession) {
+        // a fill now would be flattened at this candle's close (or the order would carry over into the next session):
+        // the order is cancelled instead (2026-12-05: a BANKNIFTY long filled at 15:10 and was flattened at 15:15)
+        skips.push({
+          index: pending.confirmIndex,
+          price: bars[pending.confirmIndex]!.close,
+          dir: pending.dir,
+          step: 'entry',
+          reason: newSession
+            ? `pull-back to ${pending.limit.toFixed(2)} had not come by the end of the session`
+            : `pull-back to ${pending.limit.toFixed(2)} had not come by the ${hhmm(cfg.flatAt)} ${market.clock} flat time`,
+        });
+        retire(pending.leg, 'expired', i);
+        pending = null;
       } else if (long ? b.low <= pending.limit : b.high >= pending.limit) {
         const fill = long ? Math.min(pending.limit, b.open) : Math.max(pending.limit, b.open);
         // zones known when the order was resting: at the previous candle's close
@@ -1175,10 +1193,11 @@ export function runArStrategy(
         } else {
           open = openTrade(pending.leg, pending.touch, pending.dir, fill, pending.stop, pending.target, pending.confirmIndex, i, pending.warnings, flag, pending.rule, pending.flow, pending.gamma);
           pending = null;
-          // the fill candle can still stop out (conservatively, never reach the target on the same candle)
+          // the fill candle can still stop out (conservatively, never reach the target on the same candle); a candle that
+          // opened past the stop filled the order at its open, already beyond the stop, so it exits there, not at the stop
           const hitStop = long ? b.low <= open.stop : b.high >= open.stop;
           if (hitStop) {
-            closeTrade(open, i, open.stop, 'stop');
+            closeTrade(open, i, long ? Math.min(open.stop, fill) : Math.max(open.stop, fill), 'stop');
             open = null;
           }
         }
@@ -1445,6 +1464,11 @@ export function runArStrategy(
       } else if (!inWindow) {
         checks.confirmation = { state: 'fail', text: `confirmed at ${fmtTime(b.time, tz)} ${market.clock}, outside the ${windowText(cfg)} ${market.clock} window` };
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmation outside ${windowText(cfg)} ${market.clock} time` });
+        retire(leg, 'used', i);
+      } else if (closesAt >= cfg.flatAt) {
+        // confirmed by a candle that closes at the flat time: any entry would be flattened at once
+        checks.confirmation = { state: 'fail', text: `confirmed by the candle closing at ${hhmm(Math.min(closesAt, 1439))} ${market.clock}: no time left before the ${hhmm(cfg.flatAt)} flat` };
+        skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmed at the ${hhmm(cfg.flatAt)} ${market.clock} flat time: no time left for the trade` });
         retire(leg, 'used', i);
       } else {
         checks.confirmation = { state: 'pass', text: waitText };
@@ -2011,10 +2035,9 @@ function stepLeg(leg: Leg, bars: Bar[], i: number) {
   }
 }
 
-const windowText = (cfg: ArStrategyCfg) => {
-  const f = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  return `${f(cfg.windowStart)}–${f(cfg.windowEnd)}`;
-};
+/** Minutes after midnight as "15:15". */
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const windowText = (cfg: ArStrategyCfg) => `${hhmm(cfg.windowStart)}–${hhmm(cfg.windowEnd)}`;
 
 const trendWord: Record<Bias, string> = { bull: 'up', bear: 'down', neutral: 'unclear' };
 
