@@ -10,7 +10,7 @@ process.env.UPSTOX_API_SECRET = 'usecret';
 process.env.KITE_API_KEY = 'kkey';
 process.env.KITE_API_SECRET = 'ksecret';
 
-const { validateOrder } = await import('./guards.ts');
+const { validateOrder, validateModify } = await import('./guards.ts');
 const { lastExpiry } = await import('./session-store.ts');
 const { kite } = await import('./kite.ts');
 const { upstox } = await import('./upstox.ts');
@@ -126,7 +126,7 @@ test('Upstox cancels by order id and exchanges the login code', async () => {
   assert.equal(f.get('grant_type'), 'authorization_code');
   assert.equal(f.get('client_id'), 'ukey');
   await upstox.connect('t').cancel('230101000001');
-  assert.equal(calls[1].url, 'https://api.upstox.com/v2/order/cancel?order_id=230101000001');
+  assert.equal(calls[1].url, 'https://api-hft.upstox.com/v3/order/cancel?order_id=230101000001');
   assert.equal(calls[1].init.method, 'DELETE');
   assert.equal(calls[1].init.headers.Authorization, 'Bearer t');
 });
@@ -139,4 +139,109 @@ test('Upstox surfaces the broker error message', async () => {
 test('login URLs carry the state', () => {
   assert.match(upstox.loginUrl('abc'), /state=abc/);
   assert.match(decodeURIComponent(kite.loginUrl('abc')), /redirect_params=state=abc/);
+});
+
+test('validateModify applies the live switch and the same caps as a new order', () => {
+  const m = { orderId: '230101000001', kind: 'limit', qty: 5, price: 100 };
+  assert.deepEqual(validateModify(m), { orderId: '230101000001', kind: 'limit', qty: 5, price: 100, trigger: undefined });
+  assert.throws(() => validateModify({ ...m, qty: 101 }), /over the cap of 100/);
+  assert.throws(() => validateModify({ ...m, price: 5000 }), /over the cap of ₹10000/);
+  assert.throws(() => validateModify({ ...m, orderId: 'x;drop' }), /bad orderId/);
+  assert.throws(() => validateModify({ ...m, kind: 'stop', price: undefined }), /trigger/);
+  process.env.BROKER_LIVE_ORDERS = 'false';
+  assert.throws(() => validateModify(m), /Live orders are off/);
+  process.env.BROKER_LIVE_ORDERS = 'true';
+});
+
+test('Kite modifies a regular order with PUT form data', async () => {
+  const calls = mockFetch(() => ({ body: { status: 'success', data: { order_id: '151220000000000' } } }));
+  await kite.connect('tok').modify({ orderId: '151220000000000', kind: 'stop', qty: 2, trigger: 99.5 });
+  assert.equal(calls[0].url, 'https://api.kite.trade/orders/regular/151220000000000');
+  assert.equal(calls[0].init.method, 'PUT');
+  const f = new URLSearchParams(calls[0].init.body);
+  assert.deepEqual([f.get('order_type'), f.get('quantity'), f.get('trigger_price'), f.get('price')], ['SL-M', '2', '99.5', null]);
+});
+
+test('Upstox places and modifies on the v3 HFT host and reads order_ids', async () => {
+  const instruments = (await import('node:zlib')).gzipSync(
+    JSON.stringify([{ segment: 'NSE_EQ', instrument_type: 'EQ', trading_symbol: 'RELIANCE', instrument_key: 'NSE_EQ|INE002A01018' }]),
+  );
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('assets.upstox.com')) return new Response(instruments);
+    const body = String(url).endsWith('/order/place')
+      ? { status: 'success', data: { order_ids: ['250101000000123'] }, metadata: { latency: 30 } }
+      : { status: 'success', data: { order_id: '250101000000123' }, metadata: { latency: 40 } };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const api = upstox.connect('t');
+  assert.deepEqual(await api.place({ ...base, symbol: 'RELIANCE', clientId: 'ui-abcdefgh' }), { orderId: '250101000000123' });
+  const place = calls.find((c) => c.url.endsWith('/order/place'));
+  assert.equal(place.url, 'https://api-hft.upstox.com/v3/order/place');
+  assert.equal(JSON.parse(place.init.body).instrument_token, 'NSE_EQ|INE002A01018');
+  await api.modify({ orderId: '250101000000123', kind: 'limit', qty: 3, price: 101 });
+  const mod = calls.at(-1);
+  assert.equal(mod.url, 'https://api-hft.upstox.com/v3/order/modify');
+  assert.equal(mod.init.method, 'PUT');
+  assert.deepEqual(JSON.parse(mod.init.body), {
+    order_id: '250101000000123', quantity: 3, order_type: 'LIMIT', validity: 'DAY', price: 101, trigger_price: 0,
+  });
+});
+
+test('Upstox order book accepts a bare array as well as the envelope', async () => {
+  const row = { order_id: '1', instrument_token: 'NSE_EQ|INE467B01029', exchange: 'NSE', trading_symbol: 'TCS', transaction_type: 'BUY', order_type: 'LIMIT', product: 'I',
+    quantity: 1, filled_quantity: 0, price: 1, average_price: 0, status: 'open' };
+  mockFetch(() => ({ body: [row] }));
+  assert.equal((await upstox.connect('t').orders()).length, 1);
+  mockFetch(() => ({ body: { status: 'success', data: [row] } }));
+  assert.equal((await upstox.connect('t').orders()).length, 1);
+});
+
+test('cancelled AMOs are not shown as open (Kite "CANCELLED AMO", Upstox "cancelled after market order")', async () => {
+  mockFetch(() => ({ body: { status: 'success', data: [
+    { order_id: '1', exchange: 'NSE', tradingsymbol: 'TCS', transaction_type: 'BUY', order_type: 'LIMIT', product: 'CNC',
+      quantity: 1, filled_quantity: 0, price: 1, average_price: 0, status: 'CANCELLED AMO' },
+  ] } }));
+  assert.equal((await kite.connect('t').orders())[0].status, 'cancelled');
+  const row = (status) => ({ order_id: status, instrument_token: 'NSE_EQ|INE467B01029', exchange: 'NSE', trading_symbol: 'TCS',
+    transaction_type: 'BUY', order_type: 'LIMIT', product: 'D', quantity: 1, filled_quantity: 0, price: 1, average_price: 0, status });
+  mockFetch(() => ({ body: { status: 'success', data: [row('cancelled after market order'), row('not cancelled'), row('trigger pending')] } }));
+  assert.deepEqual((await upstox.connect('t').orders()).map((o) => o.status), ['cancelled', 'open', 'open']);
+});
+
+test('Upstox shows NSE equity only and survives a null average_price (as in its own sample)', async () => {
+  mockFetch((url) =>
+    url.endsWith('/order/retrieve-all')
+      ? { body: { status: 'success', data: [
+          { order_id: '1', instrument_token: 'NSE_EQ|INE002A01018', exchange: 'NSE', trading_symbol: 'RELIANCE', transaction_type: 'BUY',
+            order_type: 'LIMIT', product: 'I', quantity: 1, filled_quantity: 0, price: 1, average_price: 0, status: 'open' },
+          { order_id: '2', instrument_token: 'BSE_EQ|INE220J01025', exchange: 'BSE', trading_symbol: 'FCONSUMER', transaction_type: 'BUY',
+            order_type: 'LIMIT', product: 'D', quantity: 1, filled_quantity: 1, price: 0.8, average_price: 0.8, status: 'complete' },
+          { order_id: '3', instrument_token: 'NSE_FO|52618', exchange: 'NFO', trading_symbol: 'BANKNIFTY23OCT38000PE', transaction_type: 'BUY',
+            order_type: 'MARKET', product: 'D', quantity: 15, filled_quantity: 15, price: 0, average_price: 2.65, status: 'complete' },
+        ] } }
+      : { body: { status: 'success', data: [
+          { instrument_token: 'NSE_EQ|INE002A01018', exchange: 'NSE', trading_symbol: 'RELIANCE', product: 'I', quantity: -3,
+            average_price: null, buy_price: 0, sell_price: 1300, last_price: null, pnl: null },
+          { instrument_token: 'NSE_FO|52618', exchange: 'NFO', trading_symbol: 'BANKNIFTY23OCT38000PE', product: 'D', quantity: 15,
+            average_price: 2.65, last_price: 1.75, pnl: 26.25 },
+        ] } },
+  );
+  const api = upstox.connect('t');
+  assert.deepEqual((await api.orders()).map((o) => o.id), ['1']);
+  const pos = await api.positions();
+  assert.equal(pos.length, 1);
+  assert.deepEqual([pos[0].qty, pos[0].avg, pos[0].ltp, pos[0].pnl], [-3, 1300, 0, 0]);
+});
+
+test('Kite sends automatic market protection on MARKET and SL-M, not on LIMIT', async () => {
+  const calls = mockFetch(() => ({ body: { status: 'success', data: { order_id: '9' } } }));
+  const api = kite.connect('tok');
+  await api.place({ ...base, kind: 'market', price: undefined, symbol: 'RELIANCE', clientId: 'ui-market-0001' });
+  await api.place({ ...base, kind: 'stop', price: undefined, trigger: 99, symbol: 'RELIANCE', clientId: 'ui-stop-00001' });
+  await api.place({ ...base, symbol: 'RELIANCE', clientId: 'ui-limit-0001' });
+  await api.modify({ orderId: '9', kind: 'market', qty: 1 });
+  const mp = calls.map((c) => new URLSearchParams(c.init.body).get('market_protection'));
+  assert.deepEqual(mp, ['-1', '-1', null, '-1']);
 });

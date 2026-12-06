@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
+import { jsonField, socketFeed } from './feed';
 import {
   BrokerError,
   type BrokerDefinition,
   type BrokerOrder,
   type BrokerPosition,
+  type ModifyOrder,
   type OrderKind,
   type OrderStatus,
   type PlaceOrder,
@@ -53,7 +55,8 @@ function status(raw: string): OrderStatus {
   const s = raw.toUpperCase();
   if (s === 'COMPLETE') return 'complete';
   if (s === 'REJECTED') return 'rejected';
-  if (s === 'CANCELLED') return 'cancelled';
+  // includes "CANCELLED AMO"
+  if (s.startsWith('CANCELLED')) return 'cancelled';
   return 'open';
 }
 
@@ -132,8 +135,18 @@ class Kite implements TradingBroker {
     });
     if (o.kind === 'limit') form.set('price', String(o.price));
     if (o.kind === 'stop') form.set('trigger_price', String(o.trigger));
+    // MARKET and SL-M carry exchange market protection; -1 is Kite's automatic band (their own examples send it).
+    if (o.kind !== 'limit') form.set('market_protection', '-1');
     const d = await this.call<{ order_id: string }>('/orders/regular', { method: 'POST', body: form });
     return { orderId: d.order_id };
+  }
+
+  async modify(m: ModifyOrder) {
+    const form = new URLSearchParams({ order_type: ORDER_TYPE[m.kind], quantity: String(m.qty), validity: 'DAY' });
+    if (m.kind === 'limit') form.set('price', String(m.price));
+    if (m.kind === 'stop') form.set('trigger_price', String(m.trigger));
+    if (m.kind !== 'limit') form.set('market_protection', '-1');
+    await this.call(`/orders/regular/${encodeURIComponent(m.orderId)}`, { method: 'PUT', body: form });
   }
 
   async cancel(orderId: string) {
@@ -171,4 +184,14 @@ export const kite: BrokerDefinition = {
     return body.data.access_token;
   },
   connect: (token) => new Kite(token),
+  // The ticker socket streams order postbacks as text {"type":"order",...}; nothing is subscribed, so no ticks.
+  orderFeed: (token, h) =>
+    socketFeed(
+      {
+        url: () =>
+          `wss://ws.kite.trade?${new URLSearchParams({ api_key: process.env.KITE_API_KEY ?? '', access_token: token })}`,
+        isOrderUpdate: (t) => jsonField(t, (o) => o.type) === 'order',
+      },
+      h,
+    ),
 };

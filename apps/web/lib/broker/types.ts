@@ -1,9 +1,9 @@
 /** One broker-neutral order model, the way TradingView's Broker API hides each broker behind the same calls. */
-export type BrokerId = 'upstox' | 'kite';
+export type BrokerId = 'upstox' | 'kite' | 'dhan';
 export type Side = 'buy' | 'sell';
 /** `stop` is a stop-loss-market order: nothing rests on the book until the trigger trades. */
 export type OrderKind = 'market' | 'limit' | 'stop';
-/** `intraday` squares off the same day (Upstox I / Kite MIS); `delivery` is held (D / CNC). */
+/** `intraday` squares off the same day (Upstox I / Kite MIS / Dhan INTRADAY); `delivery` is held (D / CNC). */
 export type Product = 'intraday' | 'delivery';
 
 export interface PlaceOrder {
@@ -19,6 +19,17 @@ export interface PlaceOrder {
   /** Trigger price (stop orders). */
   trigger?: number;
   product: Product;
+  /** Last chart price, used only to size a market order against the notional cap. */
+  refPrice?: number;
+}
+
+/** A change to a still-open order: the whole new shape, so every broker gets every field it requires. */
+export interface ModifyOrder {
+  orderId: string;
+  kind: OrderKind;
+  qty: number;
+  price?: number;
+  trigger?: number;
   /** Last chart price, used only to size a market order against the notional cap. */
   refPrice?: number;
 }
@@ -59,7 +70,14 @@ export interface TradingBroker {
   orders(): Promise<BrokerOrder[]>;
   positions(): Promise<BrokerPosition[]>;
   place(order: PlaceOrder): Promise<{ orderId: string }>;
+  modify(order: ModifyOrder): Promise<void>;
   cancel(orderId: string): Promise<void>;
+}
+
+/** Signals from a broker's order-update push feed; the payload is not parsed, the chart re-reads the order book. */
+export interface OrderFeedHandlers {
+  onUpdate(): void;
+  onState(state: 'live' | 'down', why?: string): void;
 }
 
 export interface BrokerDefinition {
@@ -67,10 +85,20 @@ export interface BrokerDefinition {
   name: string;
   /** API key and secret are present in the environment. */
   configured(): boolean;
-  loginUrl(state: string): string;
+  /** Where to send the browser to log in; may first ask the broker for a login session (Dhan). */
+  loginUrl(state: string): string | Promise<string>;
+  /**
+   * false when the broker's redirect cannot carry our `state` back (Dhan returns only `tokenId`). The callback then
+   * checks only that this browser started a login in the last 10 minutes, and `exchange` must pin the account.
+   */
+  redirectHasState?: boolean;
   /** Trade the redirect's query for an access token. */
   exchange(query: URLSearchParams): Promise<string>;
   connect(token: string): TradingBroker;
+  /** Open the broker's order-update WebSocket; returns a close function. */
+  orderFeed?(token: string, h: OrderFeedHandlers): () => void;
+  /** Load anything the first order would otherwise wait for (instrument master). */
+  warm?(): Promise<void>;
 }
 
 export class BrokerError extends Error {

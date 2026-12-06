@@ -18,7 +18,10 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       ?.split(/;\s*/)
       .find((c) => c.startsWith(`broker_state_${broker.id}=`))
       ?.split('=')[1];
-    if (!cookie || cookie !== url.searchParams.get('state')) throw new BrokerError('Login state mismatch', 400);
+    if (!cookie) throw new BrokerError('No login in progress (or it took over 10 minutes)', 400);
+    if (broker.redirectHasState !== false && cookie !== url.searchParams.get('state')) {
+      throw new BrokerError('Login state mismatch', 400);
+    }
     saveToken(broker.id, await broker.exchange(url.searchParams));
     const res = NextResponse.redirect(new URL('/chart', req.url));
     res.cookies.delete(`broker_state_${broker.id}`);

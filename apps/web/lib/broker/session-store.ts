@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { BrokerId } from './types';
 
 /**
- * Daily access tokens, kept in a local file (mode 600, git-ignored) because both brokers expire them every morning
+ * Daily access tokens, kept in a local file (mode 600, git-ignored) because every broker expires them daily (Dhan 24 h after issue)
  * and a Next dev server forgets module state on reload. This is a single-user, run-it-on-your-own-machine store: do
  * not deploy this route to a serverless host, where the file would not survive.
  */

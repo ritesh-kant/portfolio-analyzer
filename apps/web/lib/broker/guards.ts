@@ -1,5 +1,5 @@
 import { auth } from '../../auth';
-import { BrokerError, type PlaceOrder } from './types';
+import { BrokerError, type ModifyOrder, type PlaceOrder } from './types';
 
 /**
  * Every order passes through here before a broker sees it. Real orders are off until BROKER_LIVE_ORDERS=true, and
@@ -59,4 +59,31 @@ export function validateOrder(o: PlaceOrder): PlaceOrder {
   if (seen.has(o.clientId)) throw new BrokerError('Duplicate order refused', 409);
   seen.set(o.clientId, now);
   return { ...o, symbol, price, trigger };
+}
+
+const ORDER_ID = /^[A-Za-z0-9_-]{4,40}$/;
+
+export function validOrderId(id: unknown): string {
+  if (typeof id !== 'string' || !ORDER_ID.test(id)) throw new BrokerError('bad orderId', 400);
+  return id;
+}
+
+/** An edit is held to the same switch and caps as a new order: raising qty or price must not slip past them. */
+export function validateModify(m: ModifyOrder): ModifyOrder {
+  const { live, maxQty, maxNotional } = limits();
+  if (!live) throw new BrokerError('Live orders are off. Set BROKER_LIVE_ORDERS=true on the server to enable them.', 403);
+  const orderId = validOrderId(m.orderId);
+  if (!['market', 'limit', 'stop'].includes(m.kind)) throw new BrokerError('bad order type', 400);
+  if (!Number.isInteger(m.qty) || m.qty < 1) throw new BrokerError('quantity must be a whole number', 400);
+  if (m.qty > maxQty) throw new BrokerError(`quantity ${m.qty} is over the cap of ${maxQty}`, 400);
+  const price = m.price == null ? undefined : Number(m.price);
+  const trigger = m.trigger == null ? undefined : Number(m.trigger);
+  if (m.kind === 'limit' && !(price && price > 0)) throw new BrokerError('limit price required', 400);
+  if (m.kind === 'stop' && !(trigger && trigger > 0)) throw new BrokerError('trigger price required', 400);
+  const ref = m.kind === 'limit' ? price : m.kind === 'stop' ? trigger : Number(m.refPrice);
+  if (!(ref && ref > 0)) throw new BrokerError('no price to size the order against', 400);
+  if (ref * m.qty > maxNotional) {
+    throw new BrokerError(`order value ₹${Math.round(ref * m.qty)} is over the cap of ₹${maxNotional}`, 400);
+  }
+  return { orderId, kind: m.kind, qty: m.qty, price, trigger };
 }

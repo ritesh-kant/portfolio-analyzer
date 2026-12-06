@@ -8,7 +8,9 @@ const RED = '#f23645';
 const RED_BG = '#3a1d22';
 const input =
   'h-7 w-full rounded border border-[#363a45] bg-[#131722] px-2 text-[13px] text-[#d1d4dc] outline-none focus:border-[#2962ff] disabled:opacity-40';
+/** Order book poll while the broker's push feed is down; with the feed up, pushes trigger refreshes and this is a safety net. */
 const POLL_MS = 3000;
+const POLL_LIVE_MS = 15_000;
 
 interface BrokerInfo {
   id: string;
@@ -28,8 +30,9 @@ interface Snapshot {
   positions: BrokerPosition[];
 }
 
-const money = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const tone = (n: number) => (n > 0 ? GREEN : n < 0 ? RED : '#b2b5be');
+const money = (n: number | null | undefined) =>
+  Number.isFinite(n) ? (n as number).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
+const tone = (n: number | null | undefined) => ((n ?? 0) > 0 ? GREEN : (n ?? 0) < 0 ? RED : '#b2b5be');
 const clientId = () => `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /**
@@ -59,7 +62,11 @@ export function BrokerPanel({
   const [qty, setQty] = useState('1');
   const [price, setPrice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [feed, setFeed] = useState<'live' | 'down' | null>(null);
+  const [editing, setEditing] = useState<{ id: string; kind: OrderKind; qty: string; price: string } | null>(null);
   const pending = useRef(false);
+  /** A refresh asked for while one is in flight runs right after it, instead of being dropped until the next poll. */
+  const again = useRef(false);
 
   const nse = symbol.endsWith('.NS');
   const ticker = symbol.replace(/\.NS$/, '');
@@ -92,9 +99,14 @@ export function BrokerPanel({
     if (selected) setBrokerId(selected);
   }, [selected]);
 
-  const refresh = useCallback(async () => {
-    if (!brokerId || pending.current) return;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!brokerId) return;
+    if (pending.current) {
+      again.current = true;
+      return;
+    }
     pending.current = true;
+    again.current = false;
     try {
       const r = await fetch(`/api/broker/${brokerId}/snapshot`, { cache: 'no-store' });
       const body = (await r.json()) as Snapshot & { error?: string };
@@ -110,6 +122,7 @@ export function BrokerPanel({
       setError((e as Error).message);
     } finally {
       pending.current = false;
+      if (again.current) void refresh();
     }
   }, [brokerId]);
 
@@ -117,9 +130,31 @@ export function BrokerPanel({
     setSnap(null);
     if (!broker?.connected) return;
     void refresh();
-    const t = setInterval(() => void refresh(), POLL_MS);
+    const t = setInterval(() => void refresh(), feed === 'live' ? POLL_LIVE_MS : POLL_MS);
     return () => clearInterval(t);
+  }, [broker?.connected, brokerId, refresh, feed]);
+
+  // The broker pushes every order change (fill, partial fill, modify, cancel, reject); re-read the book the moment
+  // one arrives instead of waiting up to a poll interval.
+  useEffect(() => {
+    setFeed(null);
+    if (!broker?.connected || typeof EventSource === 'undefined') return;
+    const es = new EventSource(`/api/broker/${brokerId}/stream`);
+    es.addEventListener('order', () => void refresh());
+    es.addEventListener('feed', (ev) => {
+      const { state } = JSON.parse((ev as MessageEvent<string>).data) as { state: 'live' | 'down' };
+      setFeed(state);
+      if (state === 'live') void refresh();
+    });
+    es.onerror = () => setFeed('down');
+    return () => es.close();
   }, [broker?.connected, brokerId, refresh]);
+
+  /** After our own action: refresh now, and again shortly in case the push feed is down (TRANSIT → PENDING). */
+  const settle = () => {
+    void refresh();
+    if (feed !== 'live') for (const ms of [500, 1500]) setTimeout(() => void refresh(), ms);
+  };
 
   const pick = (id: string) => {
     setBrokerId(id);
@@ -142,6 +177,7 @@ export function BrokerPanel({
     if (!window.confirm(`LIVE ORDER with real money:\n\n${what}\n\nSend it?`)) return;
     setBusy(true);
     setNotice(null);
+    const t0 = performance.now();
     try {
       const r = await fetch(`/api/broker/${brokerId}/orders`, {
         method: 'POST',
@@ -160,8 +196,8 @@ export function BrokerPanel({
       });
       const body = (await r.json()) as { orderId?: string; error?: string };
       if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
-      setNotice(`Order sent: ${body.orderId}`);
-      void refresh();
+      setNotice(`Order ${body.orderId} accepted in ${Math.round(performance.now() - t0)} ms`);
+      settle();
     } catch (e) {
       setNotice(`Refused: ${(e as Error).message}`);
     } finally {
@@ -175,9 +211,44 @@ export function BrokerPanel({
       const r = await fetch(`/api/broker/${brokerId}/orders?orderId=${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!r.ok) throw new Error(((await r.json()) as { error?: string }).error ?? `HTTP ${r.status}`);
       setNotice(`Cancel sent for ${id}`);
-      void refresh();
+      settle();
     } catch (e) {
       setNotice(`Cancel failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEdit = (o: BrokerOrder) =>
+    setEditing({ id: o.id, kind: o.kind, qty: String(o.qty), price: o.kind === 'market' ? '' : String(o.price || '') });
+
+  const saveEdit = async () => {
+    if (!editing || !broker) return;
+    const q = Number(editing.qty);
+    const px = Number(editing.price);
+    const what = `${editing.id}: ${q} ${editing.kind}${editing.kind === 'market' ? '' : ` @ ${px}`} on ${broker.name}`;
+    if (!window.confirm(`MODIFY LIVE ORDER\n\n${what}\n\nSend it?`)) return;
+    setBusy(true);
+    const t0 = performance.now();
+    try {
+      const r = await fetch(`/api/broker/${brokerId}/orders`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: editing.id,
+          kind: editing.kind,
+          qty: q,
+          ...(editing.kind === 'limit' ? { price: px } : {}),
+          ...(editing.kind === 'stop' ? { trigger: px } : {}),
+          ...(lastPrice != null ? { refPrice: lastPrice } : {}),
+        }),
+      });
+      if (!r.ok) throw new Error(((await r.json()) as { error?: string }).error ?? `HTTP ${r.status}`);
+      setNotice(`Modify for ${editing.id} accepted in ${Math.round(performance.now() - t0)} ms`);
+      setEditing(null);
+      settle();
+    } catch (e) {
+      setNotice(`Modify failed: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -226,7 +297,17 @@ export function BrokerPanel({
             {broker.name} API key and secret are not set on the server (see .env.example).
           </div>
         ) : null}
-        {broker?.connected && snap ? <div>Connected as {snap.user}</div> : null}
+        {broker?.connected && snap ? (
+          <div className="flex justify-between">
+            <span>Connected as {snap.user}</span>
+            <span
+              style={{ color: feed === 'live' ? GREEN : '#787b86' }}
+              title={feed === 'live' ? 'The broker pushes order changes; the book refreshes the moment one arrives' : `Push feed unavailable: polling every ${POLL_MS / 1000} s`}
+            >
+              {feed === 'live' ? '● live updates' : `polling ${POLL_MS / 1000} s`}
+            </span>
+          </div>
+        ) : null}
         {broker?.configured && !broker.connected ? (
           <div>Not connected today. Tokens expire every morning; Connect signs in again.</div>
         ) : null}
@@ -328,11 +409,57 @@ export function BrokerPanel({
                       {o.filledQty ? ` · ${o.filledQty}/${o.qty}` : ''}
                     </span>
                     {o.status === 'open' ? (
-                      <button type="button" disabled={busy} onClick={() => void cancel(o.id)} className="text-[#2962ff] hover:underline disabled:opacity-40">
-                        Cancel
-                      </button>
+                      <span className="flex gap-3">
+                        <button type="button" disabled={busy || !live} onClick={() => startEdit(o)} className="text-[#2962ff] hover:underline disabled:opacity-40">
+                          Edit
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => void cancel(o.id)} className="text-[#2962ff] hover:underline disabled:opacity-40">
+                          Cancel
+                        </button>
+                      </span>
                     ) : null}
                   </div>
+                  {editing?.id === o.id ? (
+                    <div className="mt-1 grid grid-cols-3 gap-1.5">
+                      <select
+                        className={input}
+                        value={editing.kind}
+                        onChange={(e) => setEditing({ ...editing, kind: e.target.value as OrderKind })}
+                        aria-label="New order type"
+                      >
+                        <option value="limit">Limit</option>
+                        <option value="market">Market</option>
+                        <option value="stop">SL-M</option>
+                      </select>
+                      <input
+                        className={input}
+                        inputMode="numeric"
+                        value={editing.qty}
+                        onChange={(e) => setEditing({ ...editing, qty: e.target.value })}
+                        aria-label="New quantity"
+                      />
+                      <input
+                        className={input}
+                        inputMode="decimal"
+                        value={editing.price}
+                        disabled={editing.kind === 'market'}
+                        onChange={(e) => setEditing({ ...editing, price: e.target.value })}
+                        aria-label={editing.kind === 'stop' ? 'New trigger price' : 'New limit price'}
+                        placeholder={editing.kind === 'stop' ? 'Trigger' : editing.kind === 'limit' ? 'Price' : 'Market'}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void saveEdit()}
+                        className="col-span-2 h-7 rounded bg-[#2962ff] text-white disabled:opacity-40"
+                      >
+                        Save change
+                      </button>
+                      <button type="button" onClick={() => setEditing(null)} className="h-7 rounded border border-[#363a45]">
+                        Back
+                      </button>
+                    </div>
+                  ) : null}
                   {o.message ? <div className="text-[11px] text-[#787b86]">{o.message}</div> : null}
                 </div>
               ))

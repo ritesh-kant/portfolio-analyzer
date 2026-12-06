@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { fail } from '../../../../../lib/broker/http';
-import { requireSameOrigin, requireUser, validateOrder } from '../../../../../lib/broker/guards';
+import { requireSameOrigin, requireUser, validOrderId, validateModify, validateOrder } from '../../../../../lib/broker/guards';
 import { brokerById } from '../../../../../lib/broker/registry';
 import { getToken } from '../../../../../lib/broker/session-store';
-import { BrokerError, type PlaceOrder } from '../../../../../lib/broker/types';
+import { BrokerError, type ModifyOrder, type PlaceOrder } from '../../../../../lib/broker/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,12 +30,24 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   }
 }
 
+/** Edit an open order in place (price, trigger, quantity, type); same caps as a new order. */
+export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+  try {
+    requireSameOrigin(req);
+    await requireUser();
+    const api = connected(params.id);
+    await api.modify(validateModify((await req.json()) as ModifyOrder));
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export async function DELETE(req: Request, { params }: { params: { id: string } }) {
   try {
     requireSameOrigin(req);
     await requireUser();
-    const orderId = new URL(req.url).searchParams.get('orderId');
-    if (!orderId || !/^[A-Za-z0-9_-]{4,40}$/.test(orderId)) throw new BrokerError('bad orderId', 400);
+    const orderId = validOrderId(new URL(req.url).searchParams.get('orderId'));
     await connected(params.id).cancel(orderId);
     return NextResponse.json({ ok: true });
   } catch (e) {

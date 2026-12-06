@@ -1,9 +1,11 @@
+import { jsonField, socketFeed } from './feed';
 import { instrumentKey } from './upstox-instruments';
 import {
   BrokerError,
   type BrokerDefinition,
   type BrokerOrder,
   type BrokerPosition,
+  type ModifyOrder,
   type OrderKind,
   type OrderStatus,
   type PlaceOrder,
@@ -12,6 +14,8 @@ import {
 } from './types';
 
 const API = 'https://api.upstox.com/v2';
+/** Order writes: v2 place/modify are deprecated; v3 lives on the HFT host and reports its own latency. */
+const ORDER_API = 'https://api-hft.upstox.com/v3';
 const redirectUri = () =>
   process.env.UPSTOX_CHART_REDIRECT_URI ?? 'http://localhost:3000/api/broker/upstox/callback';
 
@@ -28,6 +32,8 @@ interface UpstoxEnvelope<T> {
 
 interface RawOrder {
   order_id: string;
+  instrument_token?: string;
+  exchange?: string;
   trading_symbol: string;
   transaction_type: string;
   order_type: string;
@@ -42,27 +48,37 @@ interface RawOrder {
 }
 
 interface RawPosition {
+  instrument_token?: string;
+  exchange?: string;
   trading_symbol: string;
   product: string;
   quantity: number;
-  average_price: number;
-  last_price: number;
-  pnl: number;
+  /** null in Upstox's own sample for a flat position */
+  average_price: number | null;
+  buy_price?: number | null;
+  sell_price?: number | null;
+  last_price: number | null;
+  pnl: number | null;
 }
+
+/** The order book and positions carry every segment; this panel trades NSE cash equity only (as Kite's filter does). */
+const nseEquity = (r: { instrument_token?: string; exchange?: string }) =>
+  r.instrument_token ? r.instrument_token.startsWith('NSE_EQ|') : r.exchange === 'NSE';
 
 function status(raw: string): OrderStatus {
   const s = raw.toLowerCase();
   if (s === 'complete') return 'complete';
   if (s === 'rejected') return 'rejected';
-  if (s === 'cancelled') return 'cancelled';
+  // includes "cancelled after market order"; "not cancelled" stays open
+  if (s.startsWith('cancelled')) return 'cancelled';
   return 'open';
 }
 
 class Upstox implements TradingBroker {
   constructor(private readonly token: string) {}
 
-  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const res = await fetch(`${API}${path}`, {
+  private async call<T>(path: string, init: RequestInit = {}, base = API): Promise<T> {
+    const res = await fetch(`${base}${path}`, {
       ...init,
       cache: 'no-store',
       headers: {
@@ -76,7 +92,8 @@ class Upstox implements TradingBroker {
       const msg = body.errors?.[0]?.message ?? body.message ?? `Upstox HTTP ${res.status}`;
       throw new BrokerError(msg, res.status === 401 ? 401 : 502);
     }
-    return body.data as T;
+    // The order-book docs show both an enveloped and a bare-array response; accept either.
+    return (Array.isArray(body) ? body : body.data) as T;
   }
 
   async profile() {
@@ -86,7 +103,7 @@ class Upstox implements TradingBroker {
 
   async orders(): Promise<BrokerOrder[]> {
     const rows = (await this.call<RawOrder[]>('/order/retrieve-all')) ?? [];
-    return rows.map((r) => ({
+    return rows.filter(nseEquity).map((r) => ({
       id: r.order_id,
       symbol: r.trading_symbol,
       side: r.transaction_type === 'SELL' ? 'sell' : 'buy',
@@ -106,21 +123,23 @@ class Upstox implements TradingBroker {
   async positions(): Promise<BrokerPosition[]> {
     const rows = (await this.call<RawPosition[]>('/portfolio/short-term-positions')) ?? [];
     return rows
-      .filter((r) => r.quantity !== 0)
+      .filter((r) => nseEquity(r) && r.quantity !== 0)
       .map((r) => ({
         symbol: r.trading_symbol,
         product: r.product === 'D' ? 'delivery' : 'intraday',
         qty: r.quantity,
-        avg: r.average_price,
-        ltp: r.last_price,
-        pnl: r.pnl,
+        avg: r.average_price ?? (r.quantity > 0 ? r.buy_price : r.sell_price) ?? 0,
+        ltp: r.last_price ?? 0,
+        pnl: r.pnl ?? 0,
       }));
   }
 
   async place(o: PlaceOrder) {
     const key = await instrumentKey(o.symbol);
     if (!key) throw new BrokerError(`no NSE equity instrument for ${o.symbol}`, 404);
-    const d = await this.call<{ order_id: string }>('/order/place', {
+    const d = await this.call<{ order_ids?: string[] }>(
+      '/order/place',
+      {
       method: 'POST',
       body: JSON.stringify({
         quantity: o.qty,
@@ -135,13 +154,36 @@ class Upstox implements TradingBroker {
         disclosed_quantity: 0,
         trigger_price: o.kind === 'stop' ? o.trigger : 0,
         is_amo: false,
+        slice: false,
       }),
-    });
-    return { orderId: d.order_id };
+      },
+      ORDER_API,
+    );
+    const orderId = d.order_ids?.[0];
+    if (!orderId) throw new BrokerError('Upstox accepted the order but returned no order id', 502);
+    return { orderId };
+  }
+
+  async modify(m: ModifyOrder) {
+    await this.call(
+      '/order/modify',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          order_id: m.orderId,
+          quantity: m.qty,
+          order_type: ORDER_TYPE[m.kind],
+          validity: 'DAY',
+          price: m.kind === 'limit' ? m.price : 0,
+          trigger_price: m.kind === 'stop' ? m.trigger : 0,
+        }),
+      },
+      ORDER_API,
+    );
   }
 
   async cancel(orderId: string) {
-    await this.call(`/order/cancel?order_id=${encodeURIComponent(orderId)}`, { method: 'DELETE' });
+    await this.call(`/order/cancel?order_id=${encodeURIComponent(orderId)}`, { method: 'DELETE' }, ORDER_API);
   }
 }
 
@@ -177,4 +219,25 @@ export const upstox: BrokerDefinition = {
     return body.access_token;
   },
   connect: (token) => new Upstox(token),
+  // Portfolio stream: authorize hands out a one-time wss URL (auth is its `code`); updates are JSON with update_type.
+  orderFeed: (token, h) =>
+    socketFeed(
+      {
+        url: async () => {
+          const res = await fetch(`${API}/feed/portfolio-stream-feed/authorize?update_types=order`, {
+            cache: 'no-store',
+            headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+          });
+          const body = (await res.json().catch(() => ({}))) as { data?: { authorized_redirect_uri?: string } };
+          const url = body.data?.authorized_redirect_uri;
+          if (!res.ok || !url) throw new Error(`Upstox stream authorize HTTP ${res.status}`);
+          return url;
+        },
+        isOrderUpdate: (t) => jsonField(t, (o) => o.update_type) === 'order',
+      },
+      h,
+    ),
+  warm: async () => {
+    await instrumentKey('');
+  },
 };

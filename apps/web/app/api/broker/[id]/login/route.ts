@@ -13,7 +13,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     const broker = brokerById(params.id);
     if (!broker.configured()) throw new BrokerError(`${broker.name} API key and secret are not set on the server`, 400);
     const state = randomBytes(16).toString('hex');
-    const res = NextResponse.redirect(broker.loginUrl(state));
+    const res = NextResponse.redirect(await broker.loginUrl(state));
     res.cookies.set(`broker_state_${broker.id}`, state, { httpOnly: true, sameSite: 'lax', maxAge: 600, path: '/' });
     return res;
   } catch (e) {

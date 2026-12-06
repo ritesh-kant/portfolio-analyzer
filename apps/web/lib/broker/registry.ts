@@ -1,8 +1,9 @@
+import { dhan } from './dhan';
 import { kite } from './kite';
 import { upstox } from './upstox';
 import { BrokerError, type BrokerDefinition, type BrokerId } from './types';
 
-const BROKERS: Record<BrokerId, BrokerDefinition> = { upstox, kite };
+const BROKERS: Record<BrokerId, BrokerDefinition> = { upstox, kite, dhan };
 
 export const allBrokers = (): BrokerDefinition[] => Object.values(BROKERS);
 

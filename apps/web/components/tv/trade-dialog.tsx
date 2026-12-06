@@ -25,8 +25,9 @@ interface Card {
 /** The catalogue the dialog shows; `paper` is built in, the rest map to /api/broker ids. */
 const CARDS: Card[] = [
   { id: 'paper', name: 'Paper Trading', blurb: 'Simulated account on this chart', bg: '#ffffff', fg: '#131722', mark: 'TV' },
-  { id: 'upstox', name: 'Upstox', blurb: 'NSE equity, real orders', bg: '#5b2d9f', fg: '#ffffff', mark: 'up' },
-  { id: 'kite', name: 'Zerodha Kite', blurb: 'NSE equity, real orders', bg: '#387ed1', fg: '#ffffff', mark: 'Z' },
+  { id: 'upstox', name: 'Upstox', blurb: 'NSE equity, real orders (static IP)', bg: '#5b2d9f', fg: '#ffffff', mark: 'up' },
+  { id: 'kite', name: 'Zerodha Kite', blurb: 'NSE equity, real orders (static IP)', bg: '#387ed1', fg: '#ffffff', mark: 'Z' },
+  { id: 'dhan', name: 'Dhan', blurb: 'NSE equity, real orders (static IP)', bg: '#1e1f24', fg: '#ffffff', mark: 'D' },
   { id: 'ibkr', name: 'Interactive Brokers', blurb: 'US stocks', bg: '#d81222', fg: '#ffffff', mark: 'IB', soon: true },
   { id: 'groww', name: 'Groww', blurb: 'Paid API plan', bg: '#00b386', fg: '#ffffff', mark: 'G', soon: true },
 ];
