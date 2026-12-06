@@ -1,19 +1,28 @@
 # AR auto paper trader (NSE futures)
 
 An always-on process that runs the chart's **AR Strategy** (`lib/tv/ar-strategy.ts`, Christopher Creamer's
-Auction Resolution model) on **seven NSE front-month futures** for the whole NSE session and paper-trades them:
-**NIFTY, BANKNIFTY, RELIANCE, HDFCBANK, ICICIBANK, INFY and TCS** (`LIVE_SYMBOLS` in `main.ts`; `--symbols` to
-change). Nothing is ever sent to a broker. The chart shows the account as **AR auto** in the Paper Trading panel, its
+Auction Resolution model) on **twelve NSE front-month futures** for the whole NSE session and paper-trades them:
+**NIFTY, BANKNIFTY, RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS, SBIN, AXISBANK, HINDALCO, DIVISLAB and BHARTIARTL**
+(`LIVE_SYMBOLS` in `main.ts`; `--symbols` to change). Nothing is ever sent to a broker. The chart shows the account as **AR auto** in the Paper Trading panel, its
 status and on/off switch in the AR model panel, and the open position of the future on screen as purple **AR**
 lines. Every trade, with its recorded chart, is on the **/ar-auto** page (nav: "AR auto"), filterable by future.
 
 **Several futures, one connection (2026-11-29).** Upstox allows two feed connections and the Mac recorder uses the
-other, so one process subscribes to all seven on one connection and runs one book per future (`Trader` per contract):
+other, so one process subscribes to all of them on one connection and runs one book per future (`Trader` per contract):
 its own candles, footprints, gamma snapshots (from its own options), trades, session record and heartbeat
 (`live:<FUTURE>`). Trade keys are `<FUTURE>:<confirmation time>:<dir>`. The switch, the lot count (1 lot each) and the
-AR settings are shared by all. FINNIFTY and MIDCPNIFTY were left out: their futures barely trade (54% / 40% of 5-minute
-candles empty), so the footprint would mostly be empty. Measured: all seven start in ~5 s, peak 365 MB, one strategy
-round over all seven ~75 ms on a Mac (the 0.5 vCPU / 1 GB task is kept). Replays are one future at a time
+AR settings are shared by all. Measured: all seven start in ~5 s, peak 365 MB, one strategy round over all seven
+~75 ms on a Mac (the 0.5 vCPU / 1 GB task is kept).
+
+**Five more futures (2026-12-05).** SBIN, AXISBANK, HINDALCO, DIVISLAB and BHARTIARTL were added after measuring every
+front-month NSE future on 5-minute candles over 25 Nov–4 Dec: each trades ₹6.4–9.5 Cr per candle (median) and at least
+2 lots per footprint price row, as much as TCS, the thinnest of the first seven (₹6.2 Cr, 2.1 lots per row). FINNIFTY
+and NIFTYNXT50 stay out (about half their 5-minute candles have no trades); MIDCPNIFTY now trades ~₹4 Cr per candle but
+its ₹0.05 tick on a ~14,400 price spreads that over ~380 rows (~0.06 lots per row), too thin a footprint to read. SBIN
+and AXISBANK move with BANKNIFTY, HDFCBANK and ICICIBANK, so on a bank-led day several books can take the same bet.
+Measured on a Mac (2026-12-05, a Saturday, so no ticks): all twelve start in ~13 s on one feed connection, peak 352 MB.
+A full session's ticks are ~80–190 KB gzipped per future, so the 1 GB task is kept; the first live day's memory and
+CPU (one strategy round is expected to take ~130 ms over twelve, every 1.5 s) should be checked in CloudWatch. Replays are one future at a time
 (`--replay DAY --symbol RELIANCE1!.NFO`); `pnpm ar:check --day … --market RELIANCE` checks one.
 
 ## What it does
