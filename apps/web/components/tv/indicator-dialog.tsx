@@ -1044,8 +1044,8 @@ export function ArStrategyFields({
                 onChange={(e) => set({ contEntry: e.target.value as ArStrategyCfg['contEntry'] })}
                 className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
               >
-                <option value="close">The retest candle's close</option>
-                <option value="stack">A limit at the stack's edge</option>
+                <option value="close">The retest candle’s close</option>
+                <option value="stack">A limit at the stack’s edge</option>
               </select>
             </label>
             <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
@@ -1056,11 +1056,11 @@ export function ArStrategyFields({
                 className="w-40 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[#d1d4dc] outline-none focus:border-[#2962ff]"
               >
                 <option value="stack">The stack (his rule)</option>
-                <option value="candle">The stack candle's low/high (looser)</option>
+                <option value="candle">The stack candle’s low/high (looser)</option>
               </select>
             </label>
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-              Test rule, chart only: the AR auto trader never uses it. Creamer's stacked-imbalance continuation, inside the
+              Test rule, chart only: the AR auto trader never uses it. Creamer’s stacked-imbalance continuation, inside the
               same environment, location and path: a candle at the zone with a stack in its body closes strongly our way;
               the next candle pulls back into the stack, holds, and flips back. Stop past the stack candle. The row and close
               thresholds are ours.
