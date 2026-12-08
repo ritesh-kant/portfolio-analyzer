@@ -12,15 +12,18 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type ITimeScaleApi,
   LineSeries,
   LineStyle,
   type LineWidth,
   PriceScaleMode,
+  type SeriesMarker,
   type SeriesType,
   type Time,
   type UTCTimestamp,
   createChart,
+  createSeriesMarkers,
 } from 'lightweight-charts';
 import {
   DEFAULT_COLOR,
@@ -85,6 +88,18 @@ import { load, save } from '../../lib/tv/storage';
 import { resolveDisplayTz, setDisplayTz, useDisplayTzSetting } from '../../lib/tv/display-tz';
 
 const VIEW_KEY = 'tv:view';
+
+/** Index of the last candle starting at or before `t` (unix s); 0 when every candle is later. */
+function lastBarAtOrBefore(bars: readonly { time: unknown }[], t: number): number {
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((bars[mid]!.time as number) <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
 const REPLAY_KEY = 'tv:replay';
 const PRICE_LEGEND_KEY = 'tv:priceLegendOpen';
 const GAMMA_AXIS_LABELS_KEY = 'tv:allGammaAxisLabels';
@@ -235,8 +250,8 @@ import {
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, type ArTrade, runArStrategy } from '../../lib/tv/ar-strategy';
 import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
 import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
-import { type GammaScope, type GammaSnap, gammaLevelInfo } from '../../lib/tv/gamma-history';
-import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { type GammaScope, type GammaSnap, gammaLevelInfo, gammaSet } from '../../lib/tv/gamma-history';
+import { type TradeFocus, parseTradeParam } from '../../lib/tv/trade-focus';
 import { stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
@@ -247,6 +262,8 @@ import {
   sessionFor,
 } from '../../lib/tv/sessions';
 import { ReplayBar } from './replay-bar';
+import { ArBookedCard } from './ar-booked-card';
+import { type TradeFocusMark, TradeFocusPrimitive } from './trade-focus-primitive';
 import {
   PaperOrderDialog,
   DEFAULT_PREFS,
@@ -572,6 +589,7 @@ export function TvChart({
   const fvgPrimRef = useRef<FvgPrimitive | null>(null);
   const btPrimRef = useRef<BigTradesPrimitive | null>(null);
   const pocPrimRef = useRef<PocPrimitive | null>(null);
+  const tradePrimRef = useRef<TradeFocusPrimitive | null>(null);
   /** The POC retest indicator: every recent untested POC on whatever chart is open (the scanner pick has its own). */
   const pocIndPrimRef = useRef<PocPrimitive | null>(null);
   /** CVD divergence layers: one on the price pane, one in each CVD pane (by indicator id). */
@@ -1137,6 +1155,10 @@ export function TvChart({
   latest.current = { tool, magnet, keep, lockAll, drawings, selectedId, bars, ...listOpen };
   const symbolRef = useRef(symbol);
   symbolRef.current = symbol;
+  /** A trade named in the page URL (?trade=), shown once the chart is ready. */
+  const urlTradeRef = useRef<TradeFocus | null>(null);
+  /** A trade's moment the chart was sent to: kept centred while its candles load (beats the remembered view). */
+  const focusTimeRef = useRef<{ t: number; until: number } | null>(null);
 
   // ── settings load / save ──────────────────────────────────────────────
   useEffect(() => {
@@ -1145,9 +1167,14 @@ export function TvChart({
       paneKey('tv:settings', pane),
       pane > 0 ? load<Partial<Settings>>('tv:settings', {}) : {},
     );
-    const fromUrl = pane === 0 ? new URLSearchParams(window.location.search).get('symbol') : null;
+    const qs = pane === 0 ? new URLSearchParams(window.location.search) : null;
+    // A trade opened from another page (/ar-auto's "Open in /chart"): ?trade=<TradeFocus JSON>&tf=5m
+    urlTradeRef.current = qs ? parseTradeParam(qs.get('trade')) : null;
+    const fromUrl = urlTradeRef.current?.symbol ?? qs?.get('symbol') ?? null;
     setSymbol((fromUrl || saved.symbol || DEFAULT_SETTINGS.symbol).toUpperCase());
-    if (saved.tfId && TIMEFRAMES.some((t) => t.id === saved.tfId)) setTfId(saved.tfId);
+    const tfUrl = qs?.get('tf');
+    if (tfUrl && TIMEFRAMES.some((t) => t.id === tfUrl)) setTfId(tfUrl);
+    else if (saved.tfId && TIMEFRAMES.some((t) => t.id === saved.tfId)) setTfId(saved.tfId);
     if (saved.chartType) setChartType(saved.chartType);
     if (saved.indicators) setIndicators(saved.indicators);
     if (saved.fp) setFp({ ...DEFAULT_SETTINGS.fp, ...saved.fp });
@@ -2209,6 +2236,7 @@ export function TvChart({
     svpPrimRef.current = new SessionProfilePrimitive();
     gexPrimRef.current = new GexProfilePrimitive();
     arPrimRef.current = new ArPrimitive();
+    tradePrimRef.current = new TradeFocusPrimitive();
 
     chart.subscribeCrosshairMove((param) => {
       const dot = param.point && param.sourceEvent ? btPrimRef.current?.dotAt(param.point.x, param.point.y) ?? null : null;
@@ -2289,6 +2317,7 @@ export function TvChart({
       if (svpPrimRef.current) series.attachPrimitive(svpPrimRef.current);
       if (gexPrimRef.current) series.attachPrimitive(gexPrimRef.current);
       if (arPrimRef.current) series.attachPrimitive(arPrimRef.current);
+      if (tradePrimRef.current) series.attachPrimitive(tradePrimRef.current);
       mainRef.current = { key, series };
     }
   }, [chartType, fp.on]);
@@ -2366,22 +2395,26 @@ export function TvChart({
         color: l.color,
         lineWidth: l.width as LineWidth,
         lineStyle: l.style,
-        axisLabelVisible: allGammaAxisLabels || l.primaryTitles.length > 0,
+        axisLabelVisible: !pastTradeShown && (allGammaAxisLabels || l.primaryTitles.length > 0),
         // With the chips on, the labels already sit at the line's left end; a second copy at the right end ran
         // across the legend's OHLC row whenever a strike was near the top of the pane.
-        title: chipsOn ? '' : allGammaAxisLabels
+        title: chipsOn || pastTradeShown ? '' : allGammaAxisLabels
           ? `${l.titles.join(' | ')}${n >= 2 ? `  ${n}×` : ''}`
           : l.primaryTitles.join(' | '),
       });
     });
     gexLinesRef.current = { series: main.series, lines };
-  }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn, allGammaAxisLabels]);
+  }, [gexShown, gexRes, gexStyle, chartType, fp.on, chipsOn, allGammaAxisLabels, pastTradeShown]);
 
   const arGammaPinSnap =
     arGammaPin && arGammaPin.symbol === symbol && !arGammaPin.none
       ? (arGammaPin.snap ?? (arGamma.symbol === symbol ? (arGamma.snaps.find((g) => g.asOf === arGammaPin.asOf) ?? null) : null))
       : null;
   const arGammaStack = arStratCfg?.arStrat?.gammaStack ?? AR_STRATEGY_DEFAULTS.gammaStack;
+  const pinnedGammaLevels = useMemo(
+    () => arGammaPin && arGammaPinSnap ? gammaLevelInfo(arGammaPinSnap, arGammaPin.scope, arGammaStack) : [],
+    [arGammaPin, arGammaPinSnap, arGammaStack],
+  );
   const arGammaLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(null);
   useEffect(() => {
     const old = arGammaLinesRef.current;
@@ -2397,7 +2430,7 @@ export function TvChart({
     if (!main || !arGammaPin || !arGammaPinSnap) return;
     const color = { flip: '#ffb74d', wall: '', wall2: '', stack: '#b388ff', 'gamma wall': '#7e57c2' } as const;
     const tradeLevels = new Set(arGammaPin.tradeLevels);
-    const lines = gammaLevelInfo(arGammaPinSnap, arGammaPin.scope, arGammaStack).map((l) => {
+    const lines = pinnedGammaLevels.map((l) => {
       const major = l.kind === 'flip' || l.kind === 'wall' || l.kind === 'stack';
       const relevant = l.kind === 'flip' || l.kind === 'wall' || tradeLevels.has(l.name) || l.labels.some((label) => tradeLevels.has(label));
       const c = color[l.kind] || (l.name.startsWith('C') ? UP : DOWN);
@@ -2406,12 +2439,12 @@ export function TvChart({
         color: c,
         lineWidth: (major ? 2 : 1) as LineWidth,
         lineStyle: arGammaPin.fresh ? (major ? LineStyle.Solid : LineStyle.Dashed) : LineStyle.Dotted,
-        axisLabelVisible: allGammaAxisLabels || relevant,
-        title: `γ ${l.name}`,
+        axisLabelVisible: !pastTradeShown && (allGammaAxisLabels || relevant),
+        title: pastTradeShown ? '' : `γ ${l.name}`,
       });
     });
     arGammaLinesRef.current = { series: main.series, lines };
-  }, [arGammaPin, arGammaPinSnap, arGammaStack, chartType, fp.on, allGammaAxisLabels]);
+  }, [arGammaPin, arGammaPinSnap, pinnedGammaLevels, chartType, fp.on, allGammaAxisLabels, pastTradeShown]);
 
   // Net GEX by strike, as a histogram on the right edge (all expiries in the window).
   const histogramMode = gexHistogramMode(gexCfg?.gexProfile);
@@ -2450,13 +2483,17 @@ export function TvChart({
 
   // Regime background: above the gamma flip dealers damp moves (green), below it they chase them (red).
   const gexZonesOn = gexCfg?.gexZones !== false;
+  // While a past trade's gamma is pinned, the regime is that snapshot's (its HVL), not today's.
+  const pinnedFlip = (() => {
+    if (!tradeGammaPinned || !arGammaPin || !arGammaPinSnap) return null;
+    const f = gammaSet(arGammaPinSnap, arGammaPin.scope).flip;
+    return f == null ? null : f * arGammaPinSnap.scale;
+  })();
   useEffect(() => {
     const flip = gexRes?.all?.flip;
-    gexPrimRef.current?.setFlip(
-      gexShown && gexZonesOn && flip != null ? flip * (gexRes?.scale ?? 1) : null,
-      (gexCfg?.gexZoneOpacity ?? 100) / 100,
-    );
-  }, [gexShown, gexZonesOn, gexCfg?.gexZoneOpacity, gexRes, chartType, fp.on]);
+    const live = gexShown && flip != null ? flip * (gexRes?.scale ?? 1) : null;
+    gexPrimRef.current?.setFlip(gexZonesOn ? (pinnedFlip ?? live) : null, (gexCfg?.gexZoneOpacity ?? 100) / 100);
+  }, [gexShown, gexZonesOn, gexCfg?.gexZoneOpacity, gexRes, chartType, fp.on, pinnedFlip]);
 
   // Price data → main series (+ default view on a fresh load).
   useEffect(() => {
@@ -2518,6 +2555,16 @@ export function TvChart({
         chart.timeScale().setVisibleLogicalRange({ from: i0, to: i1 });
       }
     }
+    // A trade opened on this chart (trade list, /ar-auto link): its candles stay in the middle while the bars are
+    // swapped and extended, until the user moves the chart or 20 s have passed.
+    const focus = focusTimeRef.current;
+    if (focus && Date.now() < focus.until) {
+      pendingViewRef.current = null;
+      const i = lastBarAtOrBefore(bars, focus.t);
+      const r = chart.timeScale().getVisibleLogicalRange();
+      const half = r ? Math.max(20, (r.to - r.from) / 2) : 60;
+      chart.timeScale().setVisibleLogicalRange({ from: i - half, to: i + half });
+    }
   }, [bars, wall, chartType, fp.on, decimals, symbol, raw.key, tfId]);
 
   // Remember where the chart is looking (per symbol + timeframe) so a refresh lands on the same candles. Only
@@ -2535,6 +2582,7 @@ export function TvChart({
     const touch = () => {
       userMoveRef.current = Date.now();
       pendingViewRef.current = null;
+      focusTimeRef.current = null;
     };
     const evs = ['wheel', 'pointerdown', 'keydown'] as const;
     evs.forEach((e) => el.addEventListener(e, touch, { capture: true, passive: true }));
@@ -3096,15 +3144,7 @@ export function TvChart({
   // Every open chart goes to the moment, whatever its symbol (a NIFTY trade also centres a BANKNIFTY pane on its time).
   goToTimeRef.current = (t) => {
     if (!bars.length) return;
-    // last bar starting at or before t
-    let lo = 0;
-    let hi = bars.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if ((bars[mid]!.time as number) <= t) lo = mid;
-      else hi = mid - 1;
-    }
-    goToBar(lo, false);
+    goToBar(lastBarAtOrBefore(bars, t), false);
   };
 
   // A trade picked in the trading panel's lists (manual paper history, AR auto trades): this chart switches to its
@@ -3124,6 +3164,7 @@ export function TvChart({
   goLiveRef.current = (broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
     pendingTradeRef.current = null;
+    focusTimeRef.current = null;
     setTradeFocus(null);
     setArReview(null);
     setArGammaPin(null);
@@ -3132,13 +3173,29 @@ export function TvChart({
     setAutoScale(true);
   };
   const [tradeJumpTick, setTradeJumpTick] = useState(0);
+  // the trade named in the URL: shown once the chart is ready, then the param leaves the address bar (a refresh
+  // returns to the plain chart on the same symbol)
+  useEffect(() => {
+    const f = urlTradeRef.current;
+    if (!ready || !f) return;
+    urlTradeRef.current = null;
+    showTradeRef.current(f);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('trade');
+    url.searchParams.delete('tf');
+    url.searchParams.set('symbol', f.symbol);
+    window.history.replaceState(null, '', url);
+  }, [ready]);
   const tradeBarsReady = raw.key.startsWith(`${symbol}|${tf.source}|`) && bars.length > 0;
   useEffect(() => {
     const f = pendingTradeRef.current;
     if (!f || f.symbol !== symbol || !tradeBarsReady) return;
     pendingTradeRef.current = null;
+    const at = f.entryTime ?? f.t;
+    focusTimeRef.current = { t: at, until: Date.now() + 20000 };
+    pendingViewRef.current = null;
     // after the chart has set this symbol's data (that effect scrolls to the latest candles)
-    const id = window.setTimeout(() => goToTimeRef.current(f.entryTime ?? f.t, f.symbol), 50);
+    const id = window.setTimeout(() => goToTimeRef.current(at, f.symbol), 50);
     return () => window.clearTimeout(id);
   }, [symbol, tradeBarsReady, tradeJumpTick, raw.key]);
   // the gamma levels known at the trade's entry: the last snapshot read at or before it
@@ -3189,7 +3246,7 @@ export function TvChart({
     const lines: IPriceLine[] = [];
     const side = tradeFocus.dir === 'short' ? 'Short' : 'Long';
     if (tradeFocus.entry != null)
-      lines.push(main.series.createPriceLine({ price: tradeFocus.entry, color: '#2962ff', lineWidth: 2 as LineWidth, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: `${side} entry` }));
+      lines.push(main.series.createPriceLine({ price: tradeFocus.entry, color: '#2962ff', lineWidth: 2 as LineWidth, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: tradeFocus.booked && tradeFocus.entryTime == null ? 'Order' : `${side} entry` }));
     if (tradeFocus.exit != null)
       lines.push(
         main.series.createPriceLine({
@@ -3201,8 +3258,76 @@ export function TvChart({
           title: 'Exit',
         }),
       );
+    if (tradeFocus.stop != null)
+      lines.push(main.series.createPriceLine({ price: tradeFocus.stop, color: '#ff9800', lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Stop' }));
+    const stopNow = tradeFocus.booked?.stopNow;
+    if (stopNow != null && tradeFocus.stop != null && Math.abs(stopNow - tradeFocus.stop) > 1e-9)
+      lines.push(main.series.createPriceLine({ price: stopNow, color: '#ff9800', lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dotted, axisLabelVisible: false }));
+    if (tradeFocus.target != null)
+      lines.push(main.series.createPriceLine({ price: tradeFocus.target, color: UP, lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Target' }));
     tradeLinesRef.current = { series: main.series, lines };
   }, [tradeFocus, symbol, chartType, fp.on, bars.length > 0]);
+  // ...and when it happened, on the candles: confirmation, fill, each stop move, exit (as on /ar-auto's chart)
+  const tradeMarksRef = useRef<{ series: ISeriesApi<SeriesType, Time>; api: ISeriesMarkersPluginApi<Time> } | null>(null);
+  useEffect(() => {
+    const main = mainRef.current;
+    const old = tradeMarksRef.current;
+    if (old && (!main || old.series !== main.series)) {
+      try {
+        old.api.detach();
+      } catch {
+        /* series already removed */
+      }
+      tradeMarksRef.current = null;
+    }
+    const f = tradeFocus && tradeFocus.symbol === symbol ? tradeFocus : null;
+    if (!main || (!f && !tradeMarksRef.current)) return;
+    const ms: SeriesMarker<Time>[] = [];
+    if (f && bars.length) {
+      const long = f.dir !== 'short';
+      const first = bars[0]!.time as number;
+      const last = (bars[bars.length - 1]!.time as number) + tf.secs;
+      // the candle holding moment t, in the chart's display time
+      const at = (t: number | null | undefined) =>
+        t == null || t < first || t >= last ? null : (wall[lastBarAtOrBefore(bars, t)] as Time | undefined) ?? null;
+      const ct = f.booked ? at(f.booked.confirmTime) : null;
+      if (ct) ms.push({ time: ct, position: long ? 'belowBar' : 'aboveBar', shape: 'circle', color: '#9c27b0', text: 'Confirmed' });
+      for (const m of f.booked?.stopMoves ?? []) {
+        const t = at(m.time);
+        if (t) ms.push({ time: t, position: long ? 'belowBar' : 'aboveBar', shape: 'square', color: '#ff9800', text: m.why === 'breakeven' ? 'BE' : 'trail', size: 0.6 });
+      }
+      ms.sort((a, b) => Number(a.time) - Number(b.time));
+    }
+    // the fill → exit box (the confirmation and stop moves stay markers)
+    let mark: TradeFocusMark | null = null;
+    if (f && bars.length && f.entry != null && f.entryTime != null && f.entryTime >= (bars[0]!.time as number)) {
+      const long = f.dir !== 'short';
+      const fix = (n: number) => n.toFixed(decimals);
+      const clock = (t: number) => new Date(wallClock(t, displayTz) * 1000).toISOString().slice(11, 16);
+      const open = f.exit == null || f.exitTime == null;
+      const lastClose = bars[bars.length - 1]!.close;
+      const exitPrice = open ? lastClose : f.exit!;
+      const r = f.booked?.r;
+      const outcome = f.booked?.outcome;
+      mark = {
+        long,
+        fillIndex: lastBarAtOrBefore(bars, f.entryTime),
+        exitIndex: open ? bars.length - 1 : lastBarAtOrBefore(bars, f.exitTime!),
+        fillPrice: f.entry,
+        exitPrice,
+        open,
+        stop: f.stop ?? null,
+        target: f.target ?? null,
+        fillText: `${long ? '▲ Bought' : '▼ Sold'} ${fix(f.entry)} · ${clock(f.entryTime)}`,
+        exitText: open
+          ? `Open · now ${fix(exitPrice)}`
+          : `${outcome ? outcome[0]!.toUpperCase() + outcome.slice(1) : 'Exit'} ${fix(exitPrice)} · ${clock(f.exitTime!)}${r != null ? ` · ${r >= 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}R` : ''}`,
+      };
+    }
+    tradePrimRef.current?.setMark(mark);
+    if (!tradeMarksRef.current) tradeMarksRef.current = { series: main.series, api: createSeriesMarkers(main.series, []) };
+    tradeMarksRef.current.api.setMarkers(ms);
+  }, [tradeFocus, symbol, chartType, fp.on, bars, wall, tf.secs, decimals, displayTz]);
   const stratInd = indicators.find((i) => i.type === 'arstrat') ?? null;
   const lotSize = meta?.lotSize;
   const tickSize = meta?.tickSize;
@@ -5199,6 +5324,9 @@ export function TvChart({
   const canRedo = histTick >= 0 && history.current.future.length > 0;
 
   const paperTrade = pastTradeShown ? tradeFocus : null;
+  const bookedCard = paperTrade?.booked ? (
+    <ArBookedCard focus={paperTrade} decimals={decimals} onClose={() => goLiveRef.current()} />
+  ) : null;
   const reviewGamma = tradeGammaPinned ? arGammaPin : null;
   const gammaTime = reviewGamma && !reviewGamma.none
     ? new Date(wallClock(reviewGamma.asOf, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')
@@ -5216,6 +5344,19 @@ export function TvChart({
   const reviewLabel = paperTrade?.label ?? (reviewedEntry == null
     ? 'Trade gamma'
     : `AR trade · ${new Date(wallClock(reviewedEntry, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}`);
+  const reviewPnl = paperTrade?.booked?.money?.net ?? paperTrade?.pnl;
+  const reviewCurrency = paperTrade?.booked?.money ? paperTrade.booked.currency ?? '₹' : '';
+  const reviewPriceFormat = useMemo(
+    () => new Intl.NumberFormat('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }),
+    [decimals],
+  );
+  const tradeLevels: [string, number | null | undefined][] = paperTrade ? [
+    [paperTrade.booked && paperTrade.entryTime == null ? 'Order price' : 'Entry', paperTrade.entry],
+    ['Exit', paperTrade.exit],
+    ['Initial stop', paperTrade.stop],
+    ...(paperTrade.booked?.stopMoves ?? []).map((move): [string, number] => [`Stop moved · ${move.why}`, move.price]),
+    ['Target', paperTrade.target],
+  ] : [];
 
   return (
     <div
@@ -5261,7 +5402,7 @@ export function TvChart({
           news={newsOn}
           newsUnavailableReason={news?.symbol === symbol && !news.res.supported ? news.res.reason : undefined}
           onNews={() => setNewsOn((v) => !v)}
-          gammaAxisLabels={gexShown || arGammaPinSnap ? {
+          gammaAxisLabels={!pastTradeShown && (gexShown || arGammaPinSnap) ? {
             all: allGammaAxisLabels,
             onToggle: () => {
               const next = !allGammaAxisLabels;
@@ -5333,23 +5474,61 @@ export function TvChart({
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           {(paperTrade || reviewGamma) && (
-            <div data-tv-ui className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[#2a2e39] px-2.5 py-1 text-[11px]">
-              <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <span className="font-semibold text-[#d1d4dc]">{reviewLabel}</span>
-                {paperTrade?.pnl != null && (
-                  <span className="tabular-nums" style={{ color: paperTrade.pnl >= 0 ? UP : DOWN }}>
-                    {paperTrade.pnl >= 0 ? '+' : '−'}{Math.abs(paperTrade.pnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                  </span>
-                )}
-                <span className="text-[#9598a1]" title={gammaDetail}>{gammaLabel}</span>
+            <div data-tv-ui className="shrink-0 border-b border-[#363a45] bg-[#1e222d] px-2.5 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="font-semibold text-[#a9c0ff]">{paperTrade ? 'Reviewing paper trade' : 'Reviewing trade gamma'}</span>
+                  <span className="font-semibold text-[#d1d4dc]">{reviewLabel}</span>
+                  {reviewPnl != null && (
+                    <span className={`tabular-nums ${reviewPnl >= 0 ? 'text-[#5dd5bb]' : 'text-[#ff8d96]'}`}>
+                      {reviewPnl >= 0 ? '+' : '−'}{reviewCurrency}{Math.abs(reviewPnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      {paperTrade?.booked?.money ? ' net' : paperTrade?.booked ? ' gross' : ''}
+                    </span>
+                  )}
+                  {!paperTrade && <span className="text-[#b2b5be]" title={gammaDetail}>{gammaLabel}</span>}
+                </div>
+                <button
+                  type="button"
+                  onClick={paperTrade ? () => goLiveRef.current() : () => setArGammaPin(null)}
+                  className="min-h-8 shrink-0 rounded border border-[#6a7283] px-2 text-[#f0f3fa] hover:bg-[#2a2e39] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]"
+                >
+                  {paperTrade ? 'Return to live chart' : 'Show today’s gamma'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={paperTrade ? () => goLiveRef.current() : () => setArGammaPin(null)}
-                className="shrink-0 rounded border border-[#363a45] px-1.5 py-0.5 text-[#d1d4dc] hover:bg-[#2a2e39]"
-              >
-                {paperTrade ? 'Go live' : 'Today’s gamma'}
-              </button>
+              {paperTrade && (
+                <details key={paperTrade.booked?.key ?? `${paperTrade.symbol}:${paperTrade.t}`} className="mt-1">
+                  <summary className="min-h-8 cursor-pointer rounded py-2 font-semibold text-[#d1d4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
+                    Trade and gamma levels
+                  </summary>
+                  <div className="tv-scroll grid max-h-[32dvh] grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4 overflow-y-auto pb-2 pr-2" role="region" aria-label="Trade and gamma prices" tabIndex={0}>
+                    <div>
+                      <h3 className="mb-1 font-semibold">Trade prices</h3>
+                      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
+                        {tradeLevels.map(([label, value], i) => (
+                          <div key={i} className="contents">
+                            <dt className="text-[#b2b5be]">{label}</dt>
+                            <dd className="text-right">{value == null ? '—' : reviewPriceFormat.format(value)}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                    <div>
+                      <h3 className="mb-1 font-semibold">Historical gamma levels</h3>
+                      <p className="mb-1 text-[#b2b5be]">{gammaDetail}</p>
+                      {pinnedGammaLevels.length > 0 && (
+                        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
+                          {pinnedGammaLevels.map(({ price, name }) => (
+                            <div key={`${price}:${name}`} className="contents">
+                              <dt className="text-[#b2b5be]">{name}</dt>
+                              <dd className="text-right">{reviewPriceFormat.format(price)}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                    </div>
+                  </div>
+                </details>
+              )}
             </div>
           )}
           <div
@@ -5994,6 +6173,11 @@ export function TvChart({
                 onClose={() => showUtilityPanel(null)}
               />
             )}
+            {bookedCard && !reviewVisible && activeUtility == null && (
+              <aside data-tv-ui className="tv-scroll w-[280px] shrink-0 overflow-y-auto border-l border-[#2a2e39] bg-[#131722]">
+                {bookedCard}
+              </aside>
+            )}
             {tradeReviewAvailable && arState && (
               <div className={reviewVisible ? 'flex min-h-0 shrink-0' : 'hidden'}>
                 <ArPanel
@@ -6019,6 +6203,7 @@ export function TvChart({
                   }}
                   onGoTo={goToBar}
                   tradeMoney={tradeMoney}
+                  topCard={bookedCard}
                   onTradeGamma={showArTradeGamma}
                   minVolume={arStratCfg ? (arStratCfg.arStrat?.minVolume ?? AR_STRATEGY_DEFAULTS.minVolume) : null}
                   onMinVolume={(n) => {

@@ -126,7 +126,7 @@ export function HotkeySettingsDialog({
             className="h-7 w-20 rounded border border-[#363a45] bg-[#131722] px-2 text-right text-[13px] outline-none focus:border-[#2962ff]"
           />
         </label>
-        <div className={`mt-2 max-h-[55vh] overflow-auto ${value.enabled ? '' : 'opacity-50'}`}>
+        <div className={`mt-2 max-h-[55vh] tv-scroll overflow-auto ${value.enabled ? '' : 'opacity-50'}`}>
           {HOTKEY_ACTIONS.map((a) => {
             const c = value.bindings[a.id];
             const clash = clashes[a.id];

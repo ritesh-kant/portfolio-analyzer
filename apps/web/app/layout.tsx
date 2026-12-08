@@ -16,40 +16,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en">
       <body>
         <div className="min-h-screen bg-grain">
-          <header className="sticky top-0 z-20 border-b border-black/5 bg-bg/90 backdrop-blur">
-            <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8">
-              {/* Top row: title + (mobile: sign-out | desktop: nav + sign-out) */}
-              <div className="flex items-center justify-between py-3">
-                <div>
-                  <p className="font-display text-lg tracking-tight">Portfolio Analyzer</p>
-                  <p className="text-xs text-ink/70">Indian investor cockpit</p>
-                </div>
-                {/* Desktop nav + sign out */}
-                <div className="hidden sm:flex items-center gap-3">
-                  <nav className="flex items-center gap-2 rounded-full bg-panel p-1 shadow-card">
-                    <NavLinks />
-                  </nav>
-                  {session?.user && (
-                    <form
-                      action={async () => {
-                        'use server';
-                        await signOut({ redirectTo: '/login' });
-                      }}
-                    >
-                      <button
-                        type="submit"
-                        className="rounded-full border border-black/10 bg-panel px-3 py-1.5 text-xs font-medium text-ink/70 shadow-card transition hover:text-ink"
-                        title={session.user.email ?? undefined}
-                      >
-                        Sign out
-                      </button>
-                    </form>
-                  )}
-                </div>
-                {/* Mobile: sign out only */}
+          <a
+            href="#main-content"
+            className="sr-only z-50 rounded-md bg-panel p-3 font-semibold focus:not-sr-only focus:fixed focus:left-4 focus:top-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            Skip to content
+          </a>
+          <header className="sticky top-0 z-20 border-b border-black/10 bg-panel">
+            <div className="mx-auto flex min-h-16 max-w-[1600px] items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
+              <p className="font-display text-lg font-semibold leading-tight tracking-tight">Portfolio Analyzer</p>
+              <div className="flex shrink-0 items-center gap-2">
+                <NavLinks />
                 {session?.user && (
                   <form
-                    className="sm:hidden"
                     action={async () => {
                       'use server';
                       await signOut({ redirectTo: '/login' });
@@ -57,7 +36,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   >
                     <button
                       type="submit"
-                      className="rounded-full border border-black/10 bg-panel px-3 py-1.5 text-xs font-medium text-ink/70 shadow-card transition hover:text-ink"
+                      className="min-h-11 rounded-md border border-black/25 px-3 text-sm font-semibold hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                       title={session.user.email ?? undefined}
                     >
                       Sign out
@@ -65,15 +44,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   </form>
                 )}
               </div>
-              {/* Mobile: scrollable nav row */}
-              <div className="scrollbar-none sm:hidden -mx-4 overflow-x-auto px-4 pb-3">
-                <nav className="flex w-max items-center gap-1 rounded-full bg-panel p-1 shadow-card">
-                  <NavLinks />
-                </nav>
-              </div>
             </div>
           </header>
-          <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+          <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1600px] scroll-mt-20 px-4 py-5 sm:px-6 lg:px-8">{children}</main>
         </div>
       </body>
     </html>

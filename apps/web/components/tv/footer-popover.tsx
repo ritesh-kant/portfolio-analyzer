@@ -77,7 +77,7 @@ export function FooterPopover({
         <div
           id={panelId}
           style={{ ...position, maxHeight: `calc(100dvh - ${position.bottom + 8}px)` }}
-          className="fixed z-50 space-y-2 overflow-y-auto rounded border border-[#363a45] bg-[#1e222d] p-3 text-[12px] text-[#d1d4dc] shadow-lg"
+          className="fixed z-50 space-y-2 tv-scroll overflow-y-auto rounded border border-[#363a45] bg-[#1e222d] p-3 text-[12px] text-[#d1d4dc] shadow-lg"
         >
           {typeof children === 'function' ? children(close) : children}
         </div>

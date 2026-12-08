@@ -665,6 +665,10 @@ export interface ArPendingOrder {
   until: number;
   rule: ArTrade['entryRule'];
   warnings: string[];
+  /** The order-flow confirmation, as the trade will carry it once filled (so an order that never fills keeps it too). */
+  flow: TradeFlow | null;
+  /** Gamma regime when it was confirmed, as the trade will carry it; null when no snapshot covers it. */
+  gamma: TradeGamma | null;
 }
 
 interface Leg {
@@ -1545,7 +1549,7 @@ export function runArStrategy(
     );
   }
   const resting: ArPendingOrder | null = pending
-    ? { dir: pending.dir, limit: pending.limit, stop: pending.stop, target: pending.target, confirmIndex: pending.confirmIndex, until: pending.until, rule: pending.rule, warnings: pending.warnings }
+    ? { dir: pending.dir, limit: pending.limit, stop: pending.stop, target: pending.target, confirmIndex: pending.confirmIndex, until: pending.until, rule: pending.rule, warnings: pending.warnings, flow: pending.flow, gamma: pending.gamma }
     : null;
   return { reads, trades, skips, pending: resting };
 

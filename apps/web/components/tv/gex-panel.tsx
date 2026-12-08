@@ -113,7 +113,7 @@ export function GexPanel({
     <aside
       aria-label="Live gamma"
       data-tv-ui
-      className="w-60 shrink-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
+      className="w-60 shrink-0 select-none tv-scroll overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
     >
       <div className="flex items-center justify-between px-2.5 py-2">
         <span className="font-semibold" style={{ color: positive ? UP : DOWN }}>

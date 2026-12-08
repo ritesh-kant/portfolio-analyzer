@@ -408,7 +408,7 @@ export function PocScannerPanel({ active, onOpen }: Props) {
             {sideToggle}
             {waitInput}
           </div>
-          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={listRef} className="min-h-0 flex-1 tv-scroll overflow-y-auto">
             <PocTracked
               items={tracked}
               market={view.market}
@@ -484,7 +484,7 @@ export function PocScannerPanel({ active, onOpen }: Props) {
             </div>
           ) : null}
 
-          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={listRef} className="min-h-0 flex-1 tv-scroll overflow-y-auto">
             {status === 'error' && !data ? (
               <p className="px-3 py-4 text-[12px] text-[#ef5350]">Scan failed: {error}</p>
             ) : !data ? (

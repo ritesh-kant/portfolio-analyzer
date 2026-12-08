@@ -257,7 +257,7 @@ export function BrokerPanel({
   const live = overview?.live ?? false;
 
   return (
-    <div className="relative flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[12px] text-[#b2b5be]">
+    <div className="relative flex w-[340px] shrink-0 flex-col tv-scroll overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[12px] text-[#b2b5be]">
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#2a2e39] px-3">
         <span className="text-[14px] font-medium text-white">Broker</span>
         <span

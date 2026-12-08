@@ -349,7 +349,7 @@ export function FvgPanel({
         <span>Gap completed · status</span>
         <span className="w-16 text-right">Against</span>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} className="min-h-0 flex-1 tv-scroll overflow-y-auto">
         {rows.map((g) => {
           const color = g.bullish ? 'text-[#26a69a]' : 'text-[#ef5350]';
           const chip =

@@ -21,4 +21,54 @@ export interface TradeFocus {
   gammaScope?: import('./gamma-history').GammaScope;
   /** One line for the chip on the chart, e.g. "AR long BANKNIFTY · 30 Nov 10:10". */
   label: string;
+  /** Initial stop and target, drawn as lines (AR trades). */
+  stop?: number | null;
+  target?: number | null;
+  /** A booked AR auto trade: everything the chart's right panel shows about it. */
+  booked?: BookedFocus;
+}
+
+/** The booked AR auto trade behind a TradeFocus (ar-trader/ BookedTrade, trimmed to what the chart shows). */
+export interface BookedFocus {
+  key: string;
+  account: string;
+  market: string;
+  day: string;
+  status: string;
+  outcome: string | null;
+  cancelReason: string | null;
+  confirmTime: number;
+  entryRule: string;
+  limit: number;
+  /** The stop in force at the end (after breakeven / trail moves). */
+  stopNow: number;
+  stopMoves: { time: number; price: number; why: string }[];
+  lots: number;
+  qty: number;
+  points: number | null;
+  r: number | null;
+  currency?: string;
+  /** Money at real costs; absent for a cancelled or open trade. */
+  money?: { invested: number; gross: number; charges: number; net: number; netPct: number };
+  flow?: { source: string; volRatio: number; flipShare: number } | null;
+  gamma?: { regime: string; flip: number | null; level: string | null; at: string | null } | null;
+  warnings: string[];
+}
+
+/** A /chart link that opens this trade: its symbol, centred on its entry, with its entry / exit and gamma levels. */
+export function chartUrlFor(f: TradeFocus, tf = '5m'): string {
+  const q = new URLSearchParams({ symbol: f.symbol, tf, trade: JSON.stringify(f) });
+  return `/chart?${q.toString()}`;
+}
+
+/** The ?trade= value of a /chart link (see chartUrlFor); null when absent or not a trade. */
+export function parseTradeParam(raw: string | null): TradeFocus | null {
+  if (!raw) return null;
+  try {
+    const f = JSON.parse(raw) as Partial<TradeFocus>;
+    if (typeof f.symbol !== 'string' || !f.symbol || typeof f.t !== 'number') return null;
+    return { ...f, symbol: f.symbol.toUpperCase(), t: f.t, label: typeof f.label === 'string' ? f.label : f.symbol } as TradeFocus;
+  } catch {
+    return null;
+  }
 }

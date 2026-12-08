@@ -106,7 +106,7 @@ export function IndicatorPicker({ active, panels = [], onAdd, onAddTemplate, onR
             className="w-full bg-transparent text-[15px] text-[#d1d4dc] outline-none placeholder:text-[#5d606b]"
           />
         </div>
-        <div className="overflow-y-auto pb-2">
+        <div className="tv-scroll overflow-y-auto pb-2">
           {arList.length ? (
             <div className="border-b border-[#2a2e39] pb-1">
               <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-3">
@@ -1239,7 +1239,7 @@ export function IndicatorSettings({ cfg, onChange, onClose, timeZone }: Settings
       onMouseDown={onClose}
     >
       <div
-        className="max-h-[90vh] w-[min(360px,94vw)] overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-5 shadow-2xl"
+        className="max-h-[90vh] w-[min(360px,94vw)] tv-scroll overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-5 shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >

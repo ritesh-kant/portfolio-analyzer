@@ -463,7 +463,7 @@ export function StrategyTesterPanel(p: Props) {
           )}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto">{body()}</div>
+      <div className="min-h-0 flex-1 tv-scroll overflow-auto">{body()}</div>
     </div>
   );
 }
@@ -972,12 +972,12 @@ function Compare({
           </>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto lg:flex-row lg:overflow-hidden">
-        <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 lg:overflow-auto">
+      <div className="flex min-h-0 flex-1 flex-col tv-scroll overflow-auto lg:flex-row lg:overflow-hidden">
+        <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 tv-scroll lg:overflow-auto">
           <p className="mb-1 text-[12px] text-[#b2b5be]">
             {changed.length > 0 ? changed.join(' · ') : 'The variant matches the chart settings.'}
           </p>
-          <div className="overflow-x-auto">
+          <div className="tv-scroll overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr>
@@ -1040,7 +1040,7 @@ function Compare({
           aria-label="Variant settings"
           role="region"
           hidden={!editing}
-          className="shrink-0 border-t border-[#2a2e39] px-3 py-2 lg:w-[min(42%,560px)] lg:overflow-auto lg:border-l lg:border-t-0"
+          className="shrink-0 border-t border-[#2a2e39] px-3 py-2 lg:w-[min(42%,560px)] tv-scroll lg:overflow-auto lg:border-l lg:border-t-0"
         >
           {editing && editor}
         </div>

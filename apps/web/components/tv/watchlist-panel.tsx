@@ -410,7 +410,7 @@ export function WatchlistPanel({
         <span className="w-14 text-right">Chg</span>
         <span className="w-14 text-right">Chg%</span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 tv-scroll overflow-y-auto">
         {items.map((item) => {
           const q = quotes[item.symbol];
           const up = q ? q.change >= 0 : true;

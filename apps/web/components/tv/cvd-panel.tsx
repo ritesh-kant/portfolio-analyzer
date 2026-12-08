@@ -216,7 +216,7 @@ export function CvdPanel({
         <span>Second swing · status</span>
         <span className="w-16 text-right">Price Δ</span>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} className="min-h-0 flex-1 tv-scroll overflow-y-auto">
         {rows.map(({ key, div: d, near, time, confirmTime, size }) => {
           const color = d.bullish ? 'text-[#26a69a]' : 'text-[#ef5350]';
           const chip =

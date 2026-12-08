@@ -500,6 +500,55 @@ the switch: "as he trades it" is fixed on the chart and the service (saved `gamm
 changed" still compares it with gamma off. On the history to 27 Nov both give the same 6 trades
 (no snapshot was fresh at a confirmation).
 
+## Fifth source: the rest of the channel, location only `[L]` (read 2026-12-08, transcripts only, no frames)
+
+The channel has 56 videos. The 11 below were read in full for location, premium/discount and level rules. The others
+are P&L recaps, prop-firm talks and motivational videos.
+
+`y11pylpC-5M` premium & discount, `0xc6IzoJ_Nc` volume profile, `zT5jcvUM6iU` pre-market mapping,
+`34MhSJsRF_M` FVGs, `eFWFD_fpW1Q` "one strategy 2026", `XEQGkLfirgo`, `4m4htKEe5jc`, `luMedeeFVug` gamma,
+`pAtJqUhTb5g` + `_tzRTlR0Nxs` (his two free TradingView scripts), `k41nIqVZaTg` absorption reversals.
+
+**Premium/discount restated** (`y11pylpC-5M`, `4m4htKEe5jc`):
+- The rules are the same as §2a.
+- "Discount" means **below the range's value area AND inside 0.705–0.886**.
+- The trigger is a close beyond 0.886, not a wick.
+- 0.5 is the equilibrium between premium and discount.
+- A zone is **better when it sits beyond a previous swing high/low**.
+- LVNs just past VAH/VAL are where the probe rejects.
+- He re-anchors the range when price makes a new high or low, but only after it is confirmed.
+- The range anchor is where the move went "from balance to imbalance" (the start of the impulse).
+- Timeframes: 4h range, 1h direction, 15m internal range, whose discount he trades.
+
+**Location types not in §2a/§2b:**
+1. **Multi-session value ceiling/floor** (`eFWFD 5:45–13:07`, `XEQ 9:36–11:41`).
+   - VAHs (or VALs) of about 3 sessions cluster: RTH, ETH and prior RTH.
+   - After a breakout, the location is the retest. The trigger is sellers failing to reclaim back into prior value.
+   - The target is the next higher-timeframe level (a monthly ceiling).
+2. **Value migration as bias** (`eFWFD 10:16–12:13`): weekly and session value areas stepping up, stepping down or overlapping (sideways), plus the 30-day composite profile and its main HVN.
+3. **Prior session POC / VA / LVN / HVN** marked before the open (`0xc6 15:51`). The session POC is a reference, not a magnet.
+4. **FVG only if it was a thin auction** (`34Mh 4:12–11:54`).
+   - Fast displacement with an LVN inside the candle, ideally with stacked imbalances there.
+   - The 50% midpoint matters only when it coincides with that LVN.
+   - The "first presented FVG" of a range gets priority (`_tzR 2:21`).
+   - A 5m FVG that price closes through (inverted) invalidates the idea (`k41n 12:02`).
+5. **Previous day high/low; broken equal highs retested from above** (`k41n 10:04`). London high as a target.
+6. **Session-range projections** (`_tzR 4:50–6:17`, his free "Session Range Projections" script).
+   - Inputs: Asia, London or NY range, or the previous 15m/1h/4h/D/W/M candle.
+   - It draws high/low, 50%, and "deep premium/discount" OTE boxes.
+   - Fib projections outside the range at −1, −2.33/−2.5 and −4/−4.5. Asia is the anchor: it deviates to about −2.33/−2.5, then returns.
+   - 15m opening-range example: price stopped at −1.
+7. **Gamma refinements** (`luMe`, `zT5j`).
+   - A **stacked strike** (several GEX/OI/volume metrics at one strike) is a "decision zone": expect chop and retests.
+   - A single level gives a fast reaction.
+   - A "dead" strike (thin OI/volume) is ignored.
+   - Positive gamma: no breakouts, take profit quickly.
+   - Negative gamma: hold winners.
+   - When gamma and order flow disagree, order flow wins.
+8. **Bias gate** (`pAtJ`, his free "MTF Sentiment Pro" script): a weighted vote of EMA/OBV/MACD/BB/RSI on 5m/15m/30m and 1h/4h/D/W. He enters only when the lower and higher timeframes agree.
+
+**Session rules said here:** stop after 2 losses; hard stop about 1.5 h after the open (`4m4h 17:47–18:19`). He marks two levels before the open and watches the footprint only there (`XEQ 14:30`).
+
 ## Not rules
 
 - `[0:17–0:52]`: why patterns fail, auction theory (initiative vs. responsive traders), depth of market, footprint

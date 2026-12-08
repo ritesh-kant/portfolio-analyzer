@@ -111,13 +111,14 @@ export function LayoutPicker({
             top: r.bottom + 4,
           });
         }}
-        className={`flex h-8 items-center rounded px-2 transition-colors ${
+        className={`flex h-8 items-center rounded px-2 text-[13px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ea4ff] ${
           open ? 'bg-[#2a2e39]' : 'hover:bg-[#2a2e39]'
         }`}
       >
         <span className="scale-[0.6]">
           <Thumb layout={layout} />
         </span>
+        <span className="xl:hidden">Layout</span>
       </button>
       {focused && (
         <button
@@ -134,8 +135,8 @@ export function LayoutPicker({
       )}
       {pos ? (
         <div
-          style={{ left: pos.left, top: pos.top }}
-          className="fixed z-[60] max-h-[85vh] w-[min(600px,94vw)] overflow-y-auto rounded-lg border border-[#2a2e39] bg-[#141414] py-1 shadow-2xl"
+          style={{ left: pos.left, top: pos.top, maxHeight: `min(85dvh, calc(100dvh - ${pos.top + 8}px))` }}
+          className="fixed z-[60] w-[min(600px,94vw)] tv-scroll overflow-y-auto rounded-lg border border-[#2a2e39] bg-[#141414] py-1 shadow-2xl"
         >
           {layout.cells.length > 1 && !focused && (
             <button

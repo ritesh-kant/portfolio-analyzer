@@ -130,7 +130,7 @@ const btn = (active: boolean) =>
   }`;
 
 const FLYOUT =
-  'fixed z-50 w-60 max-w-[calc(100vw-60px)] overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] py-1 shadow-xl';
+  'fixed z-50 w-60 max-w-[calc(100vw-60px)] tv-scroll overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] py-1 shadow-xl';
 
 function Sep() {
   return <div className="my-1.5 h-px w-8 bg-[#2a2e39]" />;

@@ -6,7 +6,6 @@ import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
-  type IChartApi,
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
@@ -68,6 +67,7 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [footprint, setFootprint] = useState(true);
   const [gamma, setGamma] = useState(true);
+  const [fitAllLevels, setFitAllLevels] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   /** Full screen: the browser's own when it allows it, else a fixed overlay over the page. */
@@ -97,11 +97,11 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
     void wrapRef.current?.requestFullscreen?.().catch(() => undefined);
   };
   const parts = useRef<{
-    chart: IChartApi;
     fp: ISeriesApi<'Custom', Time, FootprintData | WhitespaceData<Time>>;
     candles: ISeriesApi<'Candlestick'>;
     markers: ISeriesMarkersPluginApi<Time>;
     lines: IPriceLine[];
+    fitTradeTime: () => void;
   } | null>(null);
   const { trade, chart: c } = data;
   const bars = c.bars;
@@ -143,7 +143,7 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
         horzLine: { color: TV.crosshair, style: LineStyle.Dashed, labelBackgroundColor: TV.label },
       },
       rightPriceScale: { borderColor: TV.border },
-      timeScale: { borderColor: TV.border, timeVisible: true, secondsVisible: false, rightOffset: 3, minBarSpacing: 2 },
+      timeScale: { borderColor: TV.border, timeVisible: true, secondsVisible: false, rightOffset: 3, minBarSpacing: 2, lockVisibleTimeRangeOnResize: true },
       localization: {
         timeFormatter: (t: Time) =>
           typeof t === 'number'
@@ -155,29 +155,36 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
     view.setChart(chart);
     view.setSettings({ ...DEFAULT_FOOTPRINT_SETTINGS, showDelta: true });
     const fp = chart.addCustomSeries(view, { priceLineVisible: false, lastValueVisible: false }, 0);
-    // the trade's levels stay on screen when panned
-    const anchors = [trade.limit, trade.stop, trade.stopNow, trade.target, trade.entry, trade.exit].filter((x): x is number => x != null);
     const candles = chart.addSeries(CandlestickSeries, {
       priceLineVisible: false,
       lastValueVisible: false,
       borderVisible: false,
       priceFormat: { type: 'price', precision: 2, minMove: 0.05 },
-      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
-        const base = original();
-        if (!base?.priceRange) return base;
-        return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...anchors), maxValue: Math.max(base.priceRange.maxValue, ...anchors) } };
-      },
     });
     candles.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
     candles.setData(bars.map((b) => ({ time: wall(b.time), open: b.open, high: b.high, low: b.low, close: b.close })));
     const markers = createSeriesMarkers(candles as unknown as ISeriesApi<SeriesType, Time>, []);
-    parts.current = { chart, fp, candles, markers, lines: [] };
+    const timeScale = chart.timeScale();
+    const first = candleOf(trade.confirmTime) ?? bars.length - 1;
+    const last = candleOf(trade.exitTime ?? trade.entryTime ?? trade.confirmTime) ?? first;
+    const fitTradeTime = () => {
+      timeScale.setVisibleLogicalRange({
+        from: Math.max(-1, Math.min(first, last) - 3),
+        to: Math.min(bars.length + 2, Math.max(first, last) + 3),
+      });
+    };
+    // On mobile the chart starts inside the hidden trade detail. Fit when the pane first receives a width.
+    const fitWhenVisible = (width: number) => {
+      if (width <= 0) return;
+      timeScale.unsubscribeSizeChange(fitWhenVisible);
+      fitTradeTime();
+    };
+    parts.current = { fp, candles, markers, lines: [], fitTradeTime };
     chart.subscribeCrosshairMove((p) => setHover(p.logical == null ? null : Math.round(p.logical)));
-    // open on the trade: a little before the touch, a little after the exit
-    const from = candleOf(trade.confirmTime) ?? bars.length - 1;
-    const to = candleOf(trade.exitTime ?? trade.entryTime ?? trade.confirmTime) ?? from;
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, from - 14), to: Math.min(bars.length + 2, to + 10) });
+    if (timeScale.width() > 0) fitTradeTime();
+    else timeScale.subscribeSizeChange(fitWhenVisible);
     return () => {
+      timeScale.unsubscribeSizeChange(fitWhenVisible);
       chart.remove();
       parts.current = null;
     };
@@ -194,8 +201,36 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
         ? { upColor: CLEAR, downColor: CLEAR, wickUpColor: CLEAR, wickDownColor: CLEAR }
         : { upColor: TV.up, downColor: TV.down, wickUpColor: TV.up, wickDownColor: TV.down },
     );
-    if (footprint) p.chart.timeScale().applyOptions({ barSpacing: 70 });
   }, [footprint, data, bars, c.footprints]);
+
+  const fittedGamma = fitAllLevels && gamma ? data.gamma?.levels : undefined;
+  useEffect(() => {
+    const p = parts.current;
+    if (!p) return;
+    if (fitAllLevels) {
+      const prices = [
+        trade.entry ?? trade.limit, trade.stop, trade.stopNow, trade.target, trade.exit,
+        ...trade.stopMoves.map((move) => move.price),
+        ...(fittedGamma ?? []).map((level) => level.price),
+      ].filter((price): price is number => price != null && Number.isFinite(price));
+      p.candles.applyOptions({
+        autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+          const base = original();
+          if (!base?.priceRange || !prices.length) return base;
+          return {
+            ...base,
+            priceRange: {
+              minValue: Math.min(base.priceRange.minValue, ...prices),
+              maxValue: Math.max(base.priceRange.maxValue, ...prices),
+            },
+          };
+        },
+      });
+    } else {
+      p.candles.applyOptions({ autoscaleInfoProvider: undefined });
+    }
+    p.candles.priceScale().setAutoScale(true);
+  }, [data, trade, fitAllLevels, fittedGamma]);
 
   // the trade's levels, its markers and the gamma levels
   useEffect(() => {
@@ -249,7 +284,7 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
   const fpShown: FootprintCandle | null = c.footprints[shown] ?? null;
   const fromTicks = !!fpShown && (fpShown as FootprintCandle & { source?: string }).source === 'ticks';
   const btn = (on: boolean) =>
-    `rounded px-2 py-0.5 text-[11px] font-semibold ${on ? 'bg-[#2962ff] text-white' : 'border border-[#363a45] text-[#b2b5be] hover:text-white'}`;
+    `min-h-9 rounded px-2 py-1 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 ${on ? 'bg-[#2962ff] text-white' : 'border border-[#747b8c] text-[#d1d4dc] hover:text-white'}`;
 
   return (
     <div
@@ -272,22 +307,35 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
                 {fmtVol(Math.abs(fpShown.delta))}
               </span>
             ) : null}
-            <span className={fromTicks ? 'text-[#22d3ee]' : 'text-[#787b86]'}>{fpShown ? (fromTicks ? 'recorded ticks' : 'estimated from 1m') : 'no footprint'}</span>
+            <span className={fromTicks ? 'text-[#22d3ee]' : 'text-[#aeb5c3]'}>{fpShown ? (fromTicks ? 'recorded ticks' : 'estimated from 1m') : 'no footprint'}</span>
           </>
         ) : null}
         <span className="flex-1" />
-        <button type="button" className={btn(footprint)} onClick={() => setFootprint((v) => !v)} title="Bid × ask volume at each price inside every candle">
+        <button type="button" className={btn(footprint)} aria-pressed={footprint} onClick={() => setFootprint((v) => !v)} title="Bid × ask volume at each price inside every candle">
           Footprint
         </button>
-        <button type="button" className={btn(gamma)} onClick={() => setGamma((v) => !v)} disabled={!data.gamma && !data.gammaReads.length} title="Gamma flip and walls as known when the trade was confirmed">
+        <button type="button" className={btn(gamma)} aria-pressed={gamma} onClick={() => setGamma((v) => !v)} disabled={!data.gamma && !data.gammaReads.length} title="Gamma flip and walls as known when the trade was confirmed">
           Gamma
+        </button>
+        <button
+          type="button"
+          className={btn(fitAllLevels)}
+          aria-pressed={fitAllLevels}
+          disabled={!bars.length}
+          title="Include the stop, target and any visible gamma levels in the price range"
+          onClick={() => {
+            parts.current?.fitTradeTime();
+            setFitAllLevels((fit) => !fit);
+          }}
+        >
+          Fit all levels
         </button>
         <button type="button" className={btn(false)} onClick={toggleFull} title={full ? 'Exit full screen (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'}>
           {full ? '✕ Exit' : '⛶ Full screen'}
         </button>
       </div>
-      <div ref={hostRef} className={full ? 'min-h-0 w-full flex-1' : 'h-[560px] w-full'} />
-      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[#2a2e39] px-3 py-2 text-[11px] text-[#787b86]">
+      <div ref={hostRef} className={full ? 'min-h-0 w-full flex-1' : 'h-[400px] w-full sm:h-[520px]'} />
+      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[#2a2e39] px-3 py-2 text-[11px] text-[#aeb5c3]">
         <span>
           Footprint row {c.step} pts · {c.tickCandles} of {bars.length} candles from recorded ticks, the rest estimated from 1-minute candles
         </span>

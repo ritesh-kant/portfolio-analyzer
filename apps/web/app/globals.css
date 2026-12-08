@@ -32,6 +32,32 @@ body {
   display: none;
 }
 
+/* Chart panels: a thin dark scrollbar that only shows its thumb, brighter on hover (TradingView-like). */
+/* Firefox only: Chrome ignores the ::-webkit-scrollbar rules below (and draws a wider bar) once these are set. */
+@supports not selector(::-webkit-scrollbar) {
+  .tv-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #363a45 transparent;
+  }
+}
+.tv-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.tv-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.tv-scroll::-webkit-scrollbar-thumb {
+  background: #363a45;
+  border-radius: 3px;
+}
+.tv-scroll::-webkit-scrollbar-thumb:hover {
+  background: #50535e;
+}
+.tv-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Momentum review: keep selection and charts ahead of detailed evidence. */
 .momentum-review :is(button, a, input, select, summary):focus-visible {
   outline: 3px solid #0f766e;

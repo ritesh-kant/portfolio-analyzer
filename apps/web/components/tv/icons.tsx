@@ -461,10 +461,13 @@ export const Icons = {
       </>,
       size,
     ),
-  home: ({ size }: IconProps) =>
+  appGrid: ({ size }: IconProps) =>
     wrap(
       <>
-        <path d="M3.5 10L10 4l6.5 6M5.5 9v7h9V9" />
+        <rect x="3" y="3" width="5.5" height="5.5" rx="1" />
+        <rect x="11.5" y="3" width="5.5" height="5.5" rx="1" />
+        <rect x="3" y="11.5" width="5.5" height="5.5" rx="1" />
+        <rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1" />
       </>,
       size,
     ),

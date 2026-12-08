@@ -402,7 +402,7 @@ export function DeltaPanel({
         <span>Signal candle · status</span>
         <span className="w-14 text-right">Δ</span>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} className="min-h-0 flex-1 tv-scroll overflow-y-auto">
         {rows.map((d) => {
           const buyers = d.kind === 'buyers';
           const chip =

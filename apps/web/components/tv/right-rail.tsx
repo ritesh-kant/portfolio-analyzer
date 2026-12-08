@@ -93,7 +93,7 @@ function ScannerPicker({ panel, onPanel }: Pick<Props, 'panel' | 'onPanel'>) {
         <div
           id={pickerId}
           style={{ ...position, maxHeight: `calc(100dvh - ${position.top + 8}px)` }}
-          className="fixed z-50 w-64 max-w-[calc(100vw-64px)] space-y-0.5 overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] p-1 shadow-xl"
+          className="fixed z-50 w-64 max-w-[calc(100vw-64px)] space-y-0.5 tv-scroll overflow-y-auto rounded-md border border-[#363a45] bg-[#1e222d] p-1 shadow-xl"
         >
           {SCANNERS.map(({ id, label, icon }) => {
             const Icon = Icons[icon];

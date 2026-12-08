@@ -91,7 +91,7 @@ export function PocSettingsDialog({ cfg, view, onChange, onView, onClose }: Prop
             <Icons.close size={20} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="min-h-0 flex-1 tv-scroll overflow-y-auto pr-1">
           <Row label="Sessions to look back" hint="How many full sessions back a POC can come from">
             <Num value={cfg.lookback} min={1} max={30} onCommit={(lookback) => set({ lookback })} />
           </Row>

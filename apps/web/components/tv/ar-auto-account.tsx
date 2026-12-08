@@ -4,7 +4,8 @@ import { useState, type ReactNode } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { type ArAutoResponse, istClock } from '../../lib/tv/ar-auto';
 import { STEPS } from '../../lib/tv/ar-strategy';
-import type { TradeFocus } from '../../lib/tv/trade-focus';
+import type { BookedFocus, TradeFocus } from '../../lib/tv/trade-focus';
+import { tradeMoney } from '../../lib/tv/ar-money';
 
 const GREEN = '#089981';
 const RED = '#f23645';
@@ -37,6 +38,36 @@ export function focusOf(t: BookedTrade): TradeFocus {
     gammaFresh: t.gamma?.fresh,
     gammaScope: t.gamma?.scope,
     label: `AR ${t.dir} ${t.market} · ${when(t.entryTime ?? t.confirmTime)}${t.status === 'cancelled' ? ' (cancelled)' : ''}`,
+    stop: t.stop,
+    target: t.target,
+    booked: bookedFocus(t),
+  };
+}
+
+function bookedFocus(t: BookedTrade): BookedFocus {
+  const m = tradeMoney(t);
+  return {
+    key: t.key,
+    account: t.account,
+    market: t.market,
+    day: t.day,
+    status: t.status,
+    outcome: t.outcome,
+    cancelReason: t.cancelReason,
+    confirmTime: t.confirmTime,
+    entryRule: t.entryRule,
+    limit: t.limit,
+    stopNow: t.stopNow,
+    stopMoves: t.stopMoves,
+    lots: t.lots,
+    qty: t.qty,
+    points: t.points,
+    r: t.r,
+    currency: t.currency,
+    money: m ? { invested: m.invested, gross: m.gross, charges: m.charges.total, net: m.net, netPct: m.netPct } : undefined,
+    flow: t.flow ? { source: t.flow.source, volRatio: t.flow.volRatio, flipShare: t.flow.flipShare } : null,
+    gamma: t.gamma ? { regime: t.gamma.regime, flip: t.gamma.flip ?? null, level: t.gamma.level ?? null, at: t.gamma.at ?? null } : null,
+    warnings: t.warnings,
   };
 }
 
@@ -183,7 +214,7 @@ export function ArAutoAccount({
         </button>
       </div>
       {!r?.available ? <div className="bg-[#2a1215] px-3 py-1 text-[12px] text-[#f23645]">{r?.error ?? 'loading…'}</div> : null}
-      <div className="min-h-0 flex-1 overflow-auto text-[13px]">
+      <div className="min-h-0 flex-1 tv-scroll overflow-auto text-[13px]">
         {tab === 'positions' ? (
           pos.length ? (
             <table className="w-full">

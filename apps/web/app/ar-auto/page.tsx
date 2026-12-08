@@ -1,9 +1,13 @@
 'use client';
 
+import './ar-review.css';
+
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { ArTradeChart } from '../../components/ar-trade-chart';
+import { focusOf } from '../../components/tv/ar-auto-account';
+import { chartUrlFor } from '../../lib/tv/trade-focus';
 import { type ArTradeChartResponse, type ArTradesResponse, istClock } from '../../lib/tv/ar-auto';
 import { MARGIN_RATE, type MoneySum, type TradeMoney, sumMoney, tradeMoney } from '../../lib/tv/ar-money';
 import { readShared } from '../../lib/tv/ar-shared';
@@ -25,10 +29,27 @@ const px = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(2));
 const hhmm = (t: number | null | undefined) => (t == null ? '—' : new Date((t + 19_800) * 1000).toISOString().slice(11, 16));
 const dateLabel = (day: string) =>
   new Date(`${day}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
-const pnlClass = (v: number | null | undefined) => (v == null ? 'text-ink/55' : v >= 0 ? 'text-emerald-700' : 'text-rose-600');
+const pnlClass = (v: number | null | undefined) => (v == null ? 'ar-muted' : v >= 0 ? 'text-emerald-800' : 'text-rose-800');
 const stateIcon = { pass: '✓', warn: '!', fail: '✗', wait: '…' } as const;
-const stateClass = { pass: 'text-emerald-700', warn: 'text-amber-600', fail: 'text-rose-600', wait: 'text-ink/45' } as const;
-const OUTCOMES = ['all', 'target', 'stop', 'breakeven', 'trail', 'time', 'open', 'cancelled'] as const;
+const stateClass = { pass: 'text-emerald-700', warn: 'text-amber-600', fail: 'text-rose-800', wait: 'text-ink/45' } as const;
+const OUTCOMES = {
+  all: 'All outcomes',
+  target: 'Target hit',
+  stop: 'Stopped out',
+  breakeven: 'Breakeven',
+  trail: 'Trailing stop',
+  time: 'Timed exit',
+  open: 'Open',
+  working: 'Pending order',
+  cancelled: 'Cancelled',
+} as const;
+
+const accountLabel = (account: string) => {
+  if (account === 'live') return 'Live paper account';
+  if (account === 'nq-paper') return 'NQ paper account';
+  if (account === 'replay') return 'Replay (test)';
+  return account;
+};
 
 function DirBadge({ t }: { t: BookedTrade }) {
   return (
@@ -38,47 +59,34 @@ function DirBadge({ t }: { t: BookedTrade }) {
   );
 }
 
+function tradeOutcome(t: BookedTrade) {
+  if (t.status !== 'closed') return OUTCOMES[t.status];
+  return t.outcome ? OUTCOMES[t.outcome] : 'Closed';
+}
+
 function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onClick: () => void }) {
   const cancelled = t.status === 'cancelled';
   const m = tradeMoney(t);
+  const outcome = tradeOutcome(t);
+
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`w-full border-b border-black/5 px-3 py-3 text-left transition last:border-0 hover:bg-accent/5 ${active ? 'bg-accent/10' : ''} ${cancelled ? 'opacity-60' : ''}`}
+      data-trade-row
+      className="ar-trade-row"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded bg-purple-600 px-1 text-[10px] font-bold text-white">AR</span>
-            <span className="font-display font-semibold">{t.market ?? 'NIFTY'}</span>
-            <DirBadge t={t} />
-            {t.gamma ? (
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${t.gamma.regime === 'positive' ? 'bg-sky-100 text-sky-800' : 'bg-orange-100 text-orange-800'}`}>
-                γ {t.gamma.regime === 'positive' ? '+' : '−'}
-              </span>
-            ) : null}
-            {t.flow ? <span className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-bold text-ink/60">{t.flow.source === 'ticks' ? 'ticks' : 'est.'}</span> : null}
-          </div>
-          <p className="mt-1 text-xs text-ink/55">
-            {cancelled
-              ? `Order ${px(t.limit)} at ${hhmm(t.confirmTime + 300)} · cancelled`
-              : `${t.dir === 'long' ? 'Buy' : 'Sell'} ${px(t.entry)} at ${hhmm(t.entryTime)}${t.exit != null ? ` → ${px(t.exit)} at ${hhmm(t.exitTime)}` : ' · open'}`}
-          </p>
-          {m ? (
-            <p className="mt-1 text-[11px] text-ink/55">
-              Value {money(m.invested, t.currency)} · margin ~{money(m.margin, t.currency)} · gross <span className={pnlClass(m.gross)}>{signedMoney(m.gross, t.currency)}</span> · charges {money(m.charges.total, t.currency)}
-            </p>
-          ) : null}
-        </div>
-        <div className={`shrink-0 text-right text-sm font-bold ${pnlClass(m ? m.net : t.pnl)}`}>
-          {cancelled ? <span className="text-ink/45">—</span> : m ? signedMoney(m.net, t.currency) : 'Open'}
-          <p className="mt-1 whitespace-nowrap text-[11px] font-medium text-ink/45">
-            {cancelled ? 'cancelled' : m ? `net · ${t.outcome ?? 'working'}` : (t.outcome ?? 'working')}
-          </p>
-        </div>
-      </div>
+      <span>
+        <span className="block font-semibold">{t.market ?? 'NIFTY'}</span>
+        <span className="ar-muted mt-1 block text-sm">
+          {t.dir === 'long' ? 'Long' : 'Short'} · {hhmm(cancelled ? t.confirmTime + 300 : t.entryTime ?? t.confirmTime)}
+        </span>
+      </span>
+      <span className="text-right">
+        {m ? <span className={`block font-bold tabular-nums ${pnlClass(m.net)}`}>{signedMoney(m.net, t.currency)}</span> : null}
+        <span className="ar-muted block text-sm">{outcome}</span>
+      </span>
     </button>
   );
 }
@@ -96,17 +104,16 @@ function MoneyCard({ m, t }: { m: TradeMoney; t: BookedTrade }) {
     ['GST on brokerage + exchange + SEBI', c.gst],
   ];
   return (
-    <div className="rounded-xl border border-black/10 bg-panel p-4 shadow-card">
-      <h3 className="font-display text-lg">Money in, out and after charges</h3>
+    <div className="px-4 pb-4">
       <div className="mt-3 grid gap-4 md:grid-cols-[1fr_1fr]">
         <dl className="space-y-1.5 text-sm">
-          <div className="flex justify-between gap-3">
+          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
             <dt className="text-ink/60">Position value</dt>
             <dd className="font-semibold">{money(m.invested, cur)}</dd>
+            <dd className="basis-full text-xs text-ink/45">
+              {t.dir === 'long' ? 'Bought' : 'Sold'} {t.qty} × {px(t.entry)}
+            </dd>
           </div>
-          <p className="text-xs text-ink/45">
-            {t.dir === 'long' ? 'Bought' : 'Sold'} {t.qty} × {px(t.entry)}.
-          </p>
           <div className="flex justify-between gap-3">
             <dt className="text-ink/60">Margin used (est. {MARGIN_RATE * 100}%)</dt>
             <dd className="font-semibold">{money(m.margin, cur)}</dd>
@@ -117,23 +124,25 @@ function MoneyCard({ m, t }: { m: TradeMoney; t: BookedTrade }) {
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-ink/60">Charges and taxes</dt>
-            <dd className="font-semibold text-rose-600">−{money(c.total, cur)}</dd>
+            <dd className="font-semibold text-rose-800">−{money(c.total, cur)}</dd>
           </div>
-          <div className="flex justify-between gap-3 border-t border-black/10 pt-1.5 text-base">
+          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-black/10 pt-1.5 text-base">
             <dt className="font-semibold">Net P&amp;L</dt>
             <dd className={`font-display text-lg ${pnlClass(m.net)}`}>{signedMoney(m.net, cur)}</dd>
+            <dd className="basis-full text-xs text-ink/45">{m.netPct >= 0 ? '+' : '−'}{Math.abs(m.netPct).toFixed(3)}% of the position value</dd>
           </div>
-          <p className="text-xs text-ink/45">{m.netPct >= 0 ? '+' : '−'}{Math.abs(m.netPct).toFixed(3)}% of the position value</p>
         </dl>
-        <dl className="space-y-1 text-sm">
-          <dt className="text-xs font-bold uppercase tracking-wide text-ink/50">Charges itemised</dt>
-          {lines.map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
-              <dd className="text-ink/60">{k}</dd>
-              <dd className="tabular-nums">{cur && cur !== '₹' ? `${cur}${v.toFixed(2)}` : `₹${v.toFixed(2)}`}</dd>
-            </div>
-          ))}
-        </dl>
+        <div>
+          <h4 className="mb-2 font-semibold">Itemised charges</h4>
+          <dl className="space-y-1 text-sm">
+            {lines.map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
+                <dt className="text-ink/60">{k}</dt>
+                <dd className="tabular-nums">{cur && cur !== '₹' ? `${cur}${v.toFixed(2)}` : `₹${v.toFixed(2)}`}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </div>
     </div>
   );
@@ -149,96 +158,104 @@ const PART_LABELS: [keyof MoneySum['parts'], string][] = [
 ];
 
 /** The net amount as a button; clicking it opens gross − each charge = net for whatever it sums (a day, the total). */
-function NetButton({ s, cur, title, className = '' }: { s: MoneySum; cur?: string; title: string; className?: string }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [open]);
-  const sign = cur && cur !== '₹' ? cur : '₹';
+function NetButton({ s, cur, title }: { s: MoneySum; cur?: string; title: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const sign = cur ?? '₹';
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={`underline decoration-dotted underline-offset-4 hover:opacity-70 ${className}`} title="Click for the charges breakup">
+      <button
+        type="button"
+        onClick={() => dialog.current?.showModal()}
+        className="min-h-8 underline decoration-dotted underline-offset-4"
+        aria-label={`${signedMoney(s.net, cur)} net P&L. Show charges for ${title}`}
+        aria-haspopup="dialog"
+      >
         {signedMoney(s.net, cur)}
       </button>
-      {open ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => setOpen(false)} role="presentation">
-          <div role="dialog" aria-label="Charges breakup" onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-xl border border-black/10 bg-panel p-4 text-left text-sm font-normal shadow-card">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-lg">Charges breakup</h3>
-                <p className="text-xs text-ink/55">{title} · {s.trades} trade{s.trades === 1 ? '' : 's'}</p>
-              </div>
-              <button type="button" onClick={() => setOpen(false)} className="rounded-full px-2 text-lg leading-none text-ink/55 hover:bg-black/5" aria-label="Close">×</button>
-            </div>
-            <dl className="mt-3 space-y-1 tabular-nums">
-              <div className="flex justify-between gap-3">
-                <dt className="font-semibold">Gross P&amp;L</dt>
-                <dd className={`font-semibold ${pnlClass(s.gross)}`}>{signedMoney(s.gross, cur)}</dd>
-              </div>
-              {PART_LABELS.map(([k, label]) => (
-                <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
-                  <dt className="text-ink/60">{label}</dt>
-                  <dd>−{sign}{s.parts[k].toFixed(2)}</dd>
-                </div>
-              ))}
-              <div className="flex justify-between gap-3 pt-1">
-                <dt className="text-ink/60">Total charges</dt>
-                <dd className="font-semibold text-rose-600">−{money(s.charges, cur)}</dd>
-              </div>
-              <div className="flex justify-between gap-3 border-t border-black/10 pt-1.5 text-base">
-                <dt className="font-semibold">Net P&amp;L</dt>
-                <dd className={`font-display text-lg ${pnlClass(s.net)}`}>{signedMoney(s.net, cur)}</dd>
-              </div>
-            </dl>
+      <dialog ref={dialog} aria-label="Charges breakdown" className="ar-charges-dialog">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-xl">Charges breakdown</h3>
+            <p className="ar-muted text-sm">{title} · {s.trades} trade{s.trades === 1 ? '' : 's'}</p>
           </div>
+          <form method="dialog">
+            <button type="submit" className="ar-control" autoFocus>Close</button>
+          </form>
         </div>
-      ) : null}
+        <dl className="mt-3 space-y-1 tabular-nums">
+          <div className="flex justify-between gap-3">
+            <dt className="font-semibold">Gross P&amp;L</dt>
+            <dd className={`font-semibold ${pnlClass(s.gross)}`}>{signedMoney(s.gross, cur)}</dd>
+          </div>
+          {PART_LABELS.map(([k, label]) => (
+            <div key={k} className="flex justify-between gap-3 border-b border-black/5 py-0.5">
+              <dt className="text-ink/60">{label}</dt>
+              <dd>−{sign}{s.parts[k].toFixed(2)}</dd>
+            </div>
+          ))}
+          <div className="flex justify-between gap-3 pt-1">
+            <dt className="text-ink/60">Total charges</dt>
+            <dd className="font-semibold text-rose-800">−{money(s.charges, cur)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-t border-black/10 pt-1.5 text-base">
+            <dt className="font-semibold">Net P&amp;L</dt>
+            <dd className={`font-display text-lg ${pnlClass(s.net)}`}>{signedMoney(s.net, cur)}</dd>
+          </div>
+        </dl>
+      </dialog>
     </>
   );
 }
 
 function Stat({ label, value, tone, sub }: { label: string; value: React.ReactNode; tone?: string; sub?: string }) {
   return (
-    <div className="metric-chip text-right">
-      <p className="text-xs text-ink/55">{label}</p>
-      <p className={`font-display text-xl ${tone ?? ''}`}>{value}</p>
-      {sub ? <p className="text-[11px] text-ink/45">{sub}</p> : null}
+    <div className="ar-stat">
+      <dt className="ar-muted text-sm font-semibold">{label}</dt>
+      <dd className={`ar-stat-value font-display text-2xl ${tone ?? ''}`}>{value}</dd>
+      {sub ? <dd className="ar-muted text-sm">{sub}</dd> : null}
     </div>
   );
 }
 
-function DailyTable({ groups, total }: { groups: (readonly [string, BookedTrade[]])[]; total: MoneySum }) {
+function DailyTable({ groups, total, closed }: { groups: (readonly [string, BookedTrade[]])[]; total: MoneySum; closed: BookedTrade[] }) {
   const rows = groups.map(([d, items]) => {
     const s = sumMoney(items.map(tradeMoney));
     return { d, items, s, cur: currencyOf(items) };
   });
   const cur = currencyOf(groups.flatMap(([, i]) => i));
+  const points = closed.reduce((sum, t) => sum + (t.points ?? 0), 0);
+  const ratios = closed.map((t) => t.r ?? 0).sort((a, b) => a - b);
+  const middle = Math.floor(ratios.length / 2);
+  const medianR = ratios.length ? (ratios[middle]! + ratios[Math.floor((ratios.length - 1) / 2)]!) / 2 : null;
   const th = 'px-4 py-2 text-right first:text-left';
   const td = 'whitespace-nowrap px-3 py-2 text-right first:text-left';
   return (
-    <details open className="overflow-hidden rounded-xl border border-black/10 bg-panel shadow-card">
-      <summary className="cursor-pointer px-4 py-3 font-semibold">Daily P&amp;L · {groups.length} sessions</summary>
-      <div className="max-h-[28rem] overflow-auto">
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 pb-2 pt-3">
+        <h3 className="font-semibold">Daily P&amp;L</h3>
+        <p className="ar-muted text-sm">
+          {groups.length} {groups.length === 1 ? 'session' : 'sessions'}
+          {closed.length ? ` · ${pts(points)} total points · Median ${pts(medianR)}R` : ''}
+        </p>
+      </div>
+      <div className="max-h-[28rem] overflow-auto" role="region" aria-label="Daily P&L table, scroll for more columns" tabIndex={0}>
         <table className="w-full text-sm tabular-nums">
           <thead className="sticky top-0 bg-panel text-xs font-bold uppercase tracking-wide text-ink/50">
             <tr>
-              <th className={th}>Date</th>
-              <th className={th}>Trades</th>
-              <th className={th}>Position value</th>
-              <th className={th} title={`Estimated at ${MARGIN_RATE * 100}% of position value`}>Margin used (est.)</th>
-              <th className={th}>Gross</th>
-              <th className={th}>Charges</th>
-              <th className={th}>Net</th>
-              <th className={th}>Net %</th>
+              <th scope="col" className={th}>Date</th>
+              <th scope="col" className={th}>Trades</th>
+              <th scope="col" className={th}>Position value</th>
+              <th scope="col" className={th} title={`Estimated at ${MARGIN_RATE * 100}% of position value`}>Margin used (est.)</th>
+              <th scope="col" className={th}>Gross</th>
+              <th scope="col" className={th}>Charges</th>
+              <th scope="col" className={th}>Net</th>
+              <th scope="col" className={th}>Net %</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(({ d, items, s, cur: c }) => (
               <tr key={d} className="border-t border-black/5">
-                <td className={`${td} font-medium`}>{dateLabel(d)}</td>
+                <th scope="row" className={`${td} font-medium`}>{dateLabel(d)}</th>
                 <td className={`${td} text-ink/60`}>
                   {s.trades}
                   {items.length > s.trades ? ` (+${items.length - s.trades} cancelled/open)` : ''}
@@ -254,23 +271,23 @@ function DailyTable({ groups, total }: { groups: (readonly [string, BookedTrade[
           </tbody>
           <tfoot className="sticky bottom-0 border-t-2 border-black/10 bg-panel font-semibold">
             <tr>
-              <td className={td}>Total</td>
+              <th scope="row" className={td}>Total</th>
               <td className={td}>{total.trades}</td>
               <td className={td}>{money(total.invested, cur)}</td>
               <td className={td}>{money(total.margin, cur)}</td>
               <td className={`${td} ${pnlClass(total.gross)}`}>{signedMoney(total.gross, cur)}</td>
               <td className={td}>−{money(total.charges, cur)}</td>
-              <td className={`${td} ${pnlClass(total.net)}`}><NetButton s={total} cur={cur} title="All sessions shown" /></td>
+              <td className={`${td} ${pnlClass(total.net)}`}><NetButton s={total} cur={cur} title="All sessions for the selected symbols" /></td>
               <td className={`${td} ${pnlClass(total.net)}`}>{total.invested ? `${total.net >= 0 ? '+' : '−'}${Math.abs((total.net / total.invested) * 100).toFixed(2)}%` : '—'}</td>
             </tr>
           </tfoot>
         </table>
       </div>
-    </details>
+    </div>
   );
 }
 
-function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; onBack: () => void }) {
+function TradeDetail({ t, account }: { t: BookedTrade; account: string }) {
   const [chart, setChart] = useState<{ key: string; data?: ArTradeChartResponse; error?: string } | null>(null);
   useEffect(() => {
     const ctl = new AbortController();
@@ -288,104 +305,118 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
   const cancelled = t.status === 'cancelled';
   const m = tradeMoney(t);
   const s = t.settings;
-  const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  const outcome = tradeOutcome(t);
   return (
-    <section className="space-y-4" id="ar-detail" tabIndex={-1} aria-label="AR trade review">
-      <button type="button" onClick={onBack} className="text-sm font-medium text-accent lg:hidden">
-        ‹ All trades
-      </button>
-      <div className="rounded-xl border border-black/10 bg-panel p-4 shadow-card">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="flex flex-wrap items-center gap-2 font-display text-2xl">
-              {t.market ?? 'NIFTY'} futures <DirBadge t={t} />
-              <span className="text-base font-medium text-ink/55">· {dateLabel(t.day)}</span>
-            </h2>
-            <p className="mt-1 text-sm text-ink/60">
-              Confirmed on the {hhmm(t.confirmTime)} candle · {t.entryRule === 'mid' ? 'pull-back limit' : t.entryRule === 'lvn' ? 'LVN limit' : 'at the close'} {px(t.limit)} ·
-              Stop {px(t.stop)} · Target {px(t.target)} · {t.lots} lot ({t.qty} contracts)
+    <div className="space-y-3">
+      <div className="ar-panel p-3 sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div>
+            <h3 id="ar-detail-title" className="font-display text-xl font-bold sm:text-2xl">{t.market ?? 'NIFTY'} futures</h3>
+            <p className="ar-muted mt-1 flex flex-wrap items-center gap-2 text-sm">
+              {dateLabel(t.day)} <DirBadge t={t} />
             </p>
           </div>
-          <div className="shrink-0 text-right">
-            <p className={`font-display text-xl ${pnlClass(m ? m.net : t.pnl)}`}>{cancelled ? 'Cancelled' : m ? signedMoney(m.net, t.currency) : 'Open'}</p>
-            <p className="text-xs text-ink/55">{cancelled ? t.cancelReason : `net after charges · ${pts(t.points)} pts · ${t.r == null ? '—' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`}`}</p>
+          <Link href={chartUrlFor(focusOf(t))} target="_blank" rel="noopener noreferrer" className="ar-control">
+            Open full chart <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
+          </Link>
+        </div>
+        <p className="ar-muted mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+          <strong className={`text-base tabular-nums ${m ? pnlClass(m.net) : 'text-ink'}`}>{m ? signedMoney(m.net, t.currency) : outcome}</strong>
+          {m ? <span>Net P&amp;L · {outcome} · {pts(t.points)} pts · {pts(t.r)}R</span> : null}
+          {cancelled && t.cancelReason ? <span>{t.cancelReason}</span> : null}
+        </p>
+        <dl className="ar-trade-facts my-3 border-t border-black/10 pt-2 text-sm">
+          {[
+            [t.entry != null ? 'Entry' : 'Order price', t.entry != null ? `${px(t.entry)} at ${hhmm(t.entryTime)}` : px(t.limit)],
+            ['Exit', t.exit == null ? '—' : `${px(t.exit)} at ${hhmm(t.exitTime)}`],
+            ['Stop', px(t.stop)],
+            ['Target', px(t.target)],
+            ['Size', `${t.lots} lot${t.lots === 1 ? '' : 's'} · ${t.qty} contracts`],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="ar-muted">{label}</dt>
+              <dd className="mt-1 font-semibold tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div role="region" aria-label="Recorded 5-minute chart">
+          {!chart || (!chart.data && !chart.error) ? (
+            <p role="status" className="ar-muted py-10 text-center text-sm">Loading the recorded session…</p>
+          ) : chart.error ? (
+            <p role="alert" className="py-5 text-rose-800">{chart.error}</p>
+          ) : chart.data ? (
+            <ArTradeChart data={chart.data} />
+          ) : null}
+        </div>
+      </div>
+      {m ? (
+        <details className="ar-disclosure ar-panel">
+          <summary>Trade costs and position value</summary>
+          <MoneyCard m={m} t={t} />
+        </details>
+      ) : null}
+      <details className="ar-disclosure ar-panel">
+        <summary>Confirmation, checklist and activity</summary>
+        <div className="px-4 pb-4">
+          <p className="ar-muted text-sm">
+            Confirmed at {hhmm(t.confirmTime)} IST · {t.entryRule === 'mid' ? 'Pullback limit' : t.entryRule === 'lvn' ? 'LVN limit' : 'At the close'} {px(t.limit)}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            <span className="rounded-full bg-black/5 px-2.5 py-1">
+              Footprint {t.flow ? (t.flow.source === 'ticks' ? 'recorded ticks' : 'estimated from 1m') : '—'}
+              {t.flow ? ` · absorption ${t.flow.volRatio.toFixed(1)}× usual · flip ${(t.flow.flipShare * 100).toFixed(0)}%` : ''}
+            </span>
+            <span className="rounded-full bg-black/5 px-2.5 py-1">
+              Gamma {t.gamma ? `${t.gamma.regime}${t.gamma.flip != null ? ` · flip ${t.gamma.flip.toFixed(2)}` : ''}${t.gamma.level ? ` · target moved to ${t.gamma.level}` : ''}` : 'no snapshot'}
+            </span>
+            {t.stopMoves.length ? <span className="rounded-full bg-black/5 px-2.5 py-1">Stop moved {t.stopMoves.length}× ({t.stopMoves.map((m) => m.why).join(', ')})</span> : null}
+            {t.warnings.map((w) => (
+              <span key={w} className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-800">
+                {w.split(':')[0]} warned
+              </span>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-5 xl:grid-cols-2">
+            <div>
+              <h4 className="font-display text-lg">Checklist at confirmation</h4>
+              <p className="mb-2 text-xs text-ink/55">The four steps at the close of the {hhmm(t.confirmTime)} candle.</p>
+              {t.checklist ? (
+                <ul className="space-y-2 text-sm">
+                  {STEPS.map(({ key, label }) => {
+                    const ch = t.checklist![key];
+                    return (
+                      <li key={key} className="flex gap-2">
+                        <span className={`w-4 shrink-0 font-bold ${stateClass[ch.state]}`} aria-hidden="true">{stateIcon[ch.state]}</span>
+                        <span>
+                          <span className="font-semibold">{label}.</span> <span className="sr-only">{ch.state}. </span><span className="text-ink/70">{ch.text}</span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-sm text-ink/55">Not recorded.</p>
+              )}
+            </div>
+            <div>
+              <h4 className="font-display text-lg">Activity log</h4>
+              <p className="mb-2 text-xs text-ink/55">Times IST, as the service acted on them.</p>
+              <ol className="space-y-1.5 text-sm">
+                {t.events.map((e, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="w-16 shrink-0 tabular-nums text-ink/50">{istClock(e.at)}</span>
+                    <span className={e.kind === 'revised' || e.kind === 'vanished' ? 'text-amber-700' : 'text-ink/80'}>{e.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap gap-2 text-xs">
-          <span className="rounded-full bg-accent/10 px-2.5 py-1 text-accent">Outcome {cancelled ? 'cancelled' : (t.outcome ?? 'working')}</span>
-          <span className="rounded-full bg-black/5 px-2.5 py-1">
-            Footprint {t.flow ? (t.flow.source === 'ticks' ? 'recorded ticks' : 'estimated from 1m') : '—'}
-            {t.flow ? ` · absorption ${t.flow.volRatio.toFixed(1)}× usual · flip ${(t.flow.flipShare * 100).toFixed(0)}%` : ''}
-          </span>
-          <span className="rounded-full bg-black/5 px-2.5 py-1">
-            Gamma {t.gamma ? `${t.gamma.regime}${t.gamma.flip != null ? ` · flip ${t.gamma.flip.toFixed(2)}` : ''}${t.gamma.level ? ` · target moved to ${t.gamma.level}` : ''}` : 'no snapshot'}
-          </span>
-          {t.stopMoves.length ? <span className="rounded-full bg-black/5 px-2.5 py-1">Stop moved {t.stopMoves.length}× ({t.stopMoves.map((m) => m.why).join(', ')})</span> : null}
-          {t.warnings.map((w) => (
-            <span key={w} className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-800">
-              {w.split(':')[0]} warned
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {m ? <MoneyCard m={m} t={t} /> : null}
-
-      <div className="space-y-2">
-        <div>
-          <h3 className="font-display text-lg">5-minute chart · footprint · gamma levels</h3>
-          <p className="text-xs text-ink/55">
-            Rebuilt from what the service recorded that session: the exchange&apos;s 1-minute candles and every trade update it received.
-          </p>
-        </div>
-        {!chart || (!chart.data && !chart.error) ? (
-          <div className="metric-chip py-12 text-center text-sm text-ink/55">Loading the recorded session…</div>
-        ) : chart.error ? (
-          <div className="metric-chip border-rose-200 py-6 text-rose-700">{chart.error}</div>
-        ) : (
-          <ArTradeChart data={chart.data!} />
-        )}
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="rounded-xl border border-black/10 bg-panel p-4 shadow-card">
-          <h3 className="font-display text-lg">Checklist at confirmation</h3>
-          <p className="mb-2 text-xs text-ink/55">The four steps at the close of the {hhmm(t.confirmTime)} candle.</p>
-          {t.checklist ? (
-            <ul className="space-y-2 text-sm">
-              {STEPS.map(({ key, label }) => {
-                const ch = t.checklist![key];
-                return (
-                  <li key={key} className="flex gap-2">
-                    <span className={`w-4 shrink-0 font-bold ${stateClass[ch.state]}`}>{stateIcon[ch.state]}</span>
-                    <span>
-                      <span className="font-semibold">{label}.</span> <span className="text-ink/70">{ch.text}</span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-sm text-ink/55">Not recorded.</p>
-          )}
-        </div>
-        <div className="rounded-xl border border-black/10 bg-panel p-4 shadow-card">
-          <h3 className="font-display text-lg">What happened</h3>
-          <p className="mb-2 text-xs text-ink/55">Times IST, as the service acted on them.</p>
-          <ol className="space-y-1.5 text-sm">
-            {t.events.map((e, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="w-16 shrink-0 tabular-nums text-ink/50">{istClock(e.at)}</span>
-                <span className={e.kind === 'revised' || e.kind === 'vanished' ? 'text-amber-700' : 'text-ink/80'}>{e.text}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </div>
-
-      <details className="review-disclosure rounded-xl border border-black/10 bg-panel p-4 shadow-card">
-        <summary className="cursor-pointer font-semibold">Settings this trade was taken with</summary>
-        <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
+      </details>
+      <details className="ar-disclosure ar-panel">
+        <summary>Trade settings</summary>
+        <dl className="grid gap-x-6 gap-y-1 px-4 pb-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
           {(
             [
               ['Order flow', s.flowRule],
@@ -412,7 +443,7 @@ function TradeDetail({ t, account, onBack }: { t: BookedTrade; account: string; 
           ))}
         </dl>
       </details>
-    </section>
+    </div>
   );
 }
 
@@ -517,10 +548,11 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
         </div>
         <div className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="Replay footprint source"
           value={footprint}
           disabled={running}
           onChange={(e) => setFootprint(e.target.value as ArStrategyCfg['footprint'])}
-          className="rounded-full border border-black/10 bg-transparent px-3 py-1.5 text-xs"
+          className="ar-control max-w-full"
           title="Which footprints may confirm a replayed trade. 'Recorded ticks only' (the live rule) replays just the days the live trader recorded, from their ticks, and skips the rest (clearing their trades). '1-minute estimates' replays every day, for exploration."
         >
           <option value="ticks">Footprint: recorded ticks only (live rule)</option>
@@ -530,22 +562,22 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
           type="button"
           disabled={running}
           onClick={start}
-          className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+          className="ar-control ar-primary"
           title="Replays every session on this page again with the switch and AR settings your chart has now"
         >
           {running ? `Replaying ${job?.day ?? '…'} (${(job?.done.length ?? 0) + (job?.failed.length ?? 0) + (job?.skipped?.length ?? 0) + 1} of ${job?.days.length || '…'})` : 'Re-run with my chart’s settings'}
         </button>
         </div>
       </div>
-      {job?.error ? <p className="mt-1 text-rose-600">{job.error}</p> : null}
+      {job?.error ? <p className="mt-1 text-rose-800">{job.error}</p> : null}
       {!running && job?.finishedAt ? (
         <p className="mt-1 text-ink/55">
           Last re-run: {job.done.length} of {job.days.length} sessions replayed
           {job.skipped?.length ? (
             <span title={job.skipped.join(', ')}> · {job.skipped.length} skipped: no recorded ticks (their trades cleared)</span>
           ) : null}
-          {job.failed.length ? <span className="text-rose-600"> · failed: {job.failed.join(', ')}</span> : null}
-          {job.log.some((l) => /token needs refreshing/.test(l)) ? <span className="text-rose-600"> · the Upstox access token needs refreshing</span> : null}
+          {job.failed.length ? <span className="text-rose-800"> · failed: {job.failed.join(', ')}</span> : null}
+          {job.log.some((l) => /token needs refreshing/.test(l)) ? <span className="text-rose-800"> · the Upstox access token needs refreshing</span> : null}
         </p>
       ) : null}
     </div>
@@ -554,28 +586,50 @@ function ReplayBar({ trades, onDone }: { trades: BookedTrade[]; onDone: () => vo
 
 export default function ArAutoPage() {
   const [account, setAccount] = useState('live');
+  const [accounts, setAccounts] = useState(['live']);
+  const list = useRef<HTMLElement>(null);
+  const symbolField = useRef<HTMLSelectElement>(null);
+  const detail = useRef<HTMLElement>(null);
   const [res, setRes] = useState<ArTradesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<(typeof OUTCOMES)[number]>('all');
+  const [outcome, setOutcome] = useState<keyof typeof OUTCOMES>('all');
   const [day, setDay] = useState('');
   const [market, setMarket] = useState('');
+  const [performanceOpen, setPerformanceOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [reload, setReload] = useState(0);
   const refetch = useCallback(() => setReload((n) => n + 1), []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const a = params.get('account');
+    if (a) setAccount(a);
+    if (params.has('key')) setMobileView('detail');
+  }, []);
 
   useEffect(() => {
     setRes(null);
     setError(null);
-    fetch(`/api/chart/ar-auto/trades?account=${account}`, { cache: 'no-store' })
+    let stale = false;
+    fetch(`/api/chart/ar-auto/trades?account=${encodeURIComponent(account)}`, { cache: 'no-store' })
       .then(async (r) => {
         const body = (await r.json()) as ArTradesResponse & { error?: string };
+        if (stale) return;
         if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
         setRes(body);
+        setAccounts(body.accounts);
         const newest = [...body.trades].reverse().find((t) => t.status !== 'cancelled') ?? body.trades[body.trades.length - 1];
-        setSelected(newest?.key ?? null);
+        // a link from the chart names the trade (?key=)
+        const wanted = new URLSearchParams(window.location.search).get('key');
+        setSelected(body.trades.some((t) => t.key === wanted) ? wanted : (newest?.key ?? null));
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => {
+        if (!stale) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      stale = true;
+    };
   }, [account, reload]);
 
   const allTrades = useMemo(() => res?.trades ?? [], [res]);
@@ -584,138 +638,196 @@ export default function ArAutoPage() {
   const trades = useMemo(() => (market ? allTrades.filter((t) => (t.market ?? 'NIFTY') === market) : allTrades), [allTrades, market]);
   const done = trades.filter((t) => t.status === 'closed');
   const total = sumMoney(done.map(tradeMoney));
-  const points = done.reduce((a, t) => a + (t.points ?? 0), 0);
   const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
-  const rs = done.map((t) => t.r ?? 0).sort((a, b) => a - b);
-  const medianR = rs.length ? (rs.length % 2 ? rs[(rs.length - 1) / 2]! : (rs[rs.length / 2 - 1]! + rs[rs.length / 2]!) / 2) : null;
   const groups = useMemo(() => {
     const m = new Map<string, BookedTrade[]>();
     for (const t of [...trades].reverse()) m.set(t.day, [...(m.get(t.day) ?? []), t]);
     return [...m.entries()].sort(([a], [b]) => b.localeCompare(a));
   }, [trades]);
-  const matches = (t: BookedTrade) => outcome === 'all' || (outcome === 'cancelled' ? t.status === 'cancelled' : t.outcome === outcome);
+  const matches = (t: BookedTrade) => outcome === 'all' || (t.status === outcome || t.outcome === outcome);
   const shownGroups = groups.map(([d, items]) => [d, items.filter(matches)] as const).filter(([d, items]) => items.length && (!day || day === d));
-  const trade = trades.find((t) => t.key === selected) ?? null;
-  const cur = currencyOf(done);
+  const shownTrades = shownGroups.flatMap(([, items]) => items);
+  const trade = shownTrades.find((t) => t.key === selected)
+    ?? shownTrades.find((t) => t.status !== 'cancelled')
+    ?? shownTrades[0];
+  const cur = currencyOf(trades);
+  const activeFilters = Number(!!market) + Number(!!day) + Number(outcome !== 'all');
+
+  function resetFilters() {
+    setMarket('');
+    setDay('');
+    setOutcome('all');
+    setMobileView('list');
+  }
 
   return (
-    <div className="space-y-5">
-      <section className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Paper-trade review</p>
-          <h1 className="font-display text-3xl tracking-tight">AR auto trades</h1>
-          <p className="mt-1 text-sm text-ink/65">
-            Every trade the AR auto paper trader took on NSE futures (NIFTY, BANKNIFTY and five stock futures), with its recorded footprint chart and gamma levels.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {(res?.accounts ?? ['live']).map((a) => (
+    <div className="ar-review">
+      <header className="ar-page-header">
+        <h1 className="font-display text-3xl font-bold tracking-tight">AR auto trades</h1>
+        <div className="ar-field ar-account">
+          <label htmlFor="ar-account">Account</label>
+          <select
+            id="ar-account"
+            value={account}
+            onChange={(e) => {
+              setAccount(e.target.value);
+              resetFilters();
+              setFiltersOpen(false);
+            }}
+          >
+            {[...new Set([...accounts, account])].map((a) => <option key={a} value={a}>{accountLabel(a)}</option>)}
+          </select>
+        </div>
+      </header>
+
+      {account === 'replay' ? (
+        <details className="ar-disclosure ar-panel">
+          <summary>Replay settings and controls</summary>
+          <p className="ar-muted px-4 pb-3 text-sm">Replay sessions without recorded ticks use estimated footprints when estimates are enabled.</p>
+          <ReplayBar trades={trades} onDone={refetch} />
+        </details>
+      ) : null}
+
+      {error ? (
+        <div className="ar-panel flex flex-wrap items-center gap-3 p-4">
+          <p role="alert" className="text-rose-800">Couldn’t load trades. {error}</p>
+          <button type="button" className="ar-control" onClick={refetch}>Try again</button>
+        </div>
+      ) : null}
+      {!res && !error ? <p role="status" className="ar-panel ar-muted p-5">Loading AR trades…</p> : null}
+
+      {res && allTrades.length === 0 ? (
+        <div className="ar-panel p-5">
+          <h2 className="font-display text-xl">No trades on this account yet</h2>
+          <p className="ar-muted mt-1 text-sm">Turn on Auto paper in the chart’s AR model panel to book paper trades.</p>
+          <Link href="/chart" className="ar-control mt-3">Open chart</Link>
+        </div>
+      ) : null}
+
+      {res && allTrades.length > 0 ? (
+        <>
+          <section aria-label="Performance" className="ar-panel ar-performance">
+            <dl className="ar-stats ar-headline-stats">
+              <Stat label="Net P&L" value={total.trades ? <NetButton s={total} cur={cur} title="All sessions for the selected symbols" /> : '—'} tone={total.trades ? pnlClass(total.net) : undefined} />
+              <Stat label="Closed trades" value={done.length} />
+              <Stat label="Win rate" value={done.length ? `${Math.round((wins / done.length) * 100)}%` : '—'} sub="Before charges" />
+            </dl>
+            <div className="ar-performance-action">
+              <p className="ar-muted text-sm">{market ? `${market} · all sessions` : 'All symbols · all sessions'}</p>
               <button
-                key={a}
                 type="button"
-                onClick={() => setAccount(a)}
-                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${account === a ? 'bg-accent text-white' : 'border border-black/10 hover:bg-black/5'}`}
+                className="ar-control ar-performance-toggle"
+                aria-controls="ar-performance-details"
+                aria-expanded={performanceOpen}
+                onClick={() => setPerformanceOpen((open) => !open)}
               >
-                {a === 'live' ? 'Live account' : `${a[0]!.toUpperCase()}${a.slice(1)} (test)`}
+                Performance details <span aria-hidden="true">{performanceOpen ? '▴' : '▾'}</span>
               </button>
-            ))}
-            <Link href="/chart" className="rounded-full border border-black/10 px-3 py-1.5 text-xs font-semibold hover:bg-black/5">
-              Chart →
-            </Link>
-            <Link href="/momentum" className="rounded-full border border-black/10 px-3 py-1.5 text-xs font-semibold hover:bg-black/5">
-              Momentum trades →
-            </Link>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Stat label="Closed trades · win rate" value={`${done.length} · ${done.length ? `${Math.round((wins / done.length) * 100)}%` : '—'}`} sub={`${pts(points)} pts · median ${medianR == null ? '—' : `${medianR >= 0 ? '+' : ''}${medianR.toFixed(2)}R`}`} />
-          <Stat label="Position value" value={money(total.invested, cur)} sub={done.length ? `margin used ~${money(total.margin, cur)} (est.)` : undefined} />
-          <Stat label="Gross P&L" value={signedMoney(total.gross, cur)} tone={pnlClass(total.gross)} sub="before charges" />
-          <Stat label="Charges and taxes" value={`−${money(total.charges, cur)}`} tone="text-rose-600" sub="brokerage, STT, exchange, SEBI, stamp, GST" />
-          <Stat label="Net P&L" value={<NetButton s={total} cur={cur} title="All sessions shown" />} tone={pnlClass(total.net)} sub={total.invested ? `${total.net >= 0 ? '+' : '−'}${Math.abs((total.net / total.invested) * 100).toFixed(2)}% of position value` : undefined} />
-        </div>
-      </section>
+            </div>
+            <div id="ar-performance-details" className="ar-performance-details" hidden={!performanceOpen}>
+              {performanceOpen ? (
+                <>
+                  <dl className="ar-stats ar-breakdown-stats">
+                    <Stat label="Gross P&L" value={total.trades ? signedMoney(total.gross, cur) : '—'} tone={total.trades ? pnlClass(total.gross) : undefined} />
+                    <Stat label="Charges and taxes" value={total.trades ? `−${money(total.charges, cur)}` : '—'} />
+                    <Stat label="Position value" value={total.trades ? money(total.invested, cur) : '—'} sub={total.trades ? `Est. margin ${money(total.margin, cur)}` : undefined} />
+                  </dl>
+                  {groups.length ? <DailyTable groups={groups} total={total} closed={done} /> : null}
+                </>
+              ) : null}
+            </div>
+          </section>
 
-      {account !== 'live' ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
-          Test account: replays of past sessions. Nobody recorded ticks for those days, so every footprint is estimated from 1-minute candles (the delta mostly repeats each candle&apos;s colour). Replays run with &ldquo;1-minute estimates&rdquo; let those confirm, for exploration; under the live rule (recorded ticks only, since 30 Nov) none of these trades would be taken. Live trades use the real feed.
-        </div>
-      ) : null}
-      {account === 'replay' ? <ReplayBar trades={trades} onDone={refetch} /> : null}
-
-      {groups.length ? <DailyTable groups={groups} total={total} /> : null}
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <label className="flex items-center gap-1.5">
-          <span className="text-ink/60">Outcome</span>
-          <select value={outcome} onChange={(e) => setOutcome(e.target.value as (typeof OUTCOMES)[number])} className="rounded border border-black/10 bg-panel px-2 py-1">
-            {OUTCOMES.map((o) => (
-              <option key={o} value={o}>
-                {o}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5">
-          <span className="text-ink/60">Future</span>
-          <select value={market} onChange={(e) => setMarket(e.target.value)} className="rounded border border-black/10 bg-panel px-2 py-1">
-            <option value="">all</option>
-            {markets.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5">
-          <span className="text-ink/60">Session</span>
-          <select value={day} onChange={(e) => setDay(e.target.value)} className="rounded border border-black/10 bg-panel px-2 py-1">
-            <option value="">all</option>
-            {groups.map(([d]) => (
-              <option key={d} value={d}>
-                {dateLabel(d)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span role="status" className="text-ink/60">
-          {shownGroups.reduce((a, [, items]) => a + items.length, 0)} of {trades.length} trades
-        </span>
-      </div>
-
-      {error ? <div className="metric-chip border-rose-200 py-6 text-rose-700">{error}</div> : null}
-      {!res && !error ? <div className="metric-chip py-12 text-center text-sm text-ink/55">Loading AR trades…</div> : null}
-      {res && !trades.length ? (
-        <div className="metric-chip py-12 text-center text-sm text-ink/55">
-          No AR trades on this account yet. The service books trades only while “Auto paper” is on in the chart&apos;s AR model panel.
-        </div>
-      ) : null}
-
-      {trades.length ? (
-        <div className="grid gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <aside aria-label="Trade list" className={`overflow-hidden rounded-xl border border-black/10 bg-panel shadow-card lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto ${mobileView === 'detail' ? 'hidden lg:block' : 'block'}`}>
-            {shownGroups.map(([d, items]) => (
-              <section key={d} className="border-b border-black/5 last:border-0">
-                <div className="bg-black/[0.025] px-3 py-2 text-xs font-bold text-ink/60">
-                  {dateLabel(d)} <span className="ml-1 font-medium">({items.length})</span>
+          <section aria-labelledby="ar-trades" className="space-y-3">
+            <div className="ar-history-header">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <div className="lg:flex lg:flex-wrap lg:items-baseline lg:gap-x-4 xl:block">
+                  <h2 id="ar-trades" className="font-display text-xl font-semibold">Trade history</h2>
+                  <p className="ar-muted text-sm"><span role="status">{shownTrades.length} of {allTrades.length} trades</span> · Times in IST</p>
                 </div>
-                {items.map((t) => (
-                  <TradeRow
-                    key={t.key}
-                    t={t}
-                    active={t.key === selected}
-                    onClick={() => {
-                      setSelected(t.key);
-                      setMobileView('detail');
-                    }}
-                  />
-                ))}
-              </section>
-            ))}
-          </aside>
-          <div className={mobileView === 'list' ? 'hidden lg:block' : 'block'}>
-            {trade ? <TradeDetail t={trade} account={account} onBack={() => setMobileView('list')} /> : null}
-          </div>
-        </div>
+                <button
+                  type="button"
+                  className="ar-control ar-mobile-filters"
+                  aria-controls="ar-trade-filters"
+                  aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen((open) => !open)}
+                >
+                  Filters{activeFilters > 0 ? ` (${activeFilters} active)` : ''} <span aria-hidden="true">{filtersOpen ? '▴' : '▾'}</span>
+                </button>
+              </div>
+              <fieldset id="ar-trade-filters" className={`ar-filters ar-panel ${filtersOpen ? 'ar-filters-open' : ''}`}>
+                <legend className="sr-only">Filter trade history</legend>
+                <div className="ar-field">
+                  <label htmlFor="ar-filter-symbol">Symbol</label>
+                  <select id="ar-filter-symbol" ref={symbolField} value={market} onChange={(e) => { setMarket(e.target.value); setDay(''); setMobileView('list'); }}>
+                    <option value="">All symbols</option>
+                    {markets.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+                <div className="ar-field">
+                  <label htmlFor="ar-filter-session">Session</label>
+                  <select id="ar-filter-session" value={day} onChange={(e) => { setDay(e.target.value); setMobileView('list'); }}>
+                    <option value="">All sessions</option>
+                    {groups.map(([d]) => <option key={d} value={d}>{dateLabel(d)}</option>)}
+                  </select>
+                </div>
+                <div className="ar-field">
+                  <label htmlFor="ar-filter-outcome">Outcome</label>
+                  <select id="ar-filter-outcome" value={outcome} onChange={(e) => { setOutcome(e.target.value as keyof typeof OUTCOMES); setMobileView('list'); }}>
+                    {Object.entries(OUTCOMES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </div>
+                {activeFilters > 0 ? (
+                  <button type="button" className="ar-control" onClick={() => { resetFilters(); symbolField.current?.focus(); }}>Clear filters</button>
+                ) : null}
+              </fieldset>
+            </div>
+
+            {!trade ? (
+              <div className="ar-panel p-5">
+                <h3 className="font-semibold">No trades match these filters</h3>
+                <p className="ar-muted mt-1 text-sm">Change or clear the filters to see more trades.</p>
+              </div>
+            ) : (
+              <div className="ar-workspace">
+                <aside ref={list} aria-label="Trade list" className={`ar-list ar-panel ${mobileView === 'detail' ? 'hidden lg:block' : ''}`}>
+                  {shownGroups.map(([d, items]) => (
+                    <div key={d}>
+                      <h3 className="ar-date">{dateLabel(d)}</h3>
+                      <ul>
+                        {items.map((t) => (
+                          <li key={t.key}>
+                            <TradeRow
+                              t={t}
+                              active={t.key === trade.key}
+                              onClick={() => {
+                                setSelected(t.key);
+                                setMobileView('detail');
+                                setFiltersOpen(false);
+                                requestAnimationFrame(() => detail.current?.focus());
+                              }}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </aside>
+                <section ref={detail} tabIndex={-1} aria-labelledby="ar-detail-title" className={`ar-detail ${mobileView === 'list' ? 'hidden lg:block' : ''}`}>
+                  <div className="mb-3 lg:hidden">
+                    <button type="button" className="ar-control" onClick={() => {
+                      setMobileView('list');
+                      requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[data-trade-row][aria-pressed="true"]')?.focus());
+                    }}>
+                      ← Back to trades
+                    </button>
+                  </div>
+                  <TradeDetail key={`${account}:${trade.key}`} t={trade} account={account} />
+                </section>
+              </div>
+            )}
+          </section>
+        </>
       ) : null}
     </div>
   );

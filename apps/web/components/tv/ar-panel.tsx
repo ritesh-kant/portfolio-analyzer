@@ -143,7 +143,10 @@ export function ArPanel({
   auto,
   onTradeGamma,
   tradeMoney,
+  topCard,
 }: {
+  /** Shown first, under the header: the booked AR auto trade the chart was opened on. */
+  topCard?: React.ReactNode;
   state: ArPanelState;
   price: number | undefined;
   decimals: number;
@@ -314,7 +317,7 @@ export function ArPanel({
       ref={panelRef}
       aria-label="AR model"
       data-tv-ui
-      className="w-full min-w-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
+      className="tv-scroll w-full min-w-0 select-none overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[11px] text-[#b2b5be]"
     >
       <div className="flex items-center justify-between px-2.5 py-2">
         <h2 className="flex-1 font-semibold text-[#d1d4dc]">{strat ? 'Trade review' : 'AR model'}</h2>
@@ -332,6 +335,8 @@ export function ArPanel({
           ▸
         </button>
       </div>
+
+      {topCard}
 
       {pinned && tradeSummary}
 
@@ -798,19 +803,19 @@ function GammaEffect({
       {d.removed.length ? (
         <>
           <div className={sub}>{on ? 'Filtered out by gamma' : 'Gamma would filter out'} · {d.removed.length}</div>
-          <ul className="max-h-32 space-y-0.5 overflow-y-auto">{d.removed.map((t) => row(t, <span className="opacity-80">would have been {rText(t)}</span>, `r${t.id}`))}</ul>
+          <ul className="max-h-32 space-y-0.5 tv-scroll overflow-y-auto">{d.removed.map((t) => row(t, <span className="opacity-80">would have been {rText(t)}</span>, `r${t.id}`))}</ul>
         </>
       ) : null}
       {d.added.length ? (
         <>
           <div className={sub}>{on ? 'Taken only because of gamma' : 'Gamma would add'} · {d.added.length}</div>
-          <ul className="max-h-32 space-y-0.5 overflow-y-auto">{d.added.map((t) => row(t, rText(t), `a${t.id}`))}</ul>
+          <ul className="max-h-32 space-y-0.5 tv-scroll overflow-y-auto">{d.added.map((t) => row(t, rText(t), `a${t.id}`))}</ul>
         </>
       ) : null}
       {d.changed.length ? (
         <>
           <div className={sub}>Target or exit moved by gamma · {d.changed.length}</div>
-          <ul className="max-h-32 space-y-0.5 overflow-y-auto">
+          <ul className="max-h-32 space-y-0.5 tv-scroll overflow-y-auto">
             {d.changed.map((c) =>
               row(
                 c.on,
@@ -890,7 +895,7 @@ function TradeMoneyBox({ t, m, times, decimals, onClose }: { t: ArTrade; m: Trad
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label="Trade money breakdown" className="max-h-[90vh] w-full max-w-[420px] overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-4 text-[13px] text-[#d1d4dc] shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Trade money breakdown" className="max-h-[90vh] w-full max-w-[420px] tv-scroll overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-4 text-[13px] text-[#d1d4dc] shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-[15px] font-semibold">

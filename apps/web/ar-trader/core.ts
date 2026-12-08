@@ -403,6 +403,11 @@ export class Book {
           touch(t, { kind: 'revised', text: `back to a resting order (was ${t.status})` });
           t.status = 'working';
         }
+        // what confirmed it and the gamma read then, so an order that is cancelled unfilled still shows them
+        if (t.status === 'working') {
+          t.flow = p.flow;
+          t.gamma = p.gamma;
+        }
         // the order's last candle may not exist yet: until = confirm + entryWait candles
         t.orderUntil = bars[p.confirmIndex]!.time + (p.until - p.confirmIndex) * CANDLE_SECS;
       }

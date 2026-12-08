@@ -334,7 +334,7 @@ export function PaperOrderDialog({
   return (
     <div
       data-tv-ui
-      className="absolute right-[76px] top-2 z-30 max-h-[calc(100%-16px)] w-[300px] overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-3 shadow-2xl"
+      className="absolute right-[76px] top-2 z-30 max-h-[calc(100%-16px)] w-[300px] tv-scroll overflow-y-auto rounded-lg border border-[#363a45] bg-[#1e222d] p-3 shadow-2xl"
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="text-[14px] font-semibold text-white">
@@ -787,7 +787,7 @@ export function PaperPanel({
         </button>
       </div>
       {err ? <div className="bg-[#2a1215] px-3 py-1 text-[12px] text-[#f23645]">{err}</div> : null}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 tv-scroll overflow-auto">
         {tab === 'positions' ? (
           positions.length ? (
             <table className="w-full">

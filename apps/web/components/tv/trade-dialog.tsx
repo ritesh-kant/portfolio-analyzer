@@ -104,7 +104,7 @@ export function TradeDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/60 p-3 sm:p-8"
+      className="fixed inset-0 z-[70] flex items-start justify-center tv-scroll overflow-y-auto bg-black/60 p-3 sm:p-8"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div

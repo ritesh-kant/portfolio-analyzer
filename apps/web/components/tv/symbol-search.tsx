@@ -176,7 +176,7 @@ export function SymbolSearch({ onPick, onClose }: Props) {
           />
           {loading ? <span className="text-xs">…</span> : null}
         </div>
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-[#2a2e39] px-3 pt-2 sm:px-5">
+        <div className="flex shrink-0 gap-1 tv-scroll overflow-x-auto border-b border-[#2a2e39] px-3 pt-2 sm:px-5">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -196,7 +196,7 @@ export function SymbolSearch({ onPick, onClose }: Props) {
             </button>
           ))}
         </div>
-        <div className="overflow-y-auto">
+        <div className="tv-scroll overflow-y-auto">
           {shown.length === 0 ? (
             <div className="px-5 py-10 text-center text-sm text-[#787b86]">
               {searchFavorites && favorites.length === 0
