@@ -3,7 +3,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 # AR auto paper trader for NIFTY futures (apps/web/ar-trader). One always-on Fargate task
 # per NSE session: EventBridge Scheduler starts it at 09:05 Asia/Kolkata Mon-Fri, it holds ONE
 # Upstox market-data feed connection for the session, paper-trades the AR strategy into
-# MongoDB (ar_auto_* collections) and exits itself after 15:30 IST (or at once on an NSE
+# MongoDB (ar_auto_* collections) and exits itself after 15:45 IST (or at once on an NSE
 # holiday). Nothing is ever sent to a broker.
 #
 # Same pattern as infrastructure/ecs-scanner.yml (ARM64 Fargate, public subnet with a public
@@ -16,7 +16,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 #     --template-file infrastructure/ecs-ar-trader.yml --capabilities CAPABILITY_NAMED_IAM \
 #     --parameter-overrides Stage=prod ImageUri=<ecr>/portfolio-analyzer-ar-trader:latest \
 #       SubnetIds=subnet-a,subnet-b SecurityGroupId=sg-xxx
-Description: AR auto paper trader for NIFTY futures - one Fargate task per NSE session (09:05-15:31 IST), paper only.
+Description: AR auto paper trader for NIFTY futures - one Fargate task per NSE session (09:05-15:46 IST), paper only.
 
 Parameters:
   Stage:
@@ -189,7 +189,7 @@ Resources:
     Type: AWS::Scheduler::Schedule
     Properties:
       Name: !Sub ar-trader-start-${Stage}
-      Description: Start the AR auto paper trader at 09:05 IST Mon-Fri; it exits after 15:30 IST.
+      Description: Start the AR auto paper trader at 09:05 IST Mon-Fri; it exits after 15:45 IST.
       ScheduleExpression: cron(5 9 ? * MON-FRI *)
       ScheduleExpressionTimezone: Asia/Kolkata
       FlexibleTimeWindow:

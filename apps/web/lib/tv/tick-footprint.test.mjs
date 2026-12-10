@@ -12,6 +12,19 @@ import {
 const tick = (t, p, q, v, bp = null, ap = null) => ({ t, p, q, v, bp, bq: null, ap, aq: null });
 const bar = (time) => ({ time, open: 0, high: 0, low: 0, close: 0, volume: 0 });
 
+test('recorded backtests require the last candle to be fully covered', () => {
+  const series = volumeSteps([
+    tick(0, 100, 1, 1_000),
+    tick(59_000, 101, 1, 1_001),
+    tick(70_000, 101, 1, 1_002),
+  ]);
+  const bars = [bar(0), bar(60)];
+  assert.equal(buildTickFootprints(bars, series, 60, 1)[1].source, 'ticks');
+  const replay = buildTickFootprints(bars, series, 60, 1, false);
+  assert.equal(replay[0].source, 'ticks');
+  assert.equal(replay[1], null);
+});
+
 test('volume between updates is the day-volume difference; the seen trade is capped by it', () => {
   const { steps, segments } = volumeSteps([
     tick(1_000, 100, 5, 1_000, 99.9, 100.6), // inside its own spread, nothing before it → no side
@@ -110,7 +123,10 @@ test('NSE clock and chip states', async () => {
   assert.deepEqual([thu.day, thu.open, thu.canRecord], ['2026-11-12', true, true]);
   const early = nseClock(ist('2026-11-13T08:50:00'));
   assert.deepEqual([early.day, early.open, early.canRecord], ['2026-11-13', false, true]);
-  const late = nseClock(ist('2026-11-12T15:30:00'));
+  // F&O trades past the cash close: still recordable at 15:30, closed from 15:45
+  const tail = nseClock(ist('2026-11-12T15:30:00'));
+  assert.deepEqual([tail.open, tail.canRecord], [false, true]);
+  const late = nseClock(ist('2026-11-12T15:45:00'));
   assert.deepEqual([late.open, late.canRecord], [false, false]);
   const sat = nseClock(ist('2026-11-14T10:00:00'));
   assert.deepEqual([sat.open, sat.canRecord], [false, false]);

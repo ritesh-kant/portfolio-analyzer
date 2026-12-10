@@ -1,0 +1,451 @@
+'use client';
+
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
+import {
+  type RecordedComparison,
+  type RecordedInventory,
+  type RecordedSession,
+  type RecordedTrade,
+  recordedPairs,
+  recordedStats,
+} from '../../lib/tv/recorded-futures';
+
+const endpoint = '/api/chart/backtest/recorded-futures';
+type Settings = Partial<ArStrategyCfg>;
+
+interface Backtest {
+  inventory?: RecordedInventory;
+  completed: number;
+  comparisons?: RecordedComparison[];
+  error?: string;
+  settings: string[];
+  /** The variant settings this run used, to tell when they have changed since. */
+  settingsKey: string;
+  /** The last finished run's results, shown (dimmed) while a newer run replays. */
+  previous?: RecordedComparison[];
+}
+
+export function useRecordedFuturesBacktest() {
+  const [backtest, setBacktest] = useState<Backtest | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const last = useRef<RecordedComparison[] | undefined>(undefined);
+  const inventoryRef = useRef<RecordedInventory | undefined>(undefined);
+  useEffect(() => () => active.current?.abort(), []);
+
+  function close() {
+    active.current?.abort();
+    active.current = null;
+    last.current = undefined;
+    setBacktest(null);
+  }
+
+  async function start(chart: Settings, variant: Settings, settings: string[], settingsKey: string, refresh = false) {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
+    const previous = last.current;
+    setBacktest({ completed: 0, settings, settingsKey, previous });
+    try {
+      // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
+      if (refresh || !inventoryRef.current) inventoryRef.current = await fetch(endpoint, { signal }).then(json);
+      const inventory = inventoryRef.current!;
+      const { sessions } = inventory;
+      if (signal.aborted) return;
+      setBacktest({ inventory, completed: 0, settings, settingsKey, previous });
+      const order = new Map(sessions.map((session, index) => [`${session.key}:${session.day}`, index]));
+      const comparisons: RecordedComparison[] = new Array(sessions.length);
+      let completed = 0;
+      let shown = 0;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions, chart, variant }),
+        signal,
+      });
+      if (!response.ok || !response.body) throw new Error('Backtest request failed');
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split('\n');
+        buffer = lines.pop()!;
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const item = JSON.parse(line) as RecordedComparison;
+          const index = order.get(`${item.session.key}:${item.session.day}`);
+          if (index == null || comparisons[index]) continue;
+          comparisons[index] = item;
+          completed += 1;
+        }
+        // one re-render per network chunk, not per session
+        if (completed !== shown && !signal.aborted) {
+          shown = completed;
+          setBacktest({ inventory, completed, settings, settingsKey, previous });
+        }
+      }
+      if (signal.aborted) return;
+      sessions.forEach((session, index) => {
+        comparisons[index] ??= { session, skipped: 'Could not replay this session' };
+      });
+      last.current = comparisons;
+      setBacktest({ inventory, completed: sessions.length, comparisons, settings, settingsKey });
+    } catch {
+      if (!signal.aborted) setBacktest({ completed: 0, error: 'Could not open the recorded futures backtest.', settings, settingsKey });
+    }
+  }
+
+  // Kept here, with the results, so they survive the tester re-mounting while the chart loads another symbol.
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  return { backtest, start, close, expanded, setExpanded, selected, setSelected };
+}
+
+function json(response: Response) {
+  if (!response.ok) throw new Error('Backtest request failed');
+  return response.json();
+}
+
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const money = (value: number) => (value < 0 ? `−${rupees.format(-value)}` : rupees.format(value));
+const signed = (value: number, format: (n: number) => string = String) =>
+  value > 0 ? `+${format(value)}` : value < 0 ? `−${format(-value)}` : format(0);
+const percent = (value: number) => `${Math.round(100 * value)}%`;
+const points = (value: number) => `${Math.round(100 * value)} pts`;
+const tone = (value: number) => value > 0 ? 'text-[#26a69a]' : value < 0 ? 'text-[#f23645]' : 'text-[#787b86]';
+const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const shortDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+type Stats = ReturnType<typeof recordedStats>;
+
+/** One headline number: the variant's value large, the chart's beside it, and the change. */
+function Card({ name, a, b, format, change, better = 'higher', hint }: {
+  name: string;
+  a: number | null;
+  b: number | null;
+  format: (n: number) => string;
+  change?: (n: number) => string;
+  better?: 'higher' | 'none';
+  hint?: string;
+}) {
+  const delta = a != null && b != null ? b - a : null;
+  return (
+    <div className="min-w-[150px] flex-1 rounded border border-[#2a2e39] bg-[#161a25] px-3 py-2" title={hint}>
+      <div className="text-[11px] text-[#787b86]">{name}</div>
+      <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+        <span className="text-[16px] font-semibold text-[#d1d4dc]">{b == null ? '–' : format(b)}</span>
+        {delta != null && delta !== 0 && (
+          <span className={`text-[12px] ${better === 'higher' ? tone(delta) : 'text-[#b2b5be]'}`}>
+            {signed(delta, change ?? format)}
+          </span>
+        )}
+      </div>
+      <div className="text-[11px] tabular-nums text-[#787b86]">chart {a == null ? '–' : format(a)}</div>
+    </div>
+  );
+}
+
+function verdict(a: Stats, b: Stats) {
+  const delta = b.net - a.net;
+  if (Math.abs(delta) < 1) return { text: 'The variant made the same as the chart settings.', tone: 'neutral' as const };
+  const more = delta > 0;
+  const sample = a.count + b.count < 60 ? ` Only ${b.count} variant trades, so treat this as a hint, not a result.` : '';
+  const top3 = b.count > 3 && b.withoutTop3 < 0 ? ' Without its best 3 trades the variant still loses money.' : '';
+  return {
+    text: `The variant made ${money(Math.abs(delta))} ${more ? 'more' : 'less'} after costs (${money(a.net)} → ${money(b.net)}).${top3}${sample}`,
+    tone: more ? 'good' as const : 'bad' as const,
+  };
+}
+
+export type RecordedFutures = ReturnType<typeof useRecordedFuturesBacktest>;
+
+/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it. */
+const chartSymbol = (session: Pick<RecordedSession, 'market'>) => `${session.market}1!.NFO`;
+
+function focusFor(session: RecordedSession, trade: RecordedTrade, side: 'Chart' | 'Variant'): TradeFocus {
+  return {
+    symbol: chartSymbol(session),
+    t: trade.entry,
+    entryTime: trade.entry,
+    exitTime: trade.exit,
+    entry: trade.entryPrice ?? null,
+    exit: trade.exitPrice ?? null,
+    dir: trade.side,
+    pnl: trade.net,
+    stop: trade.stop ?? null,
+    target: trade.target ?? null,
+    label: `${side} ${trade.side} ${session.market} · ${shortDay(session.day)} ${clock.format(trade.entry * 1000)} · ${trade.outcome} ${money(trade.net)}`,
+  };
+}
+
+interface TradeLinks {
+  onShowTrade?: (focus: TradeFocus) => void;
+  selected: string | null;
+  onSelect: (id: string) => void;
+}
+
+function Results({ comparisons, open, setOpen, links }: {
+  comparisons: RecordedComparison[];
+  open: string[];
+  setOpen: (markets: string[]) => void;
+  links: TradeLinks;
+}) {
+  const covered = comparisons.filter((item): item is Extract<RecordedComparison, { a: unknown }> => 'a' in item);
+  const a = recordedStats(covered.flatMap((item) => item.a));
+  const b = recordedStats(covered.flatMap((item) => item.b));
+  const groups = new Map<string, typeof covered>();
+  for (const item of covered) {
+    const market = item.session.market;
+    if (!groups.has(market)) groups.set(market, []);
+    groups.get(market)!.push(item);
+  }
+  const rows = [...groups].map(([market, items]) => {
+    const a = recordedStats(items.flatMap((item) => item.a));
+    const b = recordedStats(items.flatMap((item) => item.b));
+    const trades = items.flatMap((item) => recordedPairs(item.a, item.b).map((pair) => ({
+      ...pair, day: item.session.day, contract: item.session.key, session: item.session,
+    }))).sort((x, y) => x.trade.entry - y.trade.entry);
+    const changes = trades.filter((pair) => !pair.same);
+    return { market, sessions: items.length, a, b, changes, trades };
+  }).sort((x, y) => Math.abs(y.b.net - y.a.net) - Math.abs(x.b.net - x.a.net) || x.market.localeCompare(y.market));
+  if (!covered.length) return <p className="py-2">No recorded sessions could be replayed.</p>;
+  const changed = rows.filter((row) => row.changes.length > 0 || row.b.net !== row.a.net);
+  const same = rows.filter((row) => !changed.includes(row));
+  const sum = (list: typeof rows, side: 'a' | 'b', field: 'count' | 'net') => list.reduce((t, row) => t + row[side][field], 0);
+  // Every replayed symbol is in the table, so the total visibly adds up: changed ones first, then the unchanged
+  // ones that traded (muted), then one line naming those that never traded.
+  const unchangedTraded = same.filter((row) => row.a.count || row.b.count);
+  const neverTraded = same.filter((row) => !row.a.count && !row.b.count);
+  const expandable = [...changed, ...unchangedTraded].filter((row) => row.trades.length > 0).map((row) => row.market);
+  const allOpen = expandable.length > 0 && expandable.every((market) => open.includes(market));
+  const total = {
+    ta: sum(rows, 'a', 'count'), tb: sum(rows, 'b', 'count'), na: sum(rows, 'a', 'net'), nb: sum(rows, 'b', 'net'),
+  };
+  type TradeRow = (typeof rows)[number]['trades'][number];
+  const tradeRow = ({ trade, day, contract, session, chart, variant, net, same }: TradeRow) => {
+  const id = `${contract}:${trade.entry}:${trade.side}`;
+  const show = (which: 'Chart' | 'Variant') => {
+    const picked = which === 'Variant' ? variant : chart;
+    if (!picked || !links.onShowTrade) return;
+    links.onSelect(`${id}:${which}`);
+    links.onShowTrade(focusFor(session, picked, which));
+  };
+  const cellButton = (which: 'Chart' | 'Variant', picked: RecordedTrade | undefined) => picked ? (
+    <button
+      type="button"
+      onClick={() => show(which)}
+      disabled={!links.onShowTrade}
+      title={`Show the ${which.toLowerCase()}'s trade on the chart`}
+      className={`rounded px-1 hover:bg-[#2a2e39] hover:text-white ${links.selected === `${id}:${which}` ? 'bg-[#2962ff]/25 text-white' : ''}`}
+    >
+      {money(picked.net)} <span className="text-[#9598a1]">{picked.outcome}</span>
+    </button>
+  ) : <span className="px-1 text-[#9598a1]">no trade</span>;
+  const rowSelected = links.selected?.startsWith(`${id}:`);
+  return (
+    <tr
+      key={id}
+      className={`text-[12px] ${same ? 'text-[#b2b5be]' : 'text-[#d1d4dc]'} ${rowSelected ? 'bg-[#1c2333]' : 'bg-[#161a25]'}`}
+      title={same ? 'The variant took this trade exactly as the chart settings did' : undefined}
+    >
+      <td className="py-1 pl-6 pr-2 text-left">
+        <button
+          type="button"
+          onClick={() => show(variant ? 'Variant' : 'Chart')}
+          disabled={!links.onShowTrade}
+          title="Show this trade on the chart"
+          className={`rounded px-1 py-0.5 text-left text-[#7ea4ff] hover:bg-[#2a2e39] hover:underline disabled:text-[#b2b5be] disabled:no-underline`}
+        >
+          {shortDay(day)} {clock.format(trade.entry * 1000)} · {trade.side}
+        </button>
+      </td>
+      <td />
+      <td className="px-1 py-1 text-right">{cellButton('Chart', chart)}</td>
+      <td className="px-1 py-1 text-right">{cellButton('Variant', variant)}</td>
+      <td className={`px-2 py-1 text-right ${same ? '' : tone(net)}`}>{same ? 'Same' : signed(net, money)}</td>
+    </tr>
+  );
+};
+  const summary = verdict(a, b);
+  const days = covered.map((item) => item.session.day).sort();
+  return (
+    <>
+      <p className="text-[#787b86]">
+        {groups.size} symbols · {covered.length} sessions · {shortDay(days[0]!)} – {shortDay(days[days.length - 1]!)}
+      </p>
+      <p className={`mt-2 rounded border-l-2 bg-[#161a25] px-3 py-2 ${
+        summary.tone === 'good' ? 'border-[#26a69a]' : summary.tone === 'bad' ? 'border-[#f23645]' : 'border-[#363a45]'
+      }`}>{summary.text}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Card name="Net after costs" a={a.net} b={b.net} format={money} />
+        <Card name="Median / trade" a={a.count ? a.median : null} b={b.count ? b.median : null} format={money}
+          hint="The typical trade: half made more, half made less" />
+        <Card name="Win rate" a={a.count ? a.winRate : null} b={b.count ? b.winRate : null} format={percent} change={points} />
+        <Card name="Trades" a={a.count} b={b.count} format={String} better="none" />
+        <Card name="Net without best 3" a={a.count > 3 ? a.withoutTop3 : null} b={b.count > 3 ? b.withoutTop3 : null}
+          format={money} hint="Net after removing the 3 most profitable trades: does the result depend on a few lucky ones?" />
+      </div>
+
+      <div className="mb-1 mt-4 flex max-w-[720px] items-center justify-between">
+        <h4 className="text-[12px] font-semibold">By symbol</h4>
+        {expandable.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpen(allOpen ? [] : expandable)}
+            className="rounded border border-[#363a45] px-2 py-0.5 text-[12px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-[#d1d4dc]"
+          >
+            {allOpen ? 'Collapse all' : 'Expand all'}
+          </button>
+        )}
+      </div>
+      {changed.length === 0 && <p className="mb-1 text-[#9598a1]">No trade changed on any symbol.</p>}
+      {(
+        <table className="w-full max-w-[720px] tabular-nums">
+          <thead><tr className="text-[12px] text-[#9598a1]">
+            <th scope="col" className="px-2 py-1 text-left font-normal">Symbol</th>
+            <th scope="col" className="px-2 py-1 text-right font-normal">Trades</th>
+            <th scope="col" className="px-2 py-1 text-right font-normal">Chart</th>
+            <th scope="col" className="px-2 py-1 text-right font-normal">Variant</th>
+            <th scope="col" className="px-2 py-1 text-right font-normal">Change</th>
+          </tr></thead>
+          <tbody>
+            {changed.map(({ market, sessions, a, b, changes, trades }) => {
+              const delta = b.net - a.net;
+              const expanded = open.includes(market);
+              return <Fragment key={market}>
+                <tr className="border-t border-[#2a2e39] hover:bg-[#1e222d]">
+                  <th scope="row" className="px-2 py-1.5 text-left font-normal">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setOpen(expanded ? open.filter((m) => m !== market) : [...open, market])}
+                      className="flex items-center gap-1.5 text-left disabled:cursor-default"
+                      title={`${sessions} sessions`}
+                    >
+                      <span className={`inline-block w-3 text-[#9598a1] transition-transform ${expanded ? 'rotate-90' : ''}`}>
+                        ›
+                      </span>
+                      {market}
+                      {changes.length > 0 && <span className="text-[12px] text-[#9598a1]">{changes.length} changed</span>}
+                    </button>
+                  </th>
+                  <td className="px-2 py-1.5 text-right text-[#b2b5be]">{a.count === b.count ? a.count : `${a.count} → ${b.count}`}</td>
+                  <td className="px-2 py-1.5 text-right text-[#b2b5be]">{money(a.net)}</td>
+                  <td className="px-2 py-1.5 text-right">{money(b.net)}</td>
+                  <td className={`px-2 py-1.5 text-right ${tone(delta)}`}>{delta ? signed(delta, money) : 'Same'}</td>
+                </tr>
+                {expanded && trades.map(tradeRow)}
+              </Fragment>;
+            })}
+            {unchangedTraded.length > 0 && (
+              <tr className="border-t border-[#2a2e39]">
+                <td colSpan={5} className="px-2 pb-1 pt-3 text-[12px] text-[#9598a1]">Unchanged by the variant</td>
+              </tr>
+            )}
+            {unchangedTraded.map(({ market, sessions, a, trades }) => {
+              const expanded = open.includes(market);
+              return <Fragment key={market}>
+                <tr className="text-[#b2b5be] hover:bg-[#1e222d]">
+                  <th scope="row" className="px-2 py-1 text-left font-normal">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setOpen(expanded ? open.filter((m) => m !== market) : [...open, market])}
+                      className="flex items-center gap-1.5 text-left"
+                      title={`${sessions} sessions`}
+                    >
+                      <span className={`inline-block w-3 transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>
+                      {market}
+                    </button>
+                  </th>
+                  <td className="px-2 py-1 text-right">{a.count}</td>
+                  <td className="px-2 py-1 text-right">{money(a.net)}</td>
+                  <td className="px-2 py-1 text-right">{money(a.net)}</td>
+                  <td className="px-2 py-1 text-right">Same</td>
+                </tr>
+                {expanded && trades.map(tradeRow)}
+              </Fragment>;
+            })}
+            {neverTraded.length > 0 && (
+              <tr className="text-[12px] text-[#9598a1]">
+                <td colSpan={5} className="py-1 pl-7 pr-2">
+                  No trades either way: {neverTraded.map((row) => row.market).join(', ')}
+                </td>
+              </tr>
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-[#363a45] font-semibold">
+              <th scope="row" className="py-1.5 pl-7 pr-2 text-left font-[inherit]">Total · {rows.length} symbols</th>
+              <td className="px-2 py-1.5 text-right">{total.ta === total.tb ? total.ta : `${total.ta} → ${total.tb}`}</td>
+              <td className="px-2 py-1.5 text-right">{money(total.na)}</td>
+              <td className="px-2 py-1.5 text-right">{money(total.nb)}</td>
+              <td className={`px-2 py-1.5 text-right ${tone(total.nb - total.na)}`}>
+                {total.nb !== total.na ? signed(total.nb - total.na, money) : 'Same'}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </>
+  );
+}
+
+export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
+  recorded: RecordedFutures;
+  onShowTrade?: (focus: TradeFocus) => void;
+}) {
+  const backtest = recorded.backtest!;
+  const links: TradeLinks = { onShowTrade, selected: recorded.selected, onSelect: recorded.setSelected };
+  const resultsProps = { open: recorded.expanded, setOpen: recorded.setExpanded, links };
+  const { inventory, completed, comparisons, error } = backtest;
+  const skipped = useMemo(() => comparisons?.filter((item) => 'skipped' in item) ?? [], [comparisons]);
+  const total = inventory?.sessions.length ?? 0;
+  return (
+    <section aria-label="Recorded NSE futures backtest" className="text-[12px] text-[#d1d4dc]">
+      {error ? <p role="alert" className="py-2 text-[#f23645]">{error}</p> : comparisons ? (
+        <Results comparisons={comparisons} {...resultsProps} />
+      ) : backtest.previous ? (
+        <div className="relative">
+          <div role="status" className="absolute right-0 top-0 z-10 flex items-center gap-2 rounded bg-[#1e222d] px-2 py-1 text-[11px] text-[#b2b5be]">
+            Updating… {completed} of {total || '–'}
+            <span className="h-1 w-20 overflow-hidden rounded bg-[#2a2e39]">
+              <span className="block h-full bg-[#2962ff] transition-all" style={{ width: total ? `${(100 * completed) / total}%` : '0%' }} />
+            </span>
+          </div>
+          <div className="pointer-events-none opacity-50 transition-opacity"><Results comparisons={backtest.previous} {...resultsProps} /></div>
+        </div>
+      ) : (
+        <div role="status" className="py-2 text-[#b2b5be]">
+          {inventory ? `Replaying recorded sessions… ${completed} of ${total}` : 'Finding recorded sessions…'}
+          <div className="mt-1.5 h-1 max-w-[320px] overflow-hidden rounded bg-[#2a2e39]">
+            <div className="h-full bg-[#2962ff] transition-all" style={{ width: total ? `${(100 * completed) / total}%` : '0%' }} />
+          </div>
+        </div>
+      )}
+      <details className="mt-3 text-[11px] text-[#787b86]">
+        <summary className="cursor-pointer hover:text-[#b2b5be]">How this is measured</summary>
+        <p className="mt-1">
+          Exploratory. Completed NSE futures sessions from the recorder and the AR trader, replayed on 5-minute candles with
+          recorded tick confirmations, one lot per trade, after costs.
+        </p>
+        {(skipped.length > 0 || !!inventory?.unidentified) && (
+          <>
+            <p className="mt-1">Excluded recordings: {skipped.length + (inventory?.unidentified ?? 0)}</p>
+            {inventory?.unidentified ? <p>{inventory.unidentified} recorder files have no matching futures contract metadata.</p> : null}
+            <ul className="pl-2">
+              {skipped.map(({ session, skipped }) => <li key={`${session.key}:${session.day}`}>{session.market} · {session.day} · {skipped}</li>)}
+            </ul>
+          </>
+        )}
+        {inventory?.traderUnavailable && <p className="mt-1">AR trader recordings were unavailable.</p>}
+        {inventory?.recorderUnavailable && <p className="mt-1">Local recorder files were unavailable.</p>}
+      </details>
+    </section>
+  );
+}

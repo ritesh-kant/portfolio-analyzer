@@ -22,9 +22,12 @@ export const RECORDER_LIST = 'recorder.json';
 
 const IST_MS = 19_800_000;
 export const NSE_OPEN_MIN = 9 * 60 + 15;
+/** The cash market's close: the chip calls a silent recorder "stalled" only before it. */
 export const NSE_CLOSE_MIN = 15 * 60 + 30;
+/** F&O trades after the cash close (to 15:40 until 4 Dec 2026, 15:45 since): record until the later close. */
+export const RECORD_UNTIL_MIN = 15 * 60 + 45;
 /** The recorder stops itself at this IST time. */
-export const RECORD_UNTIL = '15:30';
+export const RECORD_UNTIL = '15:45';
 /** No new line for this long while the market is open = the recorder is not getting data. */
 export const STALE_MS = 60_000;
 
@@ -50,7 +53,7 @@ export function nseClock(nowMs: number): NseClock {
     minute,
     weekday,
     open: weekday && minute >= NSE_OPEN_MIN && minute < NSE_CLOSE_MIN,
-    canRecord: weekday && minute < NSE_CLOSE_MIN,
+    canRecord: weekday && minute < RECORD_UNTIL_MIN,
   };
 }
 

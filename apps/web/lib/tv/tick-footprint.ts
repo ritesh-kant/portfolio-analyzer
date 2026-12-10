@@ -129,6 +129,7 @@ export function buildTickFootprints(
   series: TickSeries,
   candleSecs: number,
   step: number,
+  allowPartialLast = true,
 ): (TickFootprint | null)[] {
   const out: (TickFootprint | null)[] = new Array(chartBars.length).fill(null);
   const { steps, segments } = series;
@@ -139,7 +140,7 @@ export function buildTickFootprints(
     const nextStart = i + 1 < chartBars.length ? chartBars[i + 1]!.time * 1000 : Infinity;
     const end = Math.min(nextStart, start + candleSecs * 1000);
     const last = i === chartBars.length - 1;
-    const covered = segments.some(([a, b]) => a <= start && (b >= end || (last && b >= start)));
+    const covered = segments.some(([a, b]) => a <= start && (b >= end || (allowPartialLast && last && b >= start)));
     while (s < steps.length && steps[s]!.t < start) s += 1;
     if (!covered) continue;
     const rows = new Map<number, FootprintLevel>();

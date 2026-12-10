@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   type ArStrategyCfg,
   type ArStrategyResult,
@@ -9,7 +9,10 @@ import {
   arStrategyDefaults,
   arSummary,
 } from '../../lib/tv/ar-strategy';
+import { arMarket } from '../../lib/tv/ar';
+import { dropGamma, sharedPart } from '../../lib/tv/ar-shared';
 import { usePanelHeight } from './panel-height';
+import { load, save } from '../../lib/tv/storage';
 import type { IndicatorCfg } from '../../lib/tv/indicator-defs';
 import {
   COST_DEFAULTS,
@@ -31,6 +34,8 @@ import {
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
+import { type RecordedFutures, RecordedFuturesBacktest, useRecordedFuturesBacktest } from './recorded-futures-backtest';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
 
 /**
  * Strategy Tester (bottom panel, like TradingView's): the AR Strategy's trades on the loaded candles, after costs.
@@ -68,6 +73,10 @@ interface Props {
   selectedTradeId?: number;
   onSelectTrade: (trade: ArTrade) => void;
   onFocusTrade: (id: number | null) => void;
+  /** Compare: show a trade only the variant takes (not in the chart's run) on the chart: centre on it, draw its lines. */
+  onShowVariantTrade?: (trade: ArTrade) => void;
+  /** Show a trade on the chart (switching symbol): recorded-futures trades from Compare. */
+  onShowTrade?: (focus: TradeFocus) => void;
   costs: CostCfg;
   onCosts: (costs: CostCfg) => void;
   onClose: () => void;
@@ -142,6 +151,9 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   contHold: 'Continuation: retest must hold',
   contSignal: 'Continuation: aggression read',
   contBigX: 'Continuation: big trade (× median 1 s volume)',
+  stackRatio: 'Stacked imbalance ratio',
+  fibZones: 'Location: Fib zones',
+  gammaLocations: 'Location: gamma levels',
   flowRule: 'Order-flow rule',
   footprint: 'Footprint that confirms',
   absorbAt: 'Absorption candle',
@@ -154,6 +166,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   gammaCounter: 'Against the 4h trend at a gamma level',
   gammaPlan: 'Key gamma levels per day',
   gammaPositiveTarget: 'Positive-gamma target',
+  sessionLevels: 'Previous-session levels as locations',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
@@ -217,6 +230,25 @@ export function StrategyTesterPanel(p: Props) {
   const { tab, onTab } = p;
   const [allTradeColumns, setAllTradeColumns] = useState(false);
   const panel = usePanelHeight({ key: 'tv:testerHeight', initial: 300, label: 'the strategy tester' });
+  // Full screen: the panel covers the whole page (above the chart and side panels, below popovers and dialogs).
+  // it survives a page refresh (`tv:testerFull`), read after mount so the server render matches
+  const [full, setFullState] = useState(false);
+  const setFull = (on: boolean) => {
+    setFullState(on);
+    save('tv:testerFull', on);
+  };
+  useEffect(() => setFullState(load<boolean>('tv:testerFull', false)), []);
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"]')) return;
+      setFull(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [full]);
   const { costs } = p;
   const updateCosts = (patch: Partial<CostCfg>) => p.onCosts({ ...costs, ...patch });
   const ins = instrumentOf(costs);
@@ -232,8 +264,24 @@ export function StrategyTesterPanel(p: Props) {
   const stats = useMemo(() => testerStats(results), [results]);
   const open = p.result?.trades.filter((t) => t.outcome === 'open') ?? [];
 
+  // The recorded-futures run lives here, not in Compare: Compare unmounts while the chart loads another symbol
+  // (opening a recorded trade does that), and the results must still be there afterwards.
+  const recorded = useRecordedFuturesBacktest();
+  const showRecordedTrade = p.onShowTrade && ((focus: TradeFocus) => {
+    setFull(false);
+    p.onShowTrade!(focus);
+  });
   // Compare: B starts as a copy of the chart's settings.
+  // The variant the user set survives a page refresh (`tv:testerVariant`); read after mount, before the copy below.
   const [b, setB] = useState<Partial<ArStrategyCfg> | null>(() => tab === 'compare' ? { ...p.cfg?.arStrat } : null);
+  const setVariant = (next: Partial<ArStrategyCfg>) => {
+    setB(next);
+    save('tv:testerVariant', next);
+  };
+  useEffect(() => {
+    const saved = load<Partial<ArStrategyCfg> | null>('tv:testerVariant', null);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) setB(saved);
+  }, []);
   useEffect(() => {
     if (tab === 'compare') setB((current) => current ?? { ...p.cfg?.arStrat });
   }, [tab, p.cfg?.arStrat]);
@@ -339,41 +387,58 @@ export function StrategyTesterPanel(p: Props) {
           gross={arSummary(p.result.trades)}
         />
       );
-    if (tab === 'compare' && b)
+    if (tab === 'compare' && b) {
+      const defaults = arStrategyDefaults(p.timeZone);
       return (
         <Compare
           a={stats}
           b={bStats}
           aTrades={p.result.trades}
           bTrades={bResult?.trades ?? []}
-          changed={changes(arStrategyDefaults(p.timeZone), p.cfg.arStrat, b)}
+          aResults={results}
+          bResults={bResults}
+          times={p.times}
+          selectedTradeId={p.selectedTradeId}
+          onSelectTrade={p.onSelectTrade}
+          onFocusTrade={p.onFocusTrade}
+          onShowVariantTrade={p.onShowVariantTrade}
+          changed={changes(defaults, p.cfg.arStrat, b)}
           money={money}
+          chartSettings={p.cfg.arStrat}
+          variantSettings={{ ...defaults, ...b }}
+          timeZone={p.timeZone}
+          onLoadPreset={setVariant}
           editor={
             <ArStrategyFields
               cfg={{ ...p.cfg, arStrat: b }}
               timeZone={p.timeZone}
               baseline={{ cfg: p.cfg.arStrat, label: 'changed vs chart' }}
-              onChange={(c) => setB({ ...(c.arStrat ?? {}) })}
+              onChange={(c) => setVariant({ ...(c.arStrat ?? {}) })}
             />
           }
-          onReset={() => setB({ ...p.cfg?.arStrat })}
+          onReset={() => setVariant({ ...p.cfg?.arStrat })}
           onUse={() => {
             if (p.cfg) p.onCfg({ ...p.cfg, arStrat: { ...b } });
           }}
+          recorded={recorded}
+          onShowRecordedTrade={showRecordedTrade}
         />
       );
+    }
     return <Overview stats={stats} result={p.result} results={results} money={money} />;
   };
 
   return (
     <div
-      className="relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]"
-      style={{ height: panel.height }}
+      className={full
+        ? 'fixed inset-0 z-[45] flex flex-col bg-[#131722]'
+        : 'relative flex shrink-0 flex-col border-t border-[#2a2e39] bg-[#131722]'}
+      style={full ? undefined : { height: panel.height }}
       data-tv-ui
       role="region"
       aria-label="Strategy Tester"
     >
-      {panel.handle}
+      {!full && panel.handle}
       <div className="flex shrink-0 items-center border-b border-[#2a2e39]">
         <nav aria-label="Strategy Tester views" className="scrollbar-none flex min-w-0 flex-1 items-center overflow-x-auto [&>*]:shrink-0">
           <span className="hidden whitespace-nowrap px-3 text-[13px] font-semibold text-white sm:inline">AR Strategy</span>
@@ -406,6 +471,20 @@ export function StrategyTesterPanel(p: Props) {
             </div>
           </>
         ) : null}
+        <button
+          type="button"
+          aria-label={full ? 'Exit full screen' : 'Full screen'}
+          aria-pressed={full}
+          title={full ? 'Exit full screen (Esc)' : 'Full screen'}
+          onClick={() => setFull(!full)}
+          className="flex shrink-0 items-center px-2 text-[#b2b5be] hover:text-white"
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+            {full
+              ? <path d="M5 1v4H1M9 1v4h4M5 13V9H1M9 13V9h4" />
+              : <path d="M1 5V1h4M13 5V1H9M1 9v4h4M13 9v4H9" />}
+          </svg>
+        </button>
         <button
           type="button"
           aria-label="Close Strategy Tester"
@@ -902,29 +981,454 @@ function CostsForm({
   );
 }
 
+/** A trade's key across two runs on the same candles: side and entry candle (as `tradeOverlap`). */
+const tradeKey = (t: ArTrade) => `${t.dir}:${t.entryIndex}`;
+
+const OUTCOME_WORD: Record<ArTrade['outcome'], string> = {
+  target: 'Target',
+  stop: 'Stop',
+  breakeven: 'Breakeven',
+  trail: 'Trailing stop',
+  time: 'End of day',
+  open: 'Open',
+};
+
+/**
+ * Compare: the trades the variant adds, the ones it removes, and the ones both take with a different result, each
+ * with its time, side, result, net after costs and location, so a settings change can be judged trade by trade.
+ */
+function TradeDelta({
+  aTrades,
+  bTrades,
+  aResults,
+  bResults,
+  times,
+  money,
+  selectedTradeId,
+  onSelectTrade,
+  onFocusTrade,
+  onShowVariantTrade,
+}: {
+  aTrades: ArTrade[];
+  bTrades: ArTrade[];
+  aResults: TradeResult<ArTrade>[];
+  bResults: TradeResult<ArTrade>[];
+  times: number[];
+  money: Money;
+  selectedTradeId?: number;
+  onSelectTrade: (trade: ArTrade) => void;
+  onFocusTrade: (id: number | null) => void;
+  onShowVariantTrade?: (trade: ArTrade) => void;
+}) {
+  // the variant-only trade last shown on the chart (it has no review there, so it is highlighted here)
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  const groups = useMemo(() => {
+    const netA = new Map(aResults.map((r) => [r.trade.id, r.net] as const));
+    const netB = new Map(bResults.map((r) => [r.trade.id, r.net] as const));
+    const inA = new Map(aTrades.map((t) => [tradeKey(t), t] as const));
+    const inB = new Map(bTrades.map((t) => [tradeKey(t), t] as const));
+    type Row = { key: string; t: ArTrade; net: number | null; was?: { t: ArTrade; net: number | null } };
+    const added: Row[] = [];
+    const removed: Row[] = [];
+    const differ: Row[] = [];
+    for (const [key, t] of inB) {
+      const old = inA.get(key);
+      const net = netB.get(t.id) ?? null;
+      if (!old) added.push({ key, t, net });
+      else {
+        const was = netA.get(old.id) ?? null;
+        if (old.outcome !== t.outcome || old.exitIndex !== t.exitIndex || Math.abs((was ?? 0) - (net ?? 0)) > 0.5)
+          differ.push({ key, t, net, was: { t: old, net: was } });
+      }
+    }
+    for (const [key, t] of inA) if (!inB.has(key)) removed.push({ key, t, net: netA.get(t.id) ?? null });
+    const byTime = (x: Row, y: Row) => x.t.entryIndex - y.t.entryIndex;
+    return { added: added.sort(byTime), removed: removed.sort(byTime), differ: differ.sort(byTime) };
+  }, [aTrades, bTrades, aResults, bResults]);
+  const sum = (rows: { net: number | null }[]) => rows.reduce((s, r) => s + (r.net ?? 0), 0);
+  const diffSum = groups.differ.reduce((s, r) => s + (r.net ?? 0) - (r.was?.net ?? 0), 0);
+  const total = sum(groups.added) - sum(groups.removed) + diffSum;
+  if (!groups.added.length && !groups.removed.length && !groups.differ.length)
+    return <p className="mt-2 text-[12px] text-[#787b86]">Both take the same trades with the same results.</p>;
+  const section = (title: string, rows: typeof groups.added, effect: number, note: string, showWas = false, variantOnly = false) =>
+    rows.length ? (
+      <div key={title} className="mt-2">
+        <p className="text-[12px] text-[#d1d4dc]">
+          {title} <span className="text-[#787b86]">{rows.length}</span>
+          <span className="ml-2" style={{ color: tone(effect) }}>
+            {money(effect)}
+          </span>
+          <span className="ml-2 text-[11px] text-[#787b86]">{note}</span>
+        </p>
+        <table className="w-full" onMouseLeave={() => onFocusTrade(null)}>
+          <thead>
+            <tr>
+              {['Entry time', 'Side', showWas ? 'Result (chart → variant)' : 'Result', showWas ? 'Net (chart → variant)' : 'Net after costs', 'Location'].map((h) => (
+                <th key={h} scope="col" className={`${th} whitespace-nowrap text-left`}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              // the chart's own trade (removed / changed) opens its review; a variant-only one is drawn on the chart
+              const chartTrade = variantOnly ? null : (r.was?.t ?? r.t);
+              const selected = chartTrade ? selectedTradeId === chartTrade.id : shownKey === r.key;
+              const open = () => {
+                if (chartTrade) onSelectTrade(chartTrade);
+                else if (onShowVariantTrade) {
+                  setShownKey(r.key);
+                  onShowVariantTrade(r.t);
+                }
+              };
+              const what = chartTrade ? 'Review' : 'Show on the chart';
+              return (
+              <tr
+                key={r.key}
+                className={`cursor-pointer border-t border-[#1e222d] hover:bg-[#1e222d] ${selected ? 'bg-[#1e222d]' : ''}`}
+                onMouseEnter={() => onFocusTrade(chartTrade ? chartTrade.id : null)}
+                onClick={open}
+              >
+                <td className={td}>
+                  <button
+                    type="button"
+                    aria-label={`${what} trade, ${r.t.dir}, ${when(times[r.t.entryIndex])}`}
+                    aria-pressed={selected}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      open();
+                    }}
+                    className={selected ? 'font-semibold text-[#7ea4ff]' : 'hover:underline'}
+                  >
+                    {when(times[r.t.entryIndex])}
+                  </button>
+                </td>
+                <td className={td} style={{ color: r.t.dir === 'long' ? UP : DOWN }}>
+                  {r.t.dir === 'long' ? 'Long' : 'Short'}
+                </td>
+                <td className={td}>{showWas && r.was ? `${OUTCOME_WORD[r.was.t.outcome]} → ${OUTCOME_WORD[r.t.outcome]}` : OUTCOME_WORD[r.t.outcome]}</td>
+                <td className={td}>
+                  {showWas && r.was ? (
+                    <>
+                      <span style={{ color: r.was.net != null ? tone(r.was.net) : MUTED }}>{r.was.net != null ? money(r.was.net) : '–'}</span>
+                      {' → '}
+                      <span style={{ color: r.net != null ? tone(r.net) : MUTED }}>{r.net != null ? money(r.net) : '–'}</span>
+                    </>
+                  ) : (
+                    <span style={{ color: r.net != null ? tone(r.net) : MUTED }}>{r.net != null ? money(r.net) : '–'}</span>
+                  )}
+                </td>
+                <td className={`${td} max-w-[420px] truncate text-[#b2b5be]`} title={r.t.location ?? ''}>
+                  {r.t.location ?? '–'}
+                </td>
+              </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : null;
+  return (
+    <div className="mt-2 border-t border-[#1e222d] pt-1.5 pb-2">
+      <p className="text-[12px] font-medium text-[#d1d4dc]">
+        Trades that change{' '}
+        <span className="font-normal" style={{ color: tone(total) }}>
+          {money(total)} net in all
+        </span>
+      </p>
+      {section('Added by the variant', groups.added, sum(groups.added), 'trades only the variant takes (click: drawn on the chart)', false, true)}
+      {section('Removed by the variant', groups.removed, -sum(groups.removed), 'trades only the chart takes (their net, taken away)')}
+      {section('Same trade, different result', groups.differ, diffSum, 'net change', true)}
+    </div>
+  );
+}
+
+const VARIANT_PRESETS_KEY = 'tv:arVariantPresets';
+const compareButton = 'rounded border border-[#363a45] px-2 py-1 text-[12px] text-[#d1d4dc] hover:bg-[#1e222d]';
+const presetInput = 'max-w-44 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[12px] text-[#d1d4dc]';
+
+type VariantPreset = { name: string; settings: Partial<ArStrategyCfg> };
+
+function readVariantPresets(): VariantPreset[] {
+  const stored = JSON.parse(localStorage.getItem(VARIANT_PRESETS_KEY) ?? '[]');
+  if (!Array.isArray(stored) || !stored.every((preset) =>
+    typeof preset?.name === 'string' && preset.settings && typeof preset.settings === 'object' && !Array.isArray(preset.settings),
+  )) {
+    throw new Error('Invalid saved presets');
+  }
+  return stored;
+}
+
+function VariantPresets({
+  settings,
+  onLoad,
+}: {
+  settings: ArStrategyCfg;
+  onLoad: (settings: Partial<ArStrategyCfg>) => void;
+}) {
+  const [presets, setPresets] = useState<VariantPreset[]>([]);
+  const [draft, setDraft] = useState<{ name: string; originalName?: string; updateSettings?: boolean } | null>(null);
+  const [message, setMessage] = useState('');
+  const [loadedName, setLoadedName] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      setPresets(readVariantPresets());
+    } catch {
+      setMessage('Saved presets could not be opened.');
+    }
+  }, []);
+
+  const persist = (next: VariantPreset[]) => {
+    localStorage.setItem(VARIANT_PRESETS_KEY, JSON.stringify(next));
+    setPresets(next);
+  };
+
+  const save = ({ name, originalName, updateSettings }: NonNullable<typeof draft>) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setMessage('Enter a preset name.');
+      return;
+    }
+    try {
+      const saved = readVariantPresets();
+      const original = saved.find((preset) => preset.name === originalName);
+      if (originalName !== undefined && !original) {
+        setPresets(saved);
+        setMessage('That preset is no longer available.');
+        return;
+      }
+      if (saved.some((preset) => preset !== original && preset.name.toLowerCase() === trimmedName.toLowerCase())) {
+        setMessage('That preset name is already in use.');
+        return;
+      }
+      const preset = { name: trimmedName, settings: original && !updateSettings ? original.settings : settings };
+      persist(original ? saved.map((item) => item === original ? preset : item) : [...saved, preset]);
+      if (!original || updateSettings || loadedName === original.name) setLoadedName(trimmedName);
+      setDraft(null);
+      setMessage(original ? `Updated “${trimmedName}”` : `Saved “${trimmedName}”`);
+    } catch {
+      setMessage('Preset could not be saved.');
+    }
+  };
+
+  const deletePreset = (name: string) => {
+    if (!window.confirm(`Delete preset “${name}”?`)) return;
+    try {
+      const saved = readVariantPresets();
+      const next = saved.filter((preset) => preset.name !== name);
+      if (next.length === saved.length) {
+        setPresets(saved);
+        setMessage('That preset is no longer available.');
+        return;
+      }
+      persist(next);
+      setMessage(`Deleted “${name}”`);
+    } catch {
+      setMessage('Preset could not be deleted.');
+    }
+  };
+
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  // The active preset: the one whose every saved setting equals the variant's now. The last one loaded wins a tie;
+  // a loaded preset the variant no longer matches shows as edited.
+  const matches = (preset: VariantPreset) => Object.entries(preset.settings).every(
+    ([key, value]) => JSON.stringify(settings[key as keyof ArStrategyCfg]) === JSON.stringify(value),
+  );
+  const loaded = presets.find((preset) => preset.name === loadedName);
+  const active = loaded && matches(loaded) ? loaded : presets.find(matches);
+  const edited = !active && loaded ? loaded : undefined;
+  useEffect(() => {
+    const closeOutside = (e: MouseEvent) => {
+      const menu = menuRef.current;
+      if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
+    };
+    document.addEventListener('mousedown', closeOutside);
+    return () => document.removeEventListener('mousedown', closeOutside);
+  }, []);
+  return (
+    <details ref={menuRef} className="relative" onToggle={() => setDraft(null)}>
+      <summary
+        className={`${compareButton} flex cursor-pointer list-none select-none items-center gap-1`}
+        title={active ? `The variant matches preset “${active.name}”` : edited ? `Loaded “${edited.name}”, then changed` : undefined}
+      >
+        <span className="text-[#787b86]">Preset:</span>
+        {active ? (
+          <span className="max-w-40 truncate font-medium text-white">{active.name}</span>
+        ) : edited ? (
+          <span className="max-w-40 truncate text-white">{edited.name} <span className="text-[#f7a600]">· edited</span></span>
+        ) : (
+          <span className="text-[#b2b5be]">{presets.length ? 'none' : 'none saved'}</span>
+        )}
+        <span aria-hidden>▾</span>
+      </summary>
+      <div className="absolute left-0 top-full z-30 mt-1 w-[300px] rounded border border-[#363a45] bg-[#1e222d] p-2 text-[12px] text-[#d1d4dc] shadow-lg">
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save({ name: draft?.name ?? '' });
+          }}
+        >
+          <input
+            aria-label="Preset name"
+            placeholder="Save current variant as…"
+            className={`${presetInput} max-w-none flex-1`}
+            value={draft?.originalName === undefined ? draft?.name ?? '' : ''}
+            onChange={(e) => {
+              setDraft({ name: e.target.value });
+              setMessage('');
+            }}
+          />
+          <button type="submit" className={compareButton}>Save</button>
+        </form>
+        {presets.length > 0 && (
+          <ul className="mt-2 max-h-56 overflow-auto border-t border-[#2a2e39] pt-1">
+            {presets.map((preset) => (
+              <li
+                key={preset.name}
+                className={`group flex items-center gap-1 rounded px-1 hover:bg-[#2a2e39] ${preset === active ? 'bg-[#2962ff]/15' : ''}`}
+              >
+                <span aria-hidden className="w-3 shrink-0 text-[#2962ff]">{preset === active ? '✓' : ''}</span>
+                <button
+                  type="button"
+                  aria-current={preset === active ? 'true' : undefined}
+                  className={`flex-1 truncate py-1 text-left ${preset === active ? 'font-medium text-white' : ''}`}
+                  title={preset === active ? 'Active: the variant matches this preset' : 'Load this preset into the variant'}
+                  onClick={() => {
+                    onLoad(preset.settings);
+                    setLoadedName(preset.name);
+                    setMessage(`Loaded “${preset.name}”`);
+                    if (menuRef.current) menuRef.current.open = false;
+                  }}
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  className="px-1 text-[11px] text-[#787b86] hover:text-[#d1d4dc]"
+                  title="Overwrite with the current variant settings"
+                  onClick={() => save({ name: preset.name, originalName: preset.name, updateSettings: true })}
+                >
+                  Update
+                </button>
+                <button
+                  type="button"
+                  className="px-1 text-[11px] text-[#787b86] hover:text-[#f23645]"
+                  onClick={() => deletePreset(preset.name)}
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {message && <p role="status" className="mt-1.5 break-all text-[11px] text-[#b2b5be]">{message}</p>}
+      </div>
+    </details>
+  );
+}
+
+/** The settings the variant changes, as "name: before → after" chips. */
+function ChangeChips({ items }: { items: string[] }) {
+  if (!items.length) {
+    return <p className="mb-2 text-[12px] text-[#787b86]">The variant matches the chart settings. Open Variant settings to change one.</p>;
+  }
+  return (
+    <ul aria-label="Variant changes" className="mb-2 flex flex-wrap gap-1.5">
+      {items.map((item) => (
+        <li key={item} className="rounded bg-[#1e222d] px-2 py-0.5 text-[11px] text-[#b2b5be]">{item}</li>
+      ))}
+    </ul>
+  );
+}
+
 function Compare({
   a,
   b,
   aTrades,
   bTrades,
+  aResults,
+  bResults,
+  times,
+  selectedTradeId,
+  onSelectTrade,
+  onFocusTrade,
+  onShowVariantTrade,
   changed,
   money,
+  chartSettings,
+  variantSettings,
+  timeZone,
+  onLoadPreset,
   editor,
   onReset,
   onUse,
+  recorded,
+  onShowRecordedTrade,
 }: {
   a: TesterStats;
   b: TesterStats;
   aTrades: ArTrade[];
   bTrades: ArTrade[];
+  aResults: TradeResult<ArTrade>[];
+  bResults: TradeResult<ArTrade>[];
+  times: number[];
+  selectedTradeId?: number;
+  onSelectTrade: (trade: ArTrade) => void;
+  onFocusTrade: (id: number | null) => void;
+  onShowVariantTrade?: (trade: ArTrade) => void;
   changed: string[];
   money: Money;
+  chartSettings: Partial<ArStrategyCfg> | undefined;
+  variantSettings: ArStrategyCfg;
+  timeZone: string;
+  onLoadPreset: (settings: Partial<ArStrategyCfg>) => void;
   editor: React.ReactNode;
   onReset: () => void;
   onUse: () => void;
+  recorded: RecordedFutures;
+  onShowRecordedTrade?: (focus: TradeFocus) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const { backtest, start, close } = recorded;
+  const running = !!backtest && !backtest.comparisons && !backtest.error;
+  const runFutures = (refresh = false) => {
+    const nse = arMarket(timeZone).key === 'nse';
+    const settings = (cfg: Partial<ArStrategyCfg> | undefined): Partial<ArStrategyCfg> => ({
+      ...(nse ? dropGamma(cfg) : sharedPart(cfg)),
+      footprint: 'ticks',
+    });
+    const a = settings(chartSettings);
+    const b = settings(variantSettings);
+    void start(a, b, changes(arStrategyDefaults('Asia/Kolkata'), a, b), JSON.stringify(variantSettings), refresh);
+  };
+  const variantKey = JSON.stringify(variantSettings);
+  const stale = !!backtest && !backtest.error && backtest.settingsKey !== variantKey;
+  // "Recorded futures" stays chosen across a page refresh (`tv:testerRecorded`): its results are not stored (they are
+  // large and the recordings grow), so the run starts again when Compare opens.
+  const showFutures = () => {
+    save('tv:testerRecorded', true);
+    runFutures(true);
+  };
+  const showChart = () => {
+    save('tv:testerRecorded', false);
+    close();
+  };
+  useEffect(() => {
+    if (!backtest && load<boolean>('tv:testerRecorded', false)) runFutures(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when Compare opens
+  }, []);
+  // Live update: while the recorded-futures view is open, a settings change re-runs it once edits pause.
+  const rerun = useRef(runFutures);
+  rerun.current = runFutures;
+  useEffect(() => {
+    if (!stale) return;
+    const timer = window.setTimeout(() => rerun.current(), 300);
+    return () => window.clearTimeout(timer);
+  }, [stale, variantKey]);
   const overlap = useMemo(() => tradeOverlap(aTrades, bTrades), [aTrades, bTrades]);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   const r = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}R`;
@@ -944,40 +1448,69 @@ function Compare({
     ['Net without the best 3', (s) => s.netWithoutTop3, (x) => money(x), true],
   ];
   const rows = showDetails ? [...headline, ...details] : headline;
-  const secondaryButton = 'rounded border border-[#363a45] px-2 py-1 text-[12px] text-[#d1d4dc] hover:bg-[#1e222d]';
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#1e222d] px-3 py-1.5">
+        <div role="group" aria-label="Compare on" className="flex overflow-hidden rounded border border-[#363a45] text-[12px]">
+          {([['chart', 'This chart'], ['futures', 'Recorded futures']] as const).map(([key, text]) => {
+            const on = key === 'futures' ? !!backtest : !backtest;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => (key === 'futures' ? (backtest ? undefined : showFutures()) : showChart())}
+                className={`px-2.5 py-1 ${on ? 'bg-[#2a2e39] text-[#d1d4dc]' : 'text-[#787b86] hover:text-[#d1d4dc]'}`}
+              >
+                {text}
+              </button>
+            );
+          })}
+        </div>
+        {running && (
+          <button type="button" onClick={close} className="text-[12px] text-[#787b86] hover:text-[#d1d4dc]">
+            Cancel
+          </button>
+        )}
+        {backtest && !running && !stale && (
+          <button type="button" onClick={() => runFutures(true)} className="text-[12px] text-[#7ea4ff] hover:underline"
+            title="Results update by themselves when you change a variant setting">
+            Run again
+          </button>
+        )}
+        <span className="mx-1 h-4 w-px bg-[#2a2e39]" aria-hidden />
         <button
           type="button"
           aria-expanded={editing}
           aria-controls="tester-variant-settings"
           onClick={() => setEditing(!editing)}
-          className={secondaryButton}
+          className={`${compareButton} ${editing ? 'bg-[#2a2e39]' : ''}`}
         >
-          {editing ? 'Hide settings' : 'Edit variant settings'}
+          Variant settings
         </button>
-        {changed.length > 0 && (
-          <>
-            <button type="button" onClick={onReset} className={secondaryButton}>
-              Reset variant
-            </button>
-            <button
-              type="button"
-              onClick={onUse}
-              className="rounded bg-[#2962ff] px-2 py-1 text-[12px] font-medium text-white hover:bg-[#1e53e5]"
-            >
-              Use variant on chart
-            </button>
-          </>
-        )}
+        <VariantPresets settings={variantSettings} onLoad={onLoadPreset} />
+        <div className="ml-auto flex items-center gap-2">
+          {changed.length > 0 && (
+            <>
+              <button type="button" onClick={onReset} className="text-[12px] text-[#787b86] hover:text-[#d1d4dc]">
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={onUse}
+                className="rounded bg-[#2962ff] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[#1e53e5]"
+              >
+                Use variant on chart
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col tv-scroll overflow-auto lg:flex-row lg:overflow-hidden">
         <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 tv-scroll lg:overflow-auto">
-          <p className="mb-1 text-[12px] text-[#b2b5be]">
-            {changed.length > 0 ? changed.join(' · ') : 'The variant matches the chart settings.'}
-          </p>
-          <div className="tv-scroll overflow-x-auto">
+          <ChangeChips items={backtest ? backtest.settings : changed} />
+          {backtest ? <RecordedFuturesBacktest recorded={recorded} onShowTrade={onShowRecordedTrade} /> : <>
+          <div className="tv-scroll max-w-[720px] overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr>
@@ -1034,6 +1567,21 @@ function Compare({
               </p>
             </div>
           )}
+          {changed.length > 0 && (
+            <TradeDelta
+              aTrades={aTrades}
+              bTrades={bTrades}
+              aResults={aResults}
+              bResults={bResults}
+              times={times}
+              money={money}
+              selectedTradeId={selectedTradeId}
+              onSelectTrade={onSelectTrade}
+              onFocusTrade={onFocusTrade}
+              onShowVariantTrade={onShowVariantTrade}
+            />
+          )}
+          </>}
         </div>
         <div
           id="tester-variant-settings"

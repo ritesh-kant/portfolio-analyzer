@@ -823,3 +823,159 @@ stack version, the rest of the checklist is the binding filter on these days. Re
   unchanged.
 - **Still differs between chart and trader (pre-existing, footprints too):** on a day the Mac recorder captured, the
   chart reads the recorder's ticks and the trader its own feed's.
+
+## Previous-session levels as locations (built 2026-12-08, off by default, not adopted)
+
+Source: the channel notes above (`[L]` items 3 and 5): the previous day's high/low and the prior session's POC and value
+area, marked before the open. `sessionLevels: 'on'` (chart: Location → "Previous session's high, low and value area")
+makes **PDH, PDL, pVAH, pPOC and pVAL** zones of their own, handled exactly like a gamma level:
+- The band is `gammaBand` (0.5) × ATR either side. Ours.
+- The side price is on decides the idea: above the level = long if sellers fail there.
+- A close through the band cancels it.
+- Confirmation, stop and entry are unchanged.
+- The target is the next of these levels past the entry, else today's high/low so far. Ours.
+- The previous session's value area is 70 % over `valueRows` rows of its 5 m candles, all finished before today (no look-ahead).
+- Trades now carry a `location` text, e.g. "session level PDH 64099.00 (previous session)".
+
+**Replay, every recorded live session (59 sessions, 30 Nov–8 Dec, ticks, the live settings), off vs on:**
+
+| | Trades | R | Gross ₹ | Net ₹ (after charges) | Median net ₹ | Winners |
+|---|---|---|---|---|---|---|
+| Off (live) | 11 | +5.00 | +4,382 | −3,588 | −437 | 3 |
+| On | 23 | +17.62 | +14,233 | −753 | −376 | 9 |
+
+The headline improvement is not the new levels' own result:
+- **The 16 trades taken at a session level:** net −₹1,824, median −₹408, 6/16 winners.
+  - One BANKNIFTY PDH long (+7.48R, +₹4,097) carries the total. Drop it: −₹5,921. Drop the top two: −₹8,848.
+  - By level: PDH 5 trades −₹3,002; PDL 3 −₹740; pPOC 4 +₹1,311; pVAL 4 +₹607; pVAH none.
+  - 14 of the 16 come after 11:00, outside his first ~1.5 hours.
+- **Two losing trades disappeared** (NIFTY 1 Dec 09:35 C1 long −₹2,639; RELIANCE 1 Dec 13:55 week-range long −₹437).
+  - A session level price had reached became the location first, so those setups never armed.
+  - That is displacement, not a filter. As BT37 found, a level type that changes which zone is active cannot be judged as a filter on the old trades.
+
+Not adopted: 7 days, one outlier, and the new trades lose at the median. Re-test as recorded days accumulate. A
+morning-only variant (his window) is the obvious next arm.
+
+**Validation, 2026-12-09.** Re-checked on NIFTY futures, 30 Sep – 9 Dec, at 15m and 5m, against levels recomputed
+independently from the bars:
+
+- PDH and PDL were correct, and so was the zone of 0.5 × ATR either side.
+- The target was always the nearest other previous-session level past the entry (else today's high or low).
+- The stop was always on the right side. There were 0 problems across 11 session-level trades.
+- The chart reproduces the 23 Nov 11:15 trade exactly: pVAL 25660, entry 25740, stop 25632.39, target 25922.50.
+
+One defect was fixed. pVAH, pPOC and pVAL were built from the chart's own candles. A 15m candle's volume was spread
+evenly over its range, so the value area:
+
+- moved with the timeframe (20 Nov pPOC: 25922.5 on 15m, 25937.5 on 5m);
+- missed the 1-minute profile by a median of 7.5 points, at worst 190 (19 Nov pVAL: 25266 on 15m, 25456 on 1m).
+
+They now come from the 1-minute candles when those cover the session (`profileOver`, as the chart's own profiles
+do), through the new `fineBars` option of `runArStrategy`. The AR trader does not pass `fineBars` yet. It never
+enables `sessionLevels` anyway: the control doc's shared settings hold only `minVolume`.
+
+Special sessions, fixed the same day (operator's call). A session shorter than 3 hours (`MIN_LEVEL_SESSION_SECS`,
+our number) no longer gives the previous-session levels; the last full session before it does. Before the fix, Monday
+9 Nov read its levels from the 75-minute Diwali Muhurat session (8 Nov 14:20–15:35). It now reads Friday 6 Nov's, and
+gets one new 5m trade (pVAH 25010.88 → target Friday's PDH 25192.8). A partial first day of loaded data is skipped the
+same way. Re-checked: 0 problems on 15m (5 trades) and 5m (15 trades).
+
+## Whole-model calculation audit (2026-12-09)
+
+**Method.** Each step was recomputed independently, without the engine's helpers, from NIFTY futures bars (30 Sep – 9 Dec;
+15m, 5m and 1m) and compared with `runArStrategy`. Runs used the chart's config and the defaults, with gamma
+snapshots and the front-month volume cut-off.
+
+**Correct, matching exactly:**
+- **Environment.** The 1h and 4h candles are anchored 09:15 / 13:15, as TradingView does, and use closed candles
+  only. The 4h structure, the choppy-hour rule and relative volume matched on all 1,228 15m candles; 0 mismatches.
+- **Location.**
+  - ATR is Wilder's (the TradingView method), with 0 differences.
+  - Swing pivots and their confirmation candles match (127 on 15m, 344 on 5m).
+  - The 0.705 / 0.886 zone edges match, as do the week range, touch (by wick) and cancellation (by close past
+    0.886).
+  - Gamma bands are 0.5 × ATR. Previous-session levels were validated separately (section above).
+- **Footprint.** Estimated footprints keep every 1-minute bar's volume, and each candle's total equals its volume.
+  Delta, the `range` and `tree` sums, LVN, stops and `flipShare` match on all 33 trades. Shorts mirror longs.
+- **Trade mechanics.** On 33 closed trades the entry, gap fills, stop before target on the same candle, runner,
+  breakeven (0.9R, charges + 0.5R) and flat time all matched an independent simulator: exit candle, price and outcome.
+- **Charges.** The rates are statutory for NSE futures from 1 Apr 2026: STT 0.05% on the sell side, exchange
+  0.00183%, SEBI ₹10 per crore, stamp duty 0.002% on the buy side, GST 18%. ₹ per trade matched to the rupee.
+
+**Fixed (2026-12-09):**
+1. **`flowRule: 'range'` treated an equal low as a new low.** On 23 Nov 5m, 11:00 and 11:05 both made 25640.00, and
+   the 11:05 recovery candle counted as selling. It is now strict, as in `stepLeg` and the tree rule. Test added.
+2. **A touched zone stayed "reached" forever.** Once touched, a Fib leg never ended when price ran past its end, and
+   a touched leg that was not the location never aged.
+   - Example: a swing zone touched on 7 Dec became the location on 8 Dec, 316 points above it.
+   - Now a touched Fib leg ends ('extended') when price passes the leg's end.
+   - A touched leg that isn't the location expires after `confirmWithin` candles. A week range re-arms instead.
+   - A target already behind the entry is refused; `rr` used `Math.abs`, so it could not catch it.
+3. **The touch was backdated before the swing was confirmed** (operator's call, same day). On 15 of 126 legs on 15m
+   (47 of 343 on 5m) the zone was reached before the swing counted, so the order-flow tally started at candles before
+   the leg could be drawn. A swing or week-range leg now carries `knownAt`, its end swing's confirmation candle. A
+   touch counts only from there; "ran past its end" and the 0.886 cancel still replay from the swing's end.
+   - Example: 23 Nov 5m, swing 25712.5 → 25848.3, confirmed 10:10. The touch is now 10:10 (was 10:00) and the selling
+     tally is 10:10 only (was 10:00–10:10). It still confirms at 10:15 with the same entry and stop.
+   - Effect: 0 trades changed in any of the 8 runs (15m and 5m × chart config, no session levels, defaults,
+     defaults + range).
+4. **The tree rule read around gaps in the recorded ticks** (operator's call, same day). Under `footprint: 'ticks'` a
+   candle at the level with no recorded ticks was skipped, and the failed aggression was picked from the others.
+   `failedAggression` now refuses when any candle at the level is unread, reporting how many ("no recorded-tick
+   footprint for 2 of the candles at the level"), as `range` already did. Test added.
+   - Example: ticks only on 18 Nov 13:00 and 13:15. It used to confirm; it is now refused.
+   - Effect: 0 trades changed in the 8 runs, and the trader's replay-check for 30 Nov – 9 Dec is unchanged.
+   - Matters live: a gap in the feed (e.g. 30 Nov until 10:05) can no longer feed a half-read confirmation.
+5. **The "recorded ticks" label checked only two candles** (same day). `range` now says recorded ticks only when
+   every candle it summed (touch → confirming candle) had them. `tree` does so only when every candle at the level
+   since the touch, plus the flip candle, had them. `flow.source` follows the label.
+   - The older rules and the continuation entry read exactly the two candles they check, so they are unchanged.
+   - Test added; it fails on the old check. Label only: 0 trades changed, replay-check unchanged.
+6. **The confirmation window crossed the session break** (same day). A zone touched at 15:15 on 8 Dec "confirmed" at
+   09:30 on 9 Dec, off the 09:15 candle; its range read summed delta across the overnight gap. Now a session's first
+   candle ends the window of any zone touched in the previous session, as a window that ran out does.
+   - A week range re-arms and can be touched again today.
+   - A swing zone retires; the skip says "the session ended before a confirmation".
+   - Found with it: gamma and previous-session level zones belong to their own session, but a touched one stayed
+     the location into the next day. 25 Nov's POC (the pPOC for 26 Nov) was still the location on 27 Nov, and
+     summed delta from 14:30 the day before. Such zones now end at the break, touched or not.
+   - The first candle of the session then chooses afresh, so today's zones are read from 09:15.
+   - Effect:
+     - With gamma and the volume cut-off (the chart's runs): 0 trades changed.
+     - Without them: the cross-session trade (8 Dec 15:15 → 9 Dec 09:30, 26117.5) is gone in the defaults runs.
+     - No run now confirms a touch from an earlier session.
+     - Test added; it fails without the fix. Trader replay-check unchanged.
+- **Bars after 15:30: not a bug, left as they are** (checked 2026-12-09). They are real trading, not junk.
+  - The NIFTY future traded to 15:40 on every day from 30 Sep to 4 Dec (last 1m bar 15:39), and to 15:45 from 7 Dec
+    (last bar 15:44).
+  - The bars have real ranges and volume, about 2% of the day's volume (median).
+  - The cash market has no such tail: large stocks stop at 15:14 apart from the flat closing print (`cvd.ts`).
+  - The engine anchors its 1h and 4h candles at 09:15 (1h: 09:15 … 15:15; 4h: 09:15 and 13:15), as TradingView does.
+    So the last minutes belong in the 15:15 1h and 13:15 4h candles. Dropping them would make the candles wrong.
+  - The real gap is in recording. The live trader stops at 15:31 (`CLOSE_MIN` 15:30 in `ar-trader/calendar.ts`; 9 Dec's
+    last stored tick is 15:31:00), and so does the Mac recorder (`RECORD_UNTIL` in `tick-recorder.ts`). The last
+    10–15 minutes have no recorded ticks, so their footprints are estimated (or missing with ticks only).
+  - That does not reach a decision: entries stop and positions flatten at 15:15. The next day's history comes from
+    Upstox REST, which has the full tail, on the chart and in the trader alike.
+  - **Fixed 2026-12-10 (operator: "record to 15:45"):**
+    - The trader's `CLOSE_MIN` is now 15:45, so it exits at 15:46. Its reconnect-on-silence check stops at 15:40
+      (`QUIET_FROM_MIN`), the earliest close seen.
+    - The Mac recorder's `RECORD_UNTIL` is now 15:45. The chip still calls a silent recorder "stalled" only before
+      the cash close at 15:30.
+    - The deploy smoke test now waits until 15:50.
+    - A replay of 9 Dec now stores 390 minutes to the 15:44 candle (was 376, to 15:30).
+    - Replay-check is unchanged.
+7. **Replay leaked future minutes into the forming candle's footprint.** Display only: `formingLast` blocked
+   confirming on that candle.
+
+Effect on trades: 15m chart config lost the 18 Nov 13:15 week-range long (+₹1,304). It had counted selling from a
+touch 3 hours old; re-touched at 12:30, it confirmed at 13:30 into a choppy hour. 5m gained two trades (12-01
+10:10 pPOC −₹2,881 for the chart config; 11-18 11:05 +₹306 for defaults). The live trader's replay-check for
+1–9 Dec is unchanged.
+
+**Open design questions (not changed):**
+- **The week-range trend label** comes from the current week range, not from the (sticky) older one being judged.
+  Display only so far.
+- **Pre-existing, not from these fixes:** replay-check 30 Nov and 1 Dec differ from the live bookings. 30 Nov is
+  the live feed's frame loss until 10:05. On 1 Dec the live booking differs from the replay. Breakeven moved one candle
+  later in replay, then trailed. Committed HEAD shows the same difference.

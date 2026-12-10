@@ -30,6 +30,12 @@ export function previousTradingDay(day: string): string {
   return day;
 }
 
-/** Session clock, minutes after IST midnight. */
+/**
+ * Session clock, minutes after IST midnight. F&O trades past the cash market's 15:30: the NIFTY future's last 1-minute
+ * candle was 15:39 every day 30 Sep–4 Dec 2026 and 15:44 from 7 Dec. The trader runs (and records ticks) to the later
+ * close; nothing trades then (the strategy flattens at 15:15), the minutes are recorded for the chart's footprints.
+ */
 export const OPEN_MIN = 9 * 60 + 15;
-export const CLOSE_MIN = 15 * 60 + 30;
+export const CLOSE_MIN = 15 * 60 + 45;
+/** The earliest F&O close seen (15:40): after it a silent feed may just be the market closed, so no reconnect. */
+export const QUIET_FROM_MIN = 15 * 60 + 40;

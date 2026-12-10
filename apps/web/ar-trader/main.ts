@@ -5,7 +5,7 @@ import { nseLevels } from '../lib/tv/gex-nse.ts';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { futureBySymbol } from '../lib/broker/upstox-instruments.ts';
-import { CLOSE_MIN, OPEN_MIN, isNseTradingDay, previousTradingDay } from './calendar.ts';
+import { CLOSE_MIN, OPEN_MIN, QUIET_FROM_MIN, isNseTradingDay, previousTradingDay } from './calendar.ts';
 import { type Contract, istDay, istMinute, marketOf, sessionOpen } from './core.ts';
 import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
 import { UpstoxFeed } from './feed.ts';
@@ -20,7 +20,7 @@ import { Trader } from './trader.ts';
  * (`--symbols`), one book per future, all on ONE Upstox feed connection (Upstox allows two; the Mac recorder has the
  * other). The switch and the AR settings on the chart apply to every future.
  *
- *   live (default)   the whole NSE session; exits after 15:30 IST (or on a holiday)
+ *   live (default)   the whole NSE F&O session; exits after 15:45 IST (or on a holiday)
  *   --replay DAY     a past session of the CURRENT front-month contract, replayed through the same code on a virtual
  *                    clock, from that day's 1-minute candles (4 price updates per minute, no ticks: every footprint is
  *                    the 1-minute estimate, as the chart shows a day nobody recorded), or, with --ticks FILE, a
@@ -242,7 +242,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
       const seg = all[0]!.segments.NSE_FO ?? '';
       if (seg !== 'NORMAL_OPEN') stop = { code: 0, status: 'holiday', detail: `no trade by 09:25 and NSE_FO is ${seg || 'unknown'}: market closed today` };
     }
-    if (!stop && minute >= OPEN_MIN && minute < CLOSE_MIN && feed.status === 'open' && feed.lastMessageMs && now - feed.lastMessageMs > 60_000) {
+    if (!stop && minute >= OPEN_MIN && minute < QUIET_FROM_MIN && feed.status === 'open' && feed.lastMessageMs && now - feed.lastMessageMs > 60_000) {
       feed.reconnect('no message for 60 s');
     }
     await sleep(500);

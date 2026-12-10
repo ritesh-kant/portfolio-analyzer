@@ -35,7 +35,7 @@ CPU (one strategy round is expected to take ~130 ms over twelve, every 1.5 s) sh
 | Each 5-minute close (+3 s for the last minute's final candle) | The same run with that candle complete. Only now can a new trade be **confirmed**, because confirmation is on the candle close only. |
 | Every 15 min (09:05–15:30) | A NIFTY gamma snapshot from the option chain, with the chart's Gamma Levels code (every expiry within 45 days), saved to `ar_auto_gamma` and used by the strategy from the next candle that closes after it. |
 | Every 4 s / 60 s | Heartbeat to Mongo / session snapshot to Mongo (and a gzipped local copy). |
-| 15:31 IST | Final run, save, exit. The strategy itself flattens at its `flatAt` (the candle closing at 15:15). |
+| 15:46 IST | Final run, save, exit. F&O trades to 15:40–15:45 (after the cash close), so the last minutes' ticks are recorded for the chart; the strategy itself flattens at its `flatAt` (the candle closing at 15:15). |
 
 The strategy's inputs are built **exactly as the chart builds them** for `NIFTY1!.NFO` on 5 minutes:
 - **Footprints.** Recorded ticks are used where they cover the whole candle, and the estimate from 1-minute candles is used elsewhere.
@@ -139,7 +139,7 @@ setting is ignored) and replays that use the chart's settings. The task definiti
 **Updates deploy from GitHub** (since 2026-12-03): a push to `main` that touches `apps/web/ar-trader/**`,
 `apps/web/lib/tv/**` or `lib/broker/upstox-instruments.ts` runs the `deploy-ar-trader` job in
 `.github/workflows/deploy.yml`. It builds the image, runs the trader tests inside it, pushes `:<sha>` and `:latest`, then
-smoke-tests one task run, but only when no trader task is running and it is after 15:35 IST on a weekday (or a weekend),
+smoke-tests one task run, but only when no trader task is running and it is after 15:50 IST on a weekday (or a weekend),
 so a test run never trades beside the real session. Otherwise the next 09:05 start is the test. A task already running
 keeps its old image until it restarts. The stack itself (`infrastructure/ecs-ar-trader.yml`) is still deployed by hand
 (step 2). The manual steps below still work.

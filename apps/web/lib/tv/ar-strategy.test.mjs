@@ -122,8 +122,9 @@ test('checklist times are written on the chart\'s clock (displayTimeZone); the r
   const bars = segments(50, UP);
   const ny = run(bars, { entry: 'close' });
   const ist = runAr(bars, { timeZone: TZ, displayTimeZone: 'Asia/Kolkata', chartSecs: H, cfg: { ...ALL_DAY, entry: 'close' } });
-  // same trades: the clock only changes what is written (warnings quote the checklist, so leave them out)
-  const strip = (ts) => ts.map(({ warnings, ...t }) => t);
+  // same trades: the clock only changes what is written (warnings quote the checklist and the location names its
+  // swing's times, so leave them out)
+  const strip = (ts) => ts.map(({ warnings, location, ...t }) => t);
   assert.deepEqual(strip(ist.trades), strip(ny.trades));
   const i = ny.trades[0].confirmIndex;
   const at = (r) => r.reads[i].checks.confirmation.text.match(/flipped [+−][\d,]+ at (\d\d):(\d\d)/);
@@ -1374,4 +1375,52 @@ test('continuation with contWithin 2: when the nearest stack candle\'s retest fa
   const one = go({ contWithin: 1 });
   assert.equal(one.trades.length, 0);
   assert.match(one.reads[W + 42].checks.confirmation.text, /140\.00–143\.00.*pull-back traded through it/);
+});
+
+test("flowRule 'range': an equal low is the low holding, not a new low (double bottom)", () => {
+  // the pull-back's last red candle reaches 110 and the next candle opens there and closes up: its low equals the
+  // low. That green candle is the shift, so it confirms at once; it must not count as more selling at a "new" low
+  // (2026-12-09: NIFTY 5m 23 Nov, 11:00 and 11:05 both 25640.00).
+  const bars = segments(50, UP);
+  const low = W + 39;
+  assert.equal(bars[low + 1].low, bars[low].low, 'the scenario has a double bottom');
+  const { trades, reads } = run(bars, { entry: 'close', flowRule: 'range' });
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].confirmIndex, low + 1);
+  assert.match(reads[low + 1].checks.confirmation.text, /held the low 110\.00, then .* delta \+/);
+});
+
+test('"recorded ticks" only when every candle the read summed had recorded ticks (estimates on, mixed stretch)', () => {
+  // the pull-back touches the zone (115.4) at 111.6, falls two more candles to 108, then turns: the read sums three
+  // candles of selling (touch, middle, low) before the confirming one
+  const bars = segments(50, [[120, 10], [80, 10], [200, 10], [112, 10], [108, 2], [205, 5]]);
+  const cfg = { ...ALL_DAY, entry: 'close', flowRule: 'range', footprint: 'estimates' };
+  const all = runAr(bars, { timeZone: TZ, chartSecs: H, cfg });
+  assert.equal(all.trades.length, 1);
+  const t = all.trades[0];
+  const mid = t.touchIndex + 1;
+  assert.ok(mid < t.flow.absorbIndex && t.flow.absorbIndex < t.confirmIndex, JSON.stringify([t.touchIndex, t.flow.absorbIndex, t.confirmIndex]));
+  assert.equal(t.flow.source, 'ticks');
+  assert.match(all.reads[t.confirmIndex].checks.confirmation.text, /\(recorded ticks\)$/);
+  // only the middle candle estimated (touch, low and confirming candles recorded): not "recorded ticks" any more
+  const fps = colourFootprints(bars).map((f, k) => (k === mid ? { ...f, source: undefined } : f));
+  const mixed = runAr(bars, { timeZone: TZ, chartSecs: H, footprints: fps, cfg });
+  assert.equal(mixed.trades.length, 1);
+  assert.equal(mixed.trades[0].flow.source, 'estimated');
+  assert.match(mixed.reads[t.confirmIndex].checks.confirmation.text, /\(estimated footprint\)$/);
+});
+
+test('the confirmation window ends with the session: a touch on the last candle does not confirm after the gap', () => {
+  const bars = segments(50, UP);
+  const base = run(bars, { entry: 'close' });
+  assert.equal(base.trades.length, 1);
+  const t = base.trades[0];
+  // the same candles, but a 16-hour break right after the touch: the touch is the session's last candle
+  const gapped = bars.map((b, k) => (k > t.touchIndex ? { ...b, time: b.time + 16 * H } : b));
+  const r = run(gapped, { entry: 'close' });
+  assert.ok(!r.trades.some((x) => x.touchIndex <= t.touchIndex), JSON.stringify(r.trades.map((x) => [x.touchIndex, x.confirmIndex])));
+  assert.ok(
+    r.skips.some((x) => x.index === t.touchIndex && x.step === 'confirmation' && /the session ended before a confirmation/.test(x.reason)),
+    JSON.stringify(r.skips),
+  );
 });

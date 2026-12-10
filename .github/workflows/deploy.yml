@@ -483,9 +483,10 @@ jobs:
             echo "::notice::Smoke test skipped: a trader task is running; it picks up the new image at its next start."
             exit 0
           fi
-          # Before 15:35 IST on a weekday a started task would trade the session beside the scheduled one.
+          # Before 15:50 IST on a weekday a started task would trade the session beside the scheduled one (the
+          # trader runs to 15:46: F&O trades to 15:45).
           # Weekends and holidays exit at once ("not an NSE trading day"); after the close it exits "session over".
-          if [[ "$DOW" -le 5 && "$((10#$HHMM))" -lt 1535 ]]; then
+          if [[ "$DOW" -le 5 && "$((10#$HHMM))" -lt 1550 ]]; then
             echo "::notice::Smoke test skipped: ${HHMM} IST on a weekday is before the close; the 09:05 run is the test."
             exit 0
           fi

@@ -118,4 +118,9 @@ test("failedAggression: the 26 Nov NIFTY sequence — heavy selling at 13:55 fai
   assert.equal(failedAggression(lower, fps, 0, 3, 'long', 25910.69).agg, null);
   // no footprint at the level → noData
   assert.equal(failedAggression(bars, [null, null, null, null], 0, 3, 'long', 25910.69).noData, true);
+  // one candle at the level unread (a gap in the recorded ticks): refused, not read from the others (2026-12-09)
+  const gap = failedAggression(bars, [fps[0], null, fps[2], fps[3]], 0, 3, 'long', 25910.69);
+  assert.equal(gap.noData, true);
+  assert.equal(gap.missing, 1);
+  assert.equal(gap.agg, null);
 });

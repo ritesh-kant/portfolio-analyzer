@@ -137,6 +137,17 @@ const histFps = new WeakMap<Bar[], { step: number; open: number; n: number; fps:
  * order flow, so they lose the 'ticks' mark and can never confirm a trade (only recorded ticks do).
  */
 export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, syntheticTicks = false): Run {
+  const { run, ...inputs } = prepareRun(data, nowS, { syntheticTicks });
+  return { ...inputs, result: run(cfg) };
+}
+
+/** Prepare the same candle and footprint inputs once when comparing multiple settings on a session. */
+export function prepareRun(
+  data: SessionData,
+  nowS: number,
+  /** `stackRatio`: the stacked-imbalance ratio (3 live; other values only for tests). */
+  { syntheticTicks = false, recordedOnly = false, stackRatio = 3 } = {},
+) {
   const open = sessionOpen(data.day);
   const minutes = data.minutes.filter((m) => m.time >= open && m.time <= nowS).sort((a, b) => a.time - b.time);
   const before5 = data.bars5.filter((b) => b.time < open);
@@ -144,17 +155,12 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
   const bars = [...before5, ...today5];
   const last = bars[bars.length - 1];
   const formingLast = !!last && last.time + CANDLE_SECS > nowS;
-  // each candle's estimate reads only its own minutes, so the history's (final) are built once per session
-  let hist = histFps.get(data.bars1);
-  if (!hist || hist.step !== data.step || hist.open !== open || hist.n !== before5.length) {
-    hist = { step: data.step, open, n: before5.length, fps: buildFootprints(before5, data.bars1.filter((b) => b.time < open), CANDLE_SECS, data.step, false) };
-    histFps.set(data.bars1, hist);
-  }
-  const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
   const cut = (nowS + 1) * 1000;
   const ticks = data.ticks.filter((k) => k.t < cut);
   const series = ticks.length ? volumeSteps(ticks) : null;
-  const built = series ? buildTickFootprints(bars, series, CANDLE_SECS, data.step) : [];
+  const built = series
+    ? buildTickFootprints(bars, series, CANDLE_SECS, data.step, !recordedOnly)
+    : bars.map(() => null);
   const tickFps = syntheticTicks
     ? built.map((f) => {
         if (!f) return null;
@@ -163,16 +169,26 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
         return copy as typeof f;
       })
     : built;
-  const footprints = mergeFootprints(estimated, tickFps);
+  let footprints: (FootprintCandle | null)[] = tickFps;
+  if (!recordedOnly) {
+    // Each candle's estimate reads only its own minutes, so the final history is built once per session.
+    let hist = histFps.get(data.bars1);
+    if (!hist || hist.step !== data.step || hist.open !== open || hist.n !== before5.length) {
+      hist = { step: data.step, open, n: before5.length, fps: buildFootprints(before5, data.bars1.filter((b) => b.time < open), CANDLE_SECS, data.step, false) };
+      histFps.set(data.bars1, hist);
+    }
+    const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
+    footprints = mergeFootprints(estimated, tickFps);
+  }
   const covered = footprints.map((f) => f != null);
-  const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: 3, minRows: 3 }), covered } : undefined;
+  const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: stackRatio, minRows: 3 }), covered } : undefined;
   const boxes = sessionBoxes(bars, NSE_TZ);
   const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
   const nse = data.contract.currency == null || data.contract.currency === '₹';
   const costCfg = { instrument: nse ? 'NSEFUT' : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
-  const result = runArStrategy(bars, {
-    costPoints: (price) => costPoints(costCfg, price),
+  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price)) => runArStrategy(bars, {
+    costPoints: priceCost,
     timeZone: NSE_TZ,
     displayTimeZone: NSE_TZ,
     chartSecs: CANDLE_SECS,
@@ -188,7 +204,7 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
   return {
     bars,
     footprints,
-    result,
+    run,
     formingLast,
     firstToday: before5.length,
     tickCandles: tickFps.filter((f) => f != null).length,

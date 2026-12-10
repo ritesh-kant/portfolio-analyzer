@@ -1,0 +1,37 @@
+import { NextResponse } from 'next/server';
+import {
+  compareRecordedSession,
+  streamRecordedComparisons,
+  listRecordedFutures,
+  validRecordedSession,
+  validRecordedSettings,
+} from '../../../../../lib/tv/recorded-futures.server';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  return NextResponse.json(await listRecordedFutures());
+}
+
+export async function POST(req: Request) {
+  const request = await req.json().catch(() => null);
+  // Many sessions in one request: one JSON line per session, streamed as each finishes.
+  if (Array.isArray(request?.sessions)) {
+    if (request.sessions.length > 500 || !request.sessions.every(validRecordedSession) ||
+      !validRecordedSettings(request?.chart) || !validRecordedSettings(request?.variant)) {
+      return NextResponse.json({ error: 'Invalid backtest sessions or settings' }, { status: 400 });
+    }
+    return new Response(streamRecordedComparisons(request.sessions, request.chart, request.variant, req.signal), {
+      headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+  if (!validRecordedSession(request?.session) ||
+    !validRecordedSettings(request?.chart) || !validRecordedSettings(request?.variant)) {
+    return NextResponse.json({ error: 'Invalid backtest session or settings' }, { status: 400 });
+  }
+  try {
+    return NextResponse.json(await compareRecordedSession(request.session, request.chart, request.variant));
+  } catch {
+    return NextResponse.json({ session: request.session, skipped: 'Could not replay this session' });
+  }
+}

@@ -999,7 +999,8 @@ export function TvChart({
     () =>
       fpData
         ? mergeFootprints(
-            buildFootprints(bars, subBars, tf.secs, effectiveStep, replayEnd == null),
+            // replay: only the minutes played so far (the forming candle's footprint must not see its future minutes)
+            buildFootprints(bars, replayEnd == null ? subBars : subBars.filter((b) => b.time < replayEnd), tf.secs, effectiveStep, replayEnd == null),
             tickFootprints,
           )
         : [],
@@ -1781,11 +1782,20 @@ export function TvChart({
       (arStackCfg || arStratCfg) && covered.some(Boolean)
         ? stackedZones(bars, footprints, { ratio: arStackCfg?.mult ?? 3, minRows: arStackCfg?.length || 3 })
         : [];
-    // the strategy reads stacks at the AR trader's fixed 3:1 × 3 rows (core.ts), whatever the drawing is set to, so
-    // the chart's stack flag and continuation entries match the trader's
-    const sameAsTrader = !arStackCfg || ((arStackCfg.mult ?? 3) === 3 && (arStackCfg.length || 3) === 3);
-    const stratZones = sameAsTrader ? stackZones : covered.some(Boolean) ? stackedZones(bars, footprints, { ratio: 3, minRows: 3 }) : [];
-    const stacks = covered.some(Boolean) ? { zones: stratZones, covered } : undefined;
+    // The strategy reads stacks at its own `stackRatio` (3:1 by default, as the AR trader's fixed 3:1 in core.ts) × 3
+    // rows, whatever the drawing is set to; each ratio is computed once, so a Compare variant can use another one.
+    const drawRatio = arStackCfg?.mult ?? 3;
+    const drawRows = arStackCfg?.length || 3;
+    const zonesByRatio = new Map<number, ReturnType<typeof stackedZones>>();
+    const stacksFor = (ratio: number) => {
+      if (!covered.some(Boolean)) return undefined;
+      let zones = zonesByRatio.get(ratio);
+      if (!zones) {
+        zones = (!arStackCfg || drawRows === 3) && drawRatio === ratio ? stackZones : stackedZones(bars, footprints, { ratio, minRows: 3 });
+        zonesByRatio.set(ratio, zones);
+      }
+      return { zones, covered };
+    };
     const gammaSnaps = arGamma.symbol === symbol && arGamma.snaps.length ? arGamma.snaps : undefined;
     // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
     const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
@@ -1803,12 +1813,14 @@ export function TvChart({
         chartSecs: tf.secs,
         avr: avrAll,
         formingLast,
-        stacks,
+        stacks: stacksFor(cfg?.stackRatio ?? AR_STRATEGY_DEFAULTS.stackRatio),
         footprints: covered.length ? footprints : undefined,
         gamma: gammaSnaps,
         volumeSince: volumeSince ?? undefined,
         // recorded volume steps for the continuation's big-trade model (replay: only those before its end)
         tape: tapeSteps,
+        // 1-minute candles for the previous session's value area (`sessionLevels`), as the chart's own profiles use
+        fineBars: profileFine ?? undefined,
         cfg,
       });
     // gamma is fixed ('levels', "as he trades it") since 2026-11-29: a saved `gamma` is ignored
@@ -1923,6 +1935,7 @@ export function TvChart({
     meta?.tickSize,
     replayEnd,
     tickSteps.series,
+    profileFine,
   ]);
 
   // ── gamma levels (GEX) ────────────────────────────────────────────────
@@ -5000,7 +5013,12 @@ export function TvChart({
   // Two accounts: the live one persists; the replay one is a sandbox that starts fresh with every replay.
   const [paperOpen, setPaperOpen] = useState(false);
   const [testerOpen, setTesterOpen] = useState(false);
-  const [testerTab, setTesterTab] = useState<StrategyTesterTab>('overview');
+  const [testerTab, setTesterTabState] = useState<StrategyTesterTab>('overview');
+  // the open tab survives a page refresh (with the drawer itself, `tv:testerDrawerOpen`)
+  const setTesterTab = (tab: StrategyTesterTab) => {
+    setTesterTabState(tab);
+    save('tv:testerTab', tab);
+  };
   const [arPanelOpen, setArPanelOpen] = useState(true);
   const tradeReviewAvailable = !compact && !!arState && !!(arStructCfg || arEnvCfg || arFibCfg || arAvrCfg || arStratCfg);
   const liveGamma = !compact && gexShown && gexCfg?.gexPanel !== false && gexRes?.all ? gexRes : null;
@@ -5008,6 +5026,8 @@ export function TvChart({
   const reviewVisible = tradeReviewAvailable && arPanelOpen && activeUtility == null;
   useEffect(() => {
     setTesterOpen(load<boolean>('tv:testerDrawerOpen', false));
+    const savedTab = load<string>('tv:testerTab', 'overview');
+    if (savedTab === 'overview' || savedTab === 'trades' || savedTab === 'compare' || savedTab === 'costs') setTesterTabState(savedTab);
     setArPanelOpen(load<number>('tv:arPanelOpen', 1) !== 0);
   }, []);
   const showTester = (open: boolean) => {
@@ -5065,6 +5085,29 @@ export function TvChart({
     if (!compact) showArPanel(true);
     setArGammaPin(tradeGamma(trade));
     goToBar(trade.entryIndex);
+  };
+  /** Strategy Tester → Compare: a trade only the variant takes is not in the chart's run, so it is drawn as a trade
+   *  focus (entry / exit, stop and target lines, centred), on this chart only. */
+  const showVariantTrade = (trade: ArTrade) => {
+    const entryTime = bars[trade.entryIndex]?.time;
+    if (entryTime == null) return;
+    const exitTime = trade.exitIndex != null ? (bars[trade.exitIndex]?.time ?? null) : null;
+    showTradeRef.current?.(
+      {
+        symbol,
+        t: entryTime,
+        entryTime,
+        exitTime,
+        entry: trade.entry,
+        exit: trade.exit,
+        dir: trade.dir,
+        pnl: null,
+        stop: trade.stop,
+        target: trade.target,
+        label: `Variant ${trade.dir} · ${trade.location ?? 'not in the chart settings'}`,
+      },
+      false,
+    );
   };
   const [brokerOpen, setBrokerOpen] = useState(false);
   const [brokerSel, setBrokerSel] = useState<string | null>(null);
@@ -6087,6 +6130,8 @@ export function TvChart({
                   selectedTradeId={selectedArTrade?.id}
                   onSelectTrade={reviewArTrade}
                   onFocusTrade={setArFocus}
+                  onShowVariantTrade={showVariantTrade}
+                  onShowTrade={(f) => showTradeRef.current(f)}
                   costs={testerCosts}
                   onCosts={updateTesterCosts}
                   onClose={() => showTester(false)}

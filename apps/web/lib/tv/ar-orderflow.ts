@@ -52,7 +52,9 @@ export interface FailedAggression {
  * ours. Aggression at the level = a candle from `from` to `to − 1` that traded into the zone (`zoneNear`: its low at
  * or under it for a long) with delta on the pushing side (sellers for a long). Failed = no candle after it, up to and
  * including `to`, traded past its extreme ("next candle fails to continue"). Of those, the one with the most pushing
- * delta ("heavy volume, strong delta"). `noData`: candles at the level exist but none has a footprint.
+ * delta ("heavy volume, strong delta"). `noData`: a candle at the level has no footprint (`missing` of them), so the
+ * aggression cannot be read: it may be the unread candle (2026-12-09: with recorded ticks only, a gap in the recording
+ * let the read pick from the candles that had ticks; the 'range' rule already refused that case).
  */
 export function failedAggression(
   bars: Bar[],
@@ -61,11 +63,10 @@ export function failedAggression(
   to: number,
   side: FlowSide,
   zoneNear: number,
-): { agg: FailedAggression | null; noData: boolean } {
+): { agg: FailedAggression | null; noData: boolean; missing: number } {
   const long = side === 'long';
   let best: FailedAggression | null = null;
-  let seen = false;
-  let missing = false;
+  let missing = 0;
   // walk back: `after` = the lowest low (highest high) of the candles after j, up to and including `to`
   let after = long ? bars[to]!.low : bars[to]!.high;
   for (let j = to - 1; j >= from; j -= 1) {
@@ -75,15 +76,14 @@ export function failedAggression(
     if (!(long ? c.low <= zoneNear : c.high >= zoneNear)) continue;
     const fp = fps?.[j];
     if (!fp) {
-      missing = true;
+      missing += 1;
       continue;
     }
-    seen = true;
     const push = long ? -fp.delta : fp.delta;
     if (!held || !(push > 0)) continue;
     if (!best || push > (long ? -best.delta : best.delta)) best = { index: j, delta: fp.delta, volume: c.volume };
   }
-  return { agg: best, noData: missing && !seen };
+  return missing ? { agg: null, noData: true, missing } : { agg: best, noData: false, missing: 0 };
 }
 
 export interface Absorption {
