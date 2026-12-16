@@ -145,7 +145,7 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
 export function prepareRun(
   data: SessionData,
   nowS: number,
-  /** `stackRatio`: the stacked-imbalance ratio (3 live; other values only for tests). */
+  /** `stackRatio`: the stacked-imbalance ratio when the settings give none (the run's `cfg.stackRatio` wins; 3 live). */
   { syntheticTicks = false, recordedOnly = false, stackRatio = 3 } = {},
 ) {
   const open = sessionOpen(data.day);
@@ -181,7 +181,14 @@ export function prepareRun(
     footprints = mergeFootprints(estimated, tickFps);
   }
   const covered = footprints.map((f) => f != null);
-  const stacks = covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio: stackRatio, minRows: 3 }), covered } : undefined;
+  // stacks per ratio, built once each: a backtest variant's `stackRatio` (Compare → Recorded futures) gets its own,
+  // where one 3:1 set built here used to be reused for every variant (2026-12-16)
+  const stacksByRatio = new Map<number, { zones: ReturnType<typeof stackedZones>; covered: boolean[] } | undefined>();
+  const stacksFor = (ratio: number) => {
+    if (!stacksByRatio.has(ratio))
+      stacksByRatio.set(ratio, covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio, minRows: 3 }), covered } : undefined);
+    return stacksByRatio.get(ratio);
+  };
   const boxes = sessionBoxes(bars, NSE_TZ);
   const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
@@ -194,7 +201,7 @@ export function prepareRun(
     chartSecs: CANDLE_SECS,
     avr,
     formingLast,
-    stacks,
+    stacks: stacksFor(cfg.stackRatio ?? stackRatio),
     footprints: covered.some(Boolean) ? footprints : undefined,
     volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
     gamma: data.gamma?.length ? data.gamma : undefined,

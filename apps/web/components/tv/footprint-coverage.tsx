@@ -8,19 +8,20 @@ interface FootprintCoverageInfo {
 export function FootprintCoverage({ candles, recorded, estimated, quoteShare }: FootprintCoverageInfo) {
   const covered = recorded + estimated;
   let source = 'No footprint data';
-  if (recorded && estimated) source = 'Mixed tick / 1m data';
+  if (recorded && estimated) source = 'Ticks + 1m estimates';
   else if (recorded) source = 'Recorded ticks';
-  else if (estimated) source = 'Estimated from 1m';
+  else if (estimated) source = '1m estimates';
 
   return (
     <details data-tv-ui className="relative text-[11px] text-[#d1d4dc]">
       <summary
         aria-label={`Footprint coverage: ${source}`}
-        className="w-fit cursor-pointer rounded border border-[#363a45] bg-[#1e222d] px-2 py-0.5 hover:bg-[#2a2e39]"
+        title="Where the footprint's numbers come from: click for details"
+        className="w-fit cursor-pointer list-none rounded px-1 text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white [&::-webkit-details-marker]:hidden"
       >
-        {source}
+        Footprint: {source}
       </summary>
-      <div className="absolute right-0 top-full z-20 mt-1 w-60 max-w-[calc(100vw-4rem)] space-y-1 rounded border border-[#363a45] bg-[#1e222d] p-2 leading-snug shadow-lg">
+      <div className="absolute left-0 top-full z-20 mt-1 w-60 max-w-[calc(100vw-4rem)] space-y-1 rounded border border-[#363a45] bg-[#1e222d] p-2 leading-snug shadow-lg">
         <p>{covered} of {candles} loaded candles covered.</p>
         {recorded > 0 && (
           <p>

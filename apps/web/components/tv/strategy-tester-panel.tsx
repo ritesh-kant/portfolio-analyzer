@@ -154,6 +154,8 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   stackRatio: 'Stacked imbalance ratio',
   fibZones: 'Location: Fib zones',
   gammaLocations: 'Location: gamma levels',
+  parallelZones: 'Locations side by side',
+  swing4hMult: '4h swing size',
   flowRule: 'Order-flow rule',
   footprint: 'Footprint that confirms',
   absorbAt: 'Absorption candle',

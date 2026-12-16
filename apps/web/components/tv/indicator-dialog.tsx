@@ -200,6 +200,15 @@ function settingInputStyle(changed: boolean) {
     : 'border-[#363a45] bg-[#131722] text-[#d1d4dc]';
 }
 
+const HintLabel = ({ label, hint }: { label: string; hint?: string }) =>
+  hint ? (
+    <span title={hint} className="cursor-help underline decoration-[#5d606b] decoration-dotted underline-offset-4">
+      {label}
+    </span>
+  ) : (
+    <>{label}</>
+  );
+
 export const NumberField = ({
   label,
   value,
@@ -207,16 +216,19 @@ export const NumberField = ({
   min = 1,
   step,
   changed = false,
+  hint,
 }: {
   label: string;
   value: number;
   min?: number;
   step?: number;
   changed?: boolean;
+  /** Longer explanation, on hover over the (dotted) label. */
+  hint?: string;
   onChange: (n: number) => void;
 }) => (
   <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-    {label}
+    <HintLabel label={label} hint={hint} />
     <input
       type="number"
       min={min}
@@ -237,11 +249,14 @@ const Check = ({
   checked,
   onChange,
   changed = false,
+  hint,
 }: {
   label: string;
   checked: boolean;
   onChange: (on: boolean) => void;
   changed?: boolean;
+  /** Longer explanation, on hover over the (dotted) label. */
+  hint?: string;
 }) => (
   <label className={`flex items-center gap-2 py-1.5 text-[13px] ${changed ? 'text-[#ffb74d]' : 'text-[#d1d4dc]'}`}>
     <input
@@ -251,7 +266,7 @@ const Check = ({
       title={changed ? 'Changed vs chart' : undefined}
       className={`h-3.5 w-3.5 ${changed ? 'rounded-sm accent-[#ffb74d] ring-1 ring-[#ffb74d]' : 'accent-[#2962ff]'}`}
     />
-    {label}
+    <HintLabel label={label} hint={hint} />
   </label>
 );
 
@@ -623,13 +638,13 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
-  market: ['envRule', 'sideways', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
+  market: ['envRule', 'sideways', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
   location: [
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
     'sessionLevels',
-    'requireOutsideValue', 'requireStack', 'stackRatio',
+    'requireOutsideValue', 'requireStack', 'stackRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
@@ -647,6 +662,7 @@ function Group({
   changedLabel,
   open,
   onToggle,
+  summary,
   children,
 }: {
   title: string;
@@ -654,6 +670,8 @@ function Group({
   changedLabel: string;
   open: boolean;
   onToggle: () => void;
+  /** One line under the heading, shown open or closed: what the group's settings add up to. */
+  summary?: string;
   children: ReactNode;
 }) {
   return (
@@ -674,6 +692,7 @@ function Group({
           </span>
         )}
       </button>
+      {summary && <div className="-mt-1 pb-2 pl-5 text-[12px] leading-snug text-[#b2b5be]">{summary}</div>}
       {open && <div className="pb-2 pl-5">{children}</div>}
     </section>
   );
@@ -690,7 +709,7 @@ function SubHead({
   changed: number;
   changedLabel: string;
   /** An on/off switch for the whole sub-section (a location source a backtest can leave out). */
-  toggle?: { on: boolean; onChange: (on: boolean) => void };
+  toggle?: { on: boolean; onChange: (on: boolean) => void; tips?: { on: string; off: string } };
 }) {
   return (
     <div className="mt-3 mb-0.5 flex items-center gap-2 border-b border-[#2a2e39] pb-1 text-[11px] font-semibold uppercase tracking-wide text-[#9598a1] first:mt-0">
@@ -706,7 +725,7 @@ function SubHead({
           role="switch"
           aria-checked={toggle.on}
           aria-label={`${title}: ${toggle.on ? 'on' : 'off'}`}
-          title={toggle.on ? 'On: click to leave this location out' : 'Off: click to use this location'}
+          title={toggle.on ? (toggle.tips?.on ?? 'On: click to leave this location out') : (toggle.tips?.off ?? 'Off: click to use this location')}
           onClick={() => toggle.onChange(!toggle.on)}
           className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${toggle.on ? 'bg-[#2962ff]' : 'bg-[#434651]'}`}
         >
@@ -747,6 +766,81 @@ export function ArStrategyFields({
     Object.fromEntries(Object.entries(GROUP_KEYS).map(([id, keys]) => [id, keys.some(differs)])),
   );
   const allOpen = GROUP_IDS.every((id) => open[id]);
+  const [lastTrail, setLastTrail] = useState<Exclude<ArStrategyCfg['trail'], 'off'>>(() => (v.trail === 'off' ? 'candle' : v.trail));
+  const r1 = (n: number) => String(Math.round(n * 100) / 100);
+  const beOn = v.breakeven > 0;
+  const exitPlan = [
+    !beOn
+      ? 'No breakeven'
+      : `${v.breakevenRule === 'prevCandle' ? 'Breakeven when a candle breaks the previous one' : `Breakeven at +${r1(v.breakeven)} ${v.breakevenUnit === 'R' ? 'R' : 'points'}`}${
+          v.breakevenCosts || (v.breakevenExtraR ?? 0) > 0
+            ? ` (${[v.breakevenCosts && 'covers charges', (v.breakevenExtraR ?? 0) > 0 && `+${r1(v.breakevenExtraR ?? 0)} R cushion`].filter(Boolean).join(', ')})`
+            : ''
+        }`,
+    v.trail === 'off' ? 'no trailing stop' : v.trail === 'candle' ? 'trail behind each candle' : 'trail past the 15-min POC',
+    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${v.runner ? ', runner past it' : ''}`,
+  ].join(' · ');
+  // One line per group, under its heading: what its settings add up to, readable with the group closed.
+  const structure = v.envRule === 'structure';
+  const marketPlan = [
+    structure ? 'Trend from 4h swings' : 'Trend from efficiency (older)',
+    `sideways (${v.sidewaysWhen === 'both' ? '1h and 4h' : '1h or 4h'}) = ${v.sideways === 'block' ? 'no trade' : 'warn only'}`,
+    structure
+      ? v.chopRule === 'hour'
+        ? `choppy under ${r1(v.compress)}× the hour's usual range${v.chopVolume > 0 ? ` and ${r1(v.chopVolume)}× volume` : ''}`
+        : `choppy under ${r1(v.compress)}× a normal day's range`
+      : null,
+    v.minVolume > 0 ? `no trade under ${r1(v.minVolume)}× usual volume` : 'no volume floor',
+    v.range === 'swing' ? (v.trendRule === 'swings' ? 'swing trend: up / down / unclear' : 'swing trend: break of structure') : null,
+  ].filter(Boolean).join(' · ');
+  const rangeName = v.range === 'both' ? 'week range + intraday swing' : v.range === 'week' ? 'week range' : 'latest swing';
+  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on';
+  /** Location sources switched on: side by side only matters with two or more. */
+  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on'].filter(Boolean).length;
+  const locationPlan = noLocation
+    ? 'Every location is off: no trades'
+    : [
+        v.fibZones ? `${v.zone === 'fib' ? 'Fib 0.705–0.886' : 'Decoder 0.62–0.81'} of the ${rangeName}` : null,
+        v.gammaLocations ? `gamma levels (${v.gammaScope === 'nearest' ? 'nearest expiry' : 'every expiry'})` : null,
+        v.sessionLevels === 'on' ? 'previous-session levels' : null,
+        v.parallelZones && sourceCount > 1 ? 'side by side' : null,
+        v.requireOutsideValue ? 'zone outside the value area' : null,
+        v.requireStack ? `fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+      ].filter(Boolean).join(' · ');
+  const flowName = {
+    tree: 'His decision tree (aggression fails, delta flips)',
+    range: `Selling into the low fails, buying after it ≥ ${Math.round((v.rangeShare ?? 0.25) * 100)}% of it${v.rangePast ? ', close above the low candle' : ''} (test)`,
+    video: 'One absorption candle (POC in the wick)',
+    ours: `Absorption ≥ ${r1(v.absorbVol)}× usual, delta flip ≥ ${Math.round(v.flipShare * 100)}%`,
+  }[v.flowRule];
+  const confirmationPlan = [
+    flowName,
+    (v.footprint ?? 'ticks') === 'ticks' ? 'recorded ticks only' : 'ticks + 1-minute estimates',
+    `within ${v.confirmWithin} candles of the touch`,
+  ].join(' · ');
+  const cont = v.continuation ?? 'off';
+  const contSignal = v.contSignal ?? 'stack';
+  const continuationPlan = cont === 'off'
+    ? 'Off'
+    : [
+        `${cont === 'also' ? 'Also, when the reversal does not confirm' : 'Only'}: retest of a ${
+          contSignal === 'stack' ? `${v.stackRatio ?? 3}× stack` : contSignal === 'bigTrade' ? `big trade (${r1(v.contBigX ?? 20)}×)` : 'stack or big trade'
+        } within ${v.contWithin ?? 1} candle${(v.contWithin ?? 1) === 1 ? '' : 's'}`,
+        `enter at ${(v.contEntry ?? 'close') === 'close' ? "the retest's close" : "the stack's edge"}`,
+      ].join(' · ');
+  const entryPlan = [
+    v.entry === 'close' ? 'Enter at the confirmation close' : `Enter on a pull-back to the ${v.entry === 'lvn' ? "candle's LVN" : 'mid-candle'} (waits ${v.entryWait} candle${v.entryWait === 1 ? '' : 's'})`,
+    `stop ${r1(v.stopBuffer)}× ATR past the extreme`,
+    `reward ≥ ${r1(v.minRR)}× risk`,
+  ].join(' · ');
+  const sessionPlan = [
+    `Entries ${toHhmm(v.windowStart)}–${toHhmm(v.windowEnd)}, flat by ${toHhmm(v.flatAt)}`,
+    v.allowWarnings ? 'setups with a warning are taken' : 'setups with a warning are skipped',
+  ].join(' · ');
+  // Breakeven off = distance 0; the last distance used comes back when it is switched on again.
+  const [lastBreakeven, setLastBreakeven] = useState(() =>
+    v.breakeven > 0 ? { breakeven: v.breakeven, breakevenUnit: v.breakevenUnit } : { breakeven: defaults.breakeven, breakevenUnit: defaults.breakevenUnit },
+  );
   const group = (id: GroupId) => ({
     changed: GROUP_KEYS[id].filter(differs).length,
     changedLabel: baseline?.label ?? 'changed',
@@ -759,7 +853,7 @@ export function ArStrategyFields({
     title: string,
     keys: (keyof ArStrategyCfg)[],
     children: React.ReactNode,
-    toggle?: { on: boolean; onChange: (on: boolean) => void; offNote: string },
+    toggle?: { on: boolean; onChange: (on: boolean) => void; offNote: string; tips?: { on: string; off: string } },
   ) => (
     <div className={`mb-2.5 mt-1 rounded-md border border-[#363a45] px-3 pb-1.5 pt-2 ${toggle && !toggle.on ? 'bg-transparent' : 'bg-[#1a1e2a]'}`}>
       <SubHead title={title} changed={keys.filter(differs).length} changedLabel={baseline?.label ?? 'changed'} toggle={toggle} />
@@ -802,7 +896,6 @@ export function ArStrategyFields({
         )}
     </>
   );
-  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on';
   const time = (label: string, value: number, key: 'windowStart' | 'windowEnd' | 'flatAt') => (
     <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
       {label}
@@ -834,7 +927,7 @@ export function ArStrategyFields({
           {allOpen ? 'Collapse all' : 'Expand all'}
         </button>
       </div>
-      <Group title="Market (environment)" {...group('market')}>
+      <Group title="Market (environment)" {...group('market')} summary={marketPlan}>
         {sub('Market read', ['envRule', 'sideways', 'minVolume'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Market read
@@ -872,7 +965,7 @@ export function ArStrategyFields({
           only with days since the previous expiry, so it warns &quot;not checked&quot; for the first 5 days of a contract.
         </div>
         </>)}
-        {sub('Trend, sideways and chop', ['chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'sidewaysWhen', 'envWindow', 'envWindow4h'], <>
+        {sub('Trend, sideways and chop', ['chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h'], <>
         {v.envRule === 'structure' ? (
           <>
             <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
@@ -917,6 +1010,15 @@ export function ArStrategyFields({
               min={0}
               step={0.05}
               onChange={(n) => set({ equalSwings: Math.min(2, n) })}
+            />
+            <NumberField
+              label="4h swing size (× 4h ATR, 0 = same as the Fib swing size)"
+              hint="How far price must move away from a 4h high or low before it counts as a swing for the 4h trend. At 2× a pull-back bounce of about 1× ATR never counts, so a falling market can still read as up (TCS 10–16 Dec 2026). Our number; he never sizes a swing."
+              changed={changed('swing4hMult')}
+              value={v.swing4hMult ?? 0}
+              min={0}
+              step={0.25}
+              onChange={(n) => set({ swing4hMult: Math.min(10, n) })}
             />
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
@@ -966,10 +1068,25 @@ export function ArStrategyFields({
         </div>
         </>)}
       </Group>
-      <Group title="Location (where to trade)" {...group('location')}>
+      <Group title="Location (where to trade)" {...group('location')} summary={locationPlan}>
         {noLocation && (
           <div className="mb-1 rounded border border-[#f23645]/50 bg-[#f23645]/10 px-2 py-1 text-[12px] text-[#f7a1a8]">
             Every location is off: no candle can be a place to trade, so the strategy takes no trades.
+          </div>
+        )}
+        {sourceCount > 1 && (
+          <div className="mb-2">
+            <Check
+              label="Run the locations side by side (test)"
+              changed={changed('parallelZones')}
+              checked={!!v.parallelZones}
+              onChange={(on) => set({ parallelZones: on })}
+            />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              {v.parallelZones
+                ? 'On: each location switched on below runs as its own setup, so a Fib zone that is waiting no longer hides a gamma or previous-session level. One trade at a time: the earlier entry wins. Chart only; the live trader runs one location at a time.'
+                : 'Off (as the live trader): one location at a time, a Fib zone first, then a gamma or previous-session level. A Fib zone that is waiting hides the levels under it.'}
+            </div>
           </div>
         )}
         {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
@@ -1114,7 +1231,7 @@ export function ArStrategyFields({
           offNote: "Off (default): the previous session's high, low and value area (PDH / PDL, VAH / POC / VAL) are not locations.",
         })}
       </Group>
-      <Group title="Confirmation (footprint)" {...group('confirmation')}>
+      <Group title="Confirmation (footprint)" {...group('confirmation')} summary={confirmationPlan}>
         {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Rule
@@ -1193,7 +1310,7 @@ export function ArStrategyFields({
         />
         </>)}
       </Group>
-      <Group title="Continuation entry (test)" {...group('continuation')}>
+      <Group title="Continuation entry (test)" {...group('continuation')} summary={continuationPlan}>
         {sub('Turn on', ['continuation'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Use it
@@ -1287,7 +1404,7 @@ export function ArStrategyFields({
             </div>
           </>)}
       </Group>
-      <Group title="Entry and stop" {...group('entry')}>
+      <Group title="Entry and stop" {...group('entry')} summary={entryPlan}>
         {sub('Entry', ['entry', 'entryWait'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Entry
@@ -1310,10 +1427,25 @@ export function ArStrategyFields({
         <NumberField label="Min reward ÷ risk" changed={changed('minRR')} value={v.minRR} min={0} onChange={(n) => set({ minRR: Math.min(10, n) })} />
         </>)}
       </Group>
-      <Group title="Exits (breakeven, trail, target)" {...group('exits')}>
+      <Group title="Exits (breakeven, trail, target)" {...group('exits')} summary={exitPlan}>
         {sub('Breakeven', ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-          Breakeven after
+          <HintLabel
+            label="Breakeven when"
+            hint="Distance: once a completed candle has gone that far past the entry. Previous candle (test): once a completed candle breaks the previous candle's high (long) / low (short). Either way the stop moves from the next candle."
+          />
+          <select
+            value={v.breakevenRule ?? 'distance'}
+            onChange={(e) => set({ breakevenRule: e.target.value as ArStrategyCfg['breakevenRule'] })}
+            {...controlStyle('breakevenRule', 'w-48')}
+          >
+            <option value="distance">Price goes a distance</option>
+            <option value="prevCandle">A candle breaks the previous one (test)</option>
+          </select>
+        </label>
+        {(v.breakevenRule ?? 'distance') === 'distance' && (
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          <HintLabel label="Distance" hint="How far past the entry a completed candle must go. R = multiples of the trade's risk (entry to stop), so it means the same on every stock; points are his unit on index futures (+25)." />
           <span className="flex items-center gap-1">
             <input
               type="number"
@@ -1336,25 +1468,17 @@ export function ArStrategyFields({
             </select>
           </span>
         </label>
-        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-          Breakeven when
-          <select
-            value={v.breakevenRule ?? 'distance'}
-            onChange={(e) => set({ breakevenRule: e.target.value as ArStrategyCfg['breakevenRule'] })}
-            {...controlStyle('breakevenRule', 'w-40')}
-          >
-            <option value="distance">Price goes that far our way</option>
-            <option value="prevCandle">A candle breaks the previous candle (test)</option>
-          </select>
-        </label>
+        )}
         <Check
-          label="Breakeven covers charges: stop at entry ± the round trip's brokerage, taxes and fees (Strategy Tester costs)"
+          label="Cover charges"
+          hint="The breakeven stop goes to entry ± the round trip's brokerage, taxes and fees (Strategy Tester costs), so a breakeven exit nets about ₹0 instead of losing the charges."
           changed={changed('breakevenCosts')}
           checked={v.breakevenCosts ?? false}
           onChange={(breakevenCosts) => set({ breakevenCosts })}
         />
         <NumberField
-          label="Breakeven profit cushion (R past the entry, after charges; test)"
+          label="Profit cushion (R, test)"
+          hint="On top of the charges: the breakeven stop goes this many R past the entry, so a breakeven exit keeps a small profit. 0 = none."
           changed={changed('breakevenExtraR')}
           value={v.breakevenExtraR ?? 0}
           min={0}
@@ -1362,36 +1486,73 @@ export function ArStrategyFields({
           onChange={(n) => set({ breakevenExtraR: Math.min(2, n) })}
         />
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          His live trades: at +25 points the stop goes to breakeven, then it trails just past each 5-minute candle. Both use
-          completed candles only and apply from the next candle. 0 = no breakeven (the trail then starts right after the
-          fill). On NSE the default is 0.6 R, since 25 points means very different things per stock.
+          His live trades: breakeven at +25 points, then trail behind each 5-minute candle. NSE default 0.6 R, since 25
+          points means very different things per stock.
         </div>
-        </>)}
+        </>, {
+          on: beOn,
+          onChange: (on) => {
+            if (on) {
+              set(lastBreakeven.breakeven > 0 ? lastBreakeven : { breakeven: defaults.breakeven, breakevenUnit: defaults.breakevenUnit });
+            } else {
+              setLastBreakeven({ breakeven: v.breakeven, breakevenUnit: v.breakevenUnit });
+              set({ breakeven: 0 });
+            }
+          },
+          tips: { on: 'On: click to turn breakeven off', off: 'Off: click to turn breakeven on' },
+          offNote: v.trail === 'off'
+            ? 'Off: the stop stays where it was placed until the stop or the target is hit (or the flat time).'
+            : 'Off: no move to breakeven; the trailing stop starts from the first candle after the fill.',
+        })}
         {sub('Trailing stop', ['trail'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-          Trailing stop
+          <HintLabel
+            label="Trail"
+            hint={`Behind each candle (his): the stop follows just past each completed candle's low (long) / high (short). 15-min POC: past the last 15-minute candle's highest-volume price. ${beOn ? 'Starts once breakeven is reached.' : 'Starts from the first candle after the fill (breakeven is off).'}`}
+          />
           <select
-            value={v.trail}
+            value={v.trail === 'off' ? lastTrail : v.trail}
             onChange={(e) => set({ trail: e.target.value as ArStrategyCfg['trail'] })}
             {...controlStyle('trail', 'w-40')}
           >
             <option value="candle">Behind each candle (his)</option>
-            <option value="poc15">Past the last 15-min POC (footprint)</option>
-            <option value="off">Off</option>
+            <option value="poc15">Past the last 15-min POC</option>
           </select>
         </label>
-        </>)}
+        </>, {
+          on: v.trail !== 'off',
+          onChange: (on) => {
+            if (on) set({ trail: lastTrail });
+            else {
+              setLastTrail(v.trail === 'off' ? lastTrail : v.trail);
+              set({ trail: 'off' });
+            }
+          },
+          tips: { on: 'On: click to turn the trailing stop off', off: 'Off: click to turn the trailing stop on' },
+          offNote: beOn
+            ? 'Off: after breakeven the stop stays at breakeven until the target or the flat time.'
+            : 'Off: the stop never moves; the trade ends at the stop, the target or the flat time.',
+        })}
         {sub('Target', ['targetR', 'runner'], <>
-        <NumberField label="Fixed target in R (0 = level target, test)" changed={changed('targetR')} value={v.targetR ?? 0} min={0} step={0.5} onChange={(n) => set({ targetR: Math.min(10, n) })} />
+        <NumberField
+          label="Fixed target (R, 0 = next level)"
+          hint="0 = aim at the next level (his). Above 0 = exit at that many R from the entry instead. Setups are still filtered by Min reward ÷ risk against the level target, so the same setups are taken. Test."
+          changed={changed('targetR')}
+          value={v.targetR ?? 0}
+          min={0}
+          step={0.5}
+          onChange={(n) => set({ targetR: Math.min(10, n) })}
+        />
         <Check
-          label="Run past the target: if a candle closes beyond it, stop to the target and trail (test)"
+          label="Run past the target (test)"
+          hint={`If a candle closes beyond the target, keep the trade and move the stop to the target (its profit locked)${v.trail === 'off' ? '. The trailing stop is off, so the stop then stays at the target' : ', then trail'}. A candle that only touches the target exits there.`}
           changed={changed('runner')}
           checked={v.runner ?? false}
           onChange={(runner) => set({ runner })}
         />
         </>)}
       </Group>
-      <Group title="Session" {...group('session')}>
+      <Group title="Session" {...group('session')} summary={sessionPlan}>
         {sub('Trade window', ['windowStart', 'windowEnd', 'flatAt'], <>
         {time('Trade window from', v.windowStart, 'windowStart')}
         {time('Trade window to', v.windowEnd, 'windowEnd')}

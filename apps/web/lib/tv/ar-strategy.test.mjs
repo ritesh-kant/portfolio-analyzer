@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 
 const TZ = 'America/New_York';
@@ -315,7 +315,7 @@ test('stacked imbalances: each trade records a zone at the fill; "require" skips
   const bars = segments(50, UP);
   const base = run(bars, { entry: 'close' }).trades[0];
   assert.equal(base.stack, null, 'no stacked data given → null');
-  const zone = (index) => ({ index, side: 'buy', lo: base.entry - 1, hi: base.entry + 1, rows: 3, usedAt: null, estimated: true });
+  const zone = (index) => ({ index, side: 'buy', lo: base.entry - 1, hi: base.entry + 1, rows: 3, usedAt: null, estimated: false });
   const covered = bars.map(() => true);
   const withStacks = (zones, cov = covered, cfg = {}) =>
     runAr(bars, { timeZone: TZ, chartSecs: H, stacks: { zones, covered: cov }, cfg: { ...ALL_DAY, entry: 'close', ...cfg } });
@@ -339,6 +339,11 @@ test('stacked imbalances: each trade records a zone at the fill; "require" skips
   assert.ok(blind.skips.some((s) => /no footprint data/.test(s.reason)));
   // off by default: the zone is only recorded
   assert.equal(withStacks([]).trades.length, 1);
+  // a stack printed on an estimated footprint does not count under the base rule (recorded ticks only), as in the AR
+  // trader; it does with the estimates exploration switch
+  const est = { ...zone(base.confirmIndex), estimated: true };
+  assert.equal(withStacks([est]).trades[0].stack, 'none');
+  assert.equal(withStacks([est], covered, { footprint: 'estimates' }).trades[0].stack, 'zone');
 });
 
 // ── phase 4: order-flow confirmation ──
@@ -1423,4 +1428,41 @@ test('the confirmation window ends with the session: a touch on the last candle 
     r.skips.some((x) => x.index === t.touchIndex && x.step === 'confirmation' && /the session ended before a confirmation/.test(x.reason)),
     JSON.stringify(r.skips),
   );
+});
+
+test('parallelZones: merging runs keeps one position at a time, renumbers ids and skips the overlapping setup', () => {
+  const bars = Array.from({ length: 12 }, (_, i) => bar(T0 + i * H, 100, 101, 99, 100));
+  const chk = (state) => ({ state, text: state });
+  const read = (index, tradeId, conf = 'wait', loc = 'wait') => ({
+    index,
+    tradeId,
+    checks: { environment: chk('pass'), location: chk(loc), path: chk('warn'), confirmation: chk(conf) },
+  });
+  const trade = (id, entryIndex, exitIndex, location) => ({
+    id, dir: 'long', touchIndex: entryIndex - 1, confirmIndex: entryIndex, entryIndex, entry: 100, stop: 99, target: 103,
+    exitIndex, exit: 101, outcome: 'time', stopNow: 99, stopMoves: [], breakevenAt: null, points: 1, r: 1, warnings: [],
+    stack: null, entryRule: 'close', flow: null, gamma: null, location,
+  });
+  // run 0 (Fib): a trade on candles 2–5; run 1 (level): one on 4–6 (overlaps, dropped) and one on 8–9 (kept)
+  const fib = { trades: [trade(1, 2, 5, 'fib')], skips: [], pending: null, reads: [read(3, 1), read(8, null)] };
+  const lvl = {
+    trades: [trade(1, 4, 6, 'pVAH'), trade(2, 8, 9, 'PDH')],
+    skips: [],
+    pending: null,
+    reads: [read(3, null, 'pass', 'pass'), read(8, 2)],
+  };
+  const m = mergeZoneRuns(bars, [fib, lvl]);
+  assert.deepEqual(m.trades.map((t) => [t.id, t.entryIndex, t.location]), [[1, 2, 'fib'], [2, 8, 'PDH']]);
+  assert.equal(m.skips.length, 1);
+  assert.match(m.skips[0].reason, /already in a trade from another location.*pVAH/);
+  // candle 3: the run holding the merged trade wins over a run further along; candle 8: the level run's trade, renumbered
+  assert.equal(m.reads.find((r) => r.index === 3).tradeId, 1);
+  assert.equal(m.reads.find((r) => r.index === 8).tradeId, 2);
+});
+
+test('parallelZones off, or one location source on: the same run as before', () => {
+  const bars = Array.from({ length: 40 }, (_, i) => bar(T0 + i * H, 100 + i, 101 + i, 99 + i, 100.5 + i));
+  const base = runArStrategy(bars, { timeZone: TZ, chartSecs: H });
+  const one = runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { parallelZones: true, gammaLocations: false } });
+  assert.deepEqual(one, base);
 });

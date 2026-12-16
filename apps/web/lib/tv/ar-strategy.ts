@@ -164,6 +164,13 @@ import { VALUE_AREA, buildProfile, profileOver } from './volume-profile.ts';
 export interface ArStrategyCfg {
   /** Swing size, × ATR 14 of the chart's candles. */
   swingMult: number;
+  /**
+   * Swing size for the 4h structure read (environment), × ATR 14 of the 4h candles; 0 = `swingMult` (default, as
+   * before). At 2× a 4h swing needs ~100 points on TCS: the lower highs of 11 and 15 Dec 2026 (60–75-point bounces)
+   * never counted, so the 4h read stayed "up" through a 2,759 → 2,566 fall; at 1× it reads down from 14 Dec. Our
+   * number (he never sizes a swing). Chart only (backtests).
+   */
+  swing4hMult: number;
   /** Rows of the leg's volume profile (value area). */
   valueRows: number;
   /**
@@ -287,6 +294,16 @@ export interface ArStrategyCfg {
    * positive-gamma management (as `gamma: 'targets'`) but is no longer a place to trade. Chart only; default true.
    */
   gammaLocations: boolean;
+  /**
+   * Run the location sources side by side instead of one at a time. Off (default, as the live trader): one zone is
+   * the location at a time, a Fib zone before a gamma or previous-session level, so a Fib zone that is waiting can hide
+   * a level's setup (ICICIBANK 11 Dec: the week-range short zone held from 14:05 and the pVAH long at 14:35 was never
+   * read). On: each enabled source (Fib zones, gamma levels, previous-session levels) is run as its own strategy and the
+   * trades are merged, one position at a time: the earlier entry wins and a later one must enter after it exits. A
+   * source's own trade that the merge drops can still have kept that source from a later setup (an approximation).
+   * Chart only (backtests); default false.
+   */
+  parallelZones: boolean;
   /**
    * Which footprints may confirm: 'ticks' (default, the base rule since 2026-11-30) only those built from recorded
    * ticks; 'estimates' also those estimated from 1-minute bars, whose delta mostly repeats the candle's colour (an
@@ -456,6 +473,7 @@ export const POSITIVE_GAMMA_BREAKEVEN = 1;
 /** His defaults (US: New York clock). For a chart, use `arStrategyDefaults(timeZone)`. */
 export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   swingMult: 2,
+  swing4hMult: 0,
   valueRows: 30,
   envWindow: 12,
   envWindow4h: 6,
@@ -491,6 +509,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   stackRatio: 3,
   fibZones: true,
   gammaLocations: true,
+  parallelZones: false,
   footprint: 'ticks',
   absorbAt: 'extreme',
   zone: 'fib',
@@ -979,7 +998,105 @@ export function bigTradesByCandle(bars: Bar[], chartSecs: number, tape: TapeStep
   return out;
 }
 
-export function runArStrategy(
+type ArRunOpts = Parameters<typeof runArStrategyOne>[1];
+
+/**
+ * The AR strategy over `bars`. With `parallelZones` and two or more location sources enabled, each source runs as its
+ * own strategy and the results are merged (`mergeZoneRuns`); otherwise one run, one location at a time.
+ */
+export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
+  const c = { ...arStrategyDefaults(opts.timeZone), ...opts.cfg };
+  if (!c.parallelZones) return runArStrategyOne(bars, opts);
+  const only = (fib: boolean, gamma: boolean, sess: boolean): Partial<ArStrategyCfg> => ({
+    fibZones: fib,
+    gammaLocations: gamma,
+    sessionLevels: sess ? 'on' : 'off',
+    parallelZones: false,
+  });
+  const sources: Partial<ArStrategyCfg>[] = [];
+  if (c.fibZones) sources.push(only(true, false, false));
+  if (c.gamma === 'levels' && c.gammaLocations) sources.push(only(false, true, false));
+  if (c.sessionLevels === 'on') sources.push(only(false, false, true));
+  if (sources.length < 2) return runArStrategyOne(bars, opts);
+  return mergeZoneRuns(
+    bars,
+    sources.map((p) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p } })),
+  );
+}
+
+const STATE_RANK: Record<CheckState, number> = { pass: 3, warn: 2, wait: 1, fail: 0 };
+
+/**
+ * `parallelZones`: merge one run per location source. Trades in entry order, one position at a time (the earlier entry
+ * wins; a later one must enter after it exits; an open trade blocks the rest), renumbered. Each candle's checklist is
+ * the run holding the merged trade open there, else the run furthest along (confirmation, then location). A trade the
+ * merge drops becomes a skip, as an entry refused while another trade was open.
+ */
+export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategyResult {
+  const all = runs.flatMap((r, run) => r.trades.map((t) => ({ t, run }))).sort((a, b) => a.t.entryIndex - b.t.entryIndex || a.run - b.run);
+  const trades: ArTrade[] = [];
+  const idOf = new Map<string, number>();
+  const skips: ArSkip[] = [];
+  let busyUntil = -1;
+  for (const { t, run } of all) {
+    if (t.entryIndex > busyUntil) {
+      const id = trades.length + 1;
+      idOf.set(`${run}:${t.id}`, id);
+      trades.push({ ...t, id });
+      busyUntil = t.exitIndex ?? Infinity;
+    } else
+      skips.push({
+        index: t.confirmIndex,
+        price: bars[t.confirmIndex]?.close ?? t.entry,
+        dir: t.dir,
+        step: 'entry',
+        reason: `already in a trade from another location (locations side by side): ${t.location ?? 'this setup'} not taken`,
+      });
+  }
+  const seen = new Set<string>();
+  for (const r of runs)
+    for (const k of r.skips) {
+      const key = `${k.index}|${k.dir}|${k.step}|${k.reason}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        skips.push(k);
+      }
+    }
+  skips.sort((a, b) => a.index - b.index);
+  // checklists per candle
+  const byIndex = runs.map((r) => new Map(r.reads.map((rd) => [rd.index, rd])));
+  const indices = [...new Set(runs.flatMap((r) => r.reads.map((rd) => rd.index)))].sort((a, b) => a - b);
+  const reads: ArRead[] = indices.map((i) => {
+    let best: ArRead | null = null;
+    let bestScore = -Infinity;
+    byIndex.forEach((m, run) => {
+      const rd = m.get(i);
+      if (!rd) return;
+      const merged = rd.tradeId != null ? idOf.get(`${run}:${rd.tradeId}`) : undefined;
+      // holding the merged trade > furthest along > a run whose own (dropped) trade is open
+      const score =
+        merged != null
+          ? 100
+          : rd.tradeId != null
+            ? -1
+            : STATE_RANK[rd.checks.confirmation.state] * 10 + STATE_RANK[rd.checks.location.state] - run * 0.01;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { ...rd, tradeId: merged ?? null };
+      }
+    });
+    return best!;
+  });
+  // the resting order: the earliest one that would not overlap the merged trades
+  const pending =
+    runs
+      .map((r) => r.pending)
+      .filter((p): p is ArPendingOrder => p != null && p.confirmIndex > busyUntil)
+      .sort((a, b) => a.confirmIndex - b.confirmIndex)[0] ?? null;
+  return { reads, trades, skips, pending };
+}
+
+function runArStrategyOne(
   bars: Bar[],
   opts: {
     timeZone: string;
@@ -1048,10 +1165,10 @@ export function runArStrategy(
   const structural = cfg.envRule === 'structure';
   const envs1h = structural ? null : envAsOf(bars, chartSecs, timeZone, 3600, cfg.envWindow);
   const envs4h = structural ? null : envAsOf(bars, chartSecs, timeZone, 14400, cfg.envWindow4h);
-  const structOn = (tf: Bar[]) =>
-    structureReads(tf, swings(tf, cfg.swingMult).pivots, 0.25, 14, { hold: cfg.breakHolds, equalMult: cfg.equalSwings });
-  const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, 14400, structOn) : null;
-  const struct1h = structural ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn) : null;
+  const structOn = (mult: number) => (tf: Bar[]) =>
+    structureReads(tf, swings(tf, mult).pivots, 0.25, 14, { hold: cfg.breakHolds, equalMult: cfg.equalSwings });
+  const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, 14400, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
+  const struct1h = structural ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
   const dayRange =
     structural && cfg.chopRule === 'day'
       ? tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone)))
@@ -1134,13 +1251,17 @@ export function runArStrategy(
 
   const lastDecidable = opts.formingLast ? bars.length - 2 : bars.length - 1;
 
-  /** Was a same-side zone standing at the close of `asOf` under (long) / over (short) `price`? */
+  // `footprint: 'ticks'` (the base rule): only stacks printed on recorded-tick footprints count, as the continuation's
+  // and the AR trader's (which builds no estimates). The chart's footprints mix in estimates from 1-minute bars, and an
+  // estimated stack used to pass the stack-zone fill (2026-12-16).
+  const fillZones = opts.stacks ? (ticksOnly ? opts.stacks.zones.filter((z) => !z.estimated) : opts.stacks.zones) : [];
+  /** Was a same-side zone standing at the close of `asOf` holding the fill `price` (± about one footprint row)? */
   const stackAt = (dir: 'long' | 'short', price: number, confirmIndex: number, asOf: number): StackFlag | null => {
     if (!opts.stacks) return null;
-    if (!opts.stacks.covered[confirmIndex]) return 'no data';
+    if (!opts.stacks.covered[confirmIndex] || (ticksOnly && fps && fps[confirmIndex] == null)) return 'no data';
     // about one footprint row of slack: 0.1 × ATR 14
     const tol = (a14[asOf] ?? 0) * 0.1;
-    return zoneAt(opts.stacks.zones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
+    return zoneAt(fillZones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null) =>
     !cfg.requireStack

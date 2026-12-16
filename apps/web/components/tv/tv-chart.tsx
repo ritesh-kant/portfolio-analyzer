@@ -4858,6 +4858,12 @@ export function TvChart({
             <span aria-hidden="true" className={priceLegendOpen ? 'rotate-180' : ''}><Icons.chevron size={14} /></span>
           </button>
         )}
+        {/* Where the footprint's numbers come from: in the title line, clear of the candles. */}
+        {fp.on && bars.length > 0 && (
+          <span className="pointer-events-auto">
+            <FootprintCoverage {...footprintCoverage} />
+          </span>
+        )}
       </div>
       {bar && candleDetailsOpen && (
         <dl id={candleDetailsId} className="flex flex-wrap gap-x-3 text-[12px] tabular-nums text-[#d1d4dc]">
@@ -5517,61 +5523,71 @@ export function TvChart({
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           {(paperTrade || reviewGamma) && (
-            <div data-tv-ui className="shrink-0 border-b border-[#363a45] bg-[#1e222d] px-2.5 py-1.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-semibold text-[#a9c0ff]">{paperTrade ? 'Reviewing paper trade' : 'Reviewing trade gamma'}</span>
-                  <span className="font-semibold text-[#d1d4dc]">{reviewLabel}</span>
+            <div data-tv-ui className="relative shrink-0 border-b border-[#363a45] bg-[#1e222d] px-2.5 py-1 text-xs">
+              {/* One line, so the chart keeps its height; the levels open as a dropdown over the chart. */}
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <div role="status" className="flex min-w-0 flex-1 items-baseline gap-x-2 overflow-hidden">
+                  <span className="shrink-0 font-semibold text-[#a9c0ff]">{paperTrade ? 'Reviewing' : 'Trade gamma'}</span>
+                  <span className="min-w-0 truncate font-semibold text-[#d1d4dc]" title={reviewLabel}>{reviewLabel}</span>
                   {reviewPnl != null && (
-                    <span className={`tabular-nums ${reviewPnl >= 0 ? 'text-[#5dd5bb]' : 'text-[#ff8d96]'}`}>
+                    <span className={`shrink-0 tabular-nums ${reviewPnl >= 0 ? 'text-[#5dd5bb]' : 'text-[#ff8d96]'}`}>
                       {reviewPnl >= 0 ? '+' : '−'}{reviewCurrency}{Math.abs(reviewPnl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                       {paperTrade?.booked?.money ? ' net' : paperTrade?.booked ? ' gross' : ''}
                     </span>
                   )}
-                  {!paperTrade && <span className="text-[#b2b5be]" title={gammaDetail}>{gammaLabel}</span>}
+                  {!paperTrade && <span className="min-w-0 truncate text-[#b2b5be]" title={gammaDetail}>{gammaLabel}</span>}
                 </div>
-                <button
-                  type="button"
-                  onClick={paperTrade ? () => goLiveRef.current() : () => setArGammaPin(null)}
-                  className="min-h-8 shrink-0 rounded border border-[#6a7283] px-2 text-[#f0f3fa] hover:bg-[#2a2e39] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]"
-                >
-                  {paperTrade ? 'Return to live chart' : 'Show today’s gamma'}
-                </button>
-              </div>
-              {paperTrade && (
-                <details key={paperTrade.booked?.key ?? `${paperTrade.symbol}:${paperTrade.t}`} className="mt-1">
-                  <summary className="min-h-8 cursor-pointer rounded py-2 font-semibold text-[#d1d4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
-                    Trade and gamma levels
-                  </summary>
-                  <div className="tv-scroll grid max-h-[32dvh] grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4 overflow-y-auto pb-2 pr-2" role="region" aria-label="Trade and gamma prices" tabIndex={0}>
-                    <div>
-                      <h3 className="mb-1 font-semibold">Trade prices</h3>
-                      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
-                        {tradeLevels.map(([label, value], i) => (
-                          <div key={i} className="contents">
-                            <dt className="text-[#b2b5be]">{label}</dt>
-                            <dd className="text-right">{value == null ? '—' : reviewPriceFormat.format(value)}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                    <div>
-                      <h3 className="mb-1 font-semibold">Historical gamma levels</h3>
-                      <p className="mb-1 text-[#b2b5be]">{gammaDetail}</p>
-                      {pinnedGammaLevels.length > 0 && (
+                {paperTrade && (
+                  <details key={paperTrade.booked?.key ?? `${paperTrade.symbol}:${paperTrade.t}`} className="group shrink-0">
+                    <summary
+                      title="Trade prices and the gamma levels at the time"
+                      className="flex cursor-pointer list-none items-center gap-1 rounded px-1.5 py-0.5 text-[#b2b5be] hover:bg-[#2a2e39] hover:text-[#d1d4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] [&::-webkit-details-marker]:hidden"
+                    >
+                      Levels <span aria-hidden className="text-[10px] transition-transform group-open:rotate-180">▾</span>
+                    </summary>
+                    <div
+                      className="tv-scroll absolute inset-x-2 top-full z-30 mt-1 grid max-h-[50dvh] grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-4 overflow-y-auto whitespace-normal rounded-md border border-[#363a45] bg-[#1e222d] p-3 shadow-xl"
+                      role="region"
+                      aria-label="Trade and gamma prices"
+                      tabIndex={0}
+                    >
+                      <div>
+                        <h3 className="mb-1 font-semibold">Trade prices</h3>
                         <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
-                          {pinnedGammaLevels.map(({ price, name }) => (
-                            <div key={`${price}:${name}`} className="contents">
-                              <dt className="text-[#b2b5be]">{name}</dt>
-                              <dd className="text-right">{reviewPriceFormat.format(price)}</dd>
+                          {tradeLevels.map(([label, value], i) => (
+                            <div key={i} className="contents">
+                              <dt className="text-[#b2b5be]">{label}</dt>
+                              <dd className="text-right">{value == null ? '—' : reviewPriceFormat.format(value)}</dd>
                             </div>
                           ))}
                         </dl>
-                      )}
+                      </div>
+                      <div>
+                        <h3 className="mb-1 font-semibold">Historical gamma levels</h3>
+                        <p className="mb-1 text-[#b2b5be]">{gammaDetail}</p>
+                        {pinnedGammaLevels.length > 0 && (
+                          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
+                            {pinnedGammaLevels.map(({ price, name }) => (
+                              <div key={`${price}:${name}`} className="contents">
+                                <dt className="text-[#b2b5be]">{name}</dt>
+                                <dd className="text-right">{reviewPriceFormat.format(price)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </details>
-              )}
+                  </details>
+                )}
+                <button
+                  type="button"
+                  onClick={paperTrade ? () => goLiveRef.current() : () => setArGammaPin(null)}
+                  title={paperTrade ? 'Return to live chart' : 'Show today’s gamma'}
+                  className="shrink-0 rounded border border-[#4a5060] px-2 py-0.5 text-[#f0f3fa] hover:bg-[#2a2e39] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]"
+                >
+                  {paperTrade ? '× Live chart' : 'Today’s gamma'}
+                </button>
+              </div>
             </div>
           )}
           <div
@@ -5801,11 +5817,6 @@ export function TvChart({
                 No data for {symbol} on {tf.label}.
               </div>
             ) : null}
-            {fp.on && bars.length > 0 && (
-              <div className="absolute right-[76px] top-12 z-10">
-                <FootprintCoverage {...footprintCoverage} />
-              </div>
-            )}
             {btUi.on && bigTradeTip && (
               <div
                 className="pointer-events-none absolute z-20 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[11px] tabular-nums text-[#d1d4dc] shadow"
