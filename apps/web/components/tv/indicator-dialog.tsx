@@ -766,6 +766,42 @@ export function ArStrategyFields({
       {toggle && !toggle.on ? <div className="pb-1 text-[11px] leading-snug text-[#787b86]">{toggle.offNote}</div> : children}
     </div>
   );
+  const zoneFilters = (
+    <>
+        <Check
+          label="Zone must sit outside the value area"
+          changed={changed('requireOutsideValue')}
+          checked={v.requireOutsideValue}
+          onChange={(on) => set({ requireOutsideValue: on })}
+        />
+        <Check
+          label="Fill must be in a stacked-imbalance zone (estimated)"
+          changed={changed('requireStack')}
+          checked={v.requireStack}
+          onChange={(on) => set({ requireStack: on })}
+        />
+        {v.requireStack && (
+          <>
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Stacked imbalance ratio
+              <select
+                value={v.stackRatio ?? 3}
+                onChange={(e) => set({ stackRatio: Number(e.target.value) })}
+                {...controlStyle('stackRatio', 'w-40')}
+              >
+                <option value={3}>3× (ours, the AR trader&apos;s)</option>
+                <option value={4}>4× (his 400 % filter)</option>
+              </select>
+            </label>
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              A row is imbalanced when one side is at least this × the other on the diagonal; 3 such rows in a row are a
+              stack. One ratio serves the stack-zone fill and the continuation stacks. Chart only: the AR auto trader
+              always uses 3×. On the 35 recorded sessions (30 Nov–4 Dec) 4× found 24% fewer stacks and the same trades.
+            </div>
+          </>
+        )}
+    </>
+  );
   const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on';
   const time = (label: string, value: number, key: 'windowStart' | 'windowEnd' | 'flatAt') => (
     <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
@@ -936,7 +972,7 @@ export function ArStrategyFields({
             Every location is off: no candle can be a place to trade, so the strategy takes no trades.
           </div>
         )}
-        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs'], <>
+        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Range (where the Fib is drawn)
           <select
@@ -1001,12 +1037,13 @@ export function ArStrategyFields({
           checked={v.sessionLegs}
           onChange={(on) => set({ sessionLegs: on })}
         />
+        {zoneFilters}
         </>, {
           on: v.fibZones,
           onChange: (on) => set({ fibZones: on }),
           offNote: 'Off: Fib zones are not traded. The week range and swings are still followed, so the week range still sets the trend.',
         })}
-        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack'], <>
+        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Gamma read from
           <select
@@ -1059,55 +1096,23 @@ export function ArStrategyFields({
           target the next major level. The band, the snapshot age and which levels count in which regime are ours.
           Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
         </div>
+        {zoneFilters}
         </>, {
           on: v.gammaLocations,
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionLevels'], <>
+        {sub('Previous-session levels (test)', ['sessionLevels', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
         </div>
+        {zoneFilters}
         </>, {
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),
           offNote: "Off (default): the previous session's high, low and value area (PDH / PDL, VAH / POC / VAL) are not locations.",
         })}
-        {sub('Zone filters', ['requireOutsideValue', 'requireStack', 'stackRatio'], <>
-        <Check
-          label="Zone must sit outside the value area"
-          changed={changed('requireOutsideValue')}
-          checked={v.requireOutsideValue}
-          onChange={(on) => set({ requireOutsideValue: on })}
-        />
-        <Check
-          label="Fill must be in a stacked-imbalance zone (estimated)"
-          changed={changed('requireStack')}
-          checked={v.requireStack}
-          onChange={(on) => set({ requireStack: on })}
-        />
-        {v.requireStack && (
-          <>
-            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
-              Stacked imbalance ratio
-              <select
-                value={v.stackRatio ?? 3}
-                onChange={(e) => set({ stackRatio: Number(e.target.value) })}
-                {...controlStyle('stackRatio', 'w-40')}
-              >
-                <option value={3}>3× (ours, the AR trader&apos;s)</option>
-                <option value={4}>4× (his 400 % filter)</option>
-              </select>
-            </label>
-            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-              A row is imbalanced when one side is at least this × the other on the diagonal; 3 such rows in a row are a
-              stack. One ratio serves the stack-zone fill and the continuation stacks. Chart only: the AR auto trader
-              always uses 3×. On the 35 recorded sessions (30 Nov–4 Dec) 4× found 24% fewer stacks and the same trades.
-            </div>
-          </>
-        )}
-        </>)}
       </Group>
       <Group title="Confirmation (footprint)" {...group('confirmation')}>
         {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare'], <>
