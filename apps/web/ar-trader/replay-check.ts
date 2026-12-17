@@ -6,7 +6,7 @@ import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
 import { type BookedTrade, type SessionData, CANDLE_SECS, buildRun, istDay, marketOf, resolveCfg, sessionOpen } from './core.ts';
 import { CLOSE_MIN, OPEN_MIN } from './calendar.ts';
 import { REPO_ROOT, loadEnv } from './env.ts';
-import { ArStore, closeMongo } from './store.ts';
+import { ArStore, closeMongo, controlCfg } from './store.ts';
 
 /**
  * Replay check: re-run the strategy ONCE, on everything a session recorded (the history it started with, the
@@ -121,7 +121,8 @@ async function main(): Promise<number> {
       bookFromS = s.meta.bookFromS;
       booked = await store.tradesOf(a.account!, { day, market: a.market });
       declined = new Set();
-      cfg = booked[0]?.settings ?? resolveCfg({ ...(await store.readControl()).nse, ...(await store.readControl()).shared });
+      const control = await store.readControl();
+      cfg = booked[0]?.settings ?? resolveCfg(controlCfg(control), !!control.live);
     } finally {
       await closeMongo();
     }

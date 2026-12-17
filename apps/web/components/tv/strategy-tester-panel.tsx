@@ -10,7 +10,7 @@ import {
   arSummary,
 } from '../../lib/tv/ar-strategy';
 import { arMarket } from '../../lib/tv/ar';
-import { dropGamma, sharedPart } from '../../lib/tv/ar-shared';
+import { dropGamma, sharedPart, untestedLive } from '../../lib/tv/ar-shared';
 import { usePanelHeight } from './panel-height';
 import { load, save } from '../../lib/tv/storage';
 import type { IndicatorCfg } from '../../lib/tv/indicator-defs';
@@ -1174,7 +1174,22 @@ const VARIANT_PRESETS_KEY = 'tv:arVariantPresets';
 const compareButton = 'rounded border border-[#363a45] px-2 py-1 text-[12px] text-[#d1d4dc] hover:bg-[#1e222d]';
 const presetInput = 'max-w-44 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[12px] text-[#d1d4dc]';
 
-type VariantPreset = { name: string; settings: Partial<ArStrategyCfg> };
+type VariantPreset = { name: string; settings: Partial<ArStrategyCfg>; updatedAt?: number };
+type LivePreset = { name: string; appliedAt: number };
+
+const PRESETS_API = '/api/chart/ar-auto/presets';
+const LIVE_API = '/api/chart/ar-auto/live';
+/** Set once this browser's presets have been uploaded, so a preset deleted elsewhere is never uploaded again. */
+const PRESETS_SYNCED_KEY = 'tv:arVariantPresetsSynced';
+
+async function api<T = unknown>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...init });
+  const body = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+  return body as T;
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function readVariantPresets(): VariantPreset[] {
   const stored = JSON.parse(localStorage.getItem(VARIANT_PRESETS_KEY) ?? '[]');
@@ -1197,13 +1212,52 @@ function VariantPresets({
   const [draft, setDraft] = useState<{ name: string; originalName?: string; updateSettings?: boolean } | null>(null);
   const [message, setMessage] = useState('');
   const [loadedName, setLoadedName] = useState<string | null>(null);
+  const [live, setLive] = useState<LivePreset | null>(null);
 
-  useEffect(() => {
+  const refreshLive = async () => {
     try {
-      setPresets(readVariantPresets());
+      setLive((await api<{ live: LivePreset | null }>(LIVE_API)).live);
+    } catch {
+      // the trader's status is optional here; the menu still works
+    }
+  };
+
+  // The presets live in Mongo (shared by every browser and the deployed site); localStorage is only a cache, shown
+  // at once and used when the server cannot be reached. The first time, this browser's own presets are uploaded.
+  useEffect(() => {
+    let stop = false;
+    let cached: VariantPreset[] = [];
+    try {
+      cached = readVariantPresets();
+      setPresets(cached);
     } catch {
       setMessage('Saved presets could not be opened.');
     }
+    void (async () => {
+      try {
+        const { presets: remote } = await api<{ presets: VariantPreset[] }>(PRESETS_API);
+        let list = remote;
+        if (!localStorage.getItem(PRESETS_SYNCED_KEY)) {
+          const missing = cached.filter((c) => !remote.some((r) => sameName(r.name, c.name)));
+          await Promise.all(missing.map((p) => api(PRESETS_API, { method: 'POST', body: JSON.stringify({ name: p.name, settings: p.settings }) })));
+          localStorage.setItem(PRESETS_SYNCED_KEY, '1');
+          if (missing.length) {
+            list = [...remote, ...missing];
+            setMessage(`Moved ${missing.length} preset${missing.length > 1 ? 's' : ''} from this browser to the server`);
+          }
+        }
+        if (stop) return;
+        localStorage.setItem(VARIANT_PRESETS_KEY, JSON.stringify(list));
+        setPresets(list);
+      } catch {
+        if (!stop) setMessage('Showing this browser’s presets: the server could not be reached.');
+      }
+      if (!stop) await refreshLive();
+    })();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const persist = (next: VariantPreset[]) => {
@@ -1211,49 +1265,74 @@ function VariantPresets({
     setPresets(next);
   };
 
-  const save = ({ name, originalName, updateSettings }: NonNullable<typeof draft>) => {
+  const makeLive = async (preset: VariantPreset) => {
+    const untested = untestedLive(preset.settings).map((k) => SETTING[k as keyof ArStrategyCfg] ?? k);
+    const ok = window.confirm(
+      `Make “${preset.name}” the live paper-trading settings?\n\n` +
+      'The AR auto trader switches to this preset (as saved) within about 10 seconds, for every future. Setups confirmed ' +
+      'before then are not booked. Changes made on the chart stop reaching the trader until you press Stop. The ' +
+      'on/off switch and lots stay as they are.' +
+      (untested.length ? `\n\nSettings the trader has not run live before: ${untested.join(', ')}.` : ''),
+    );
+    if (!ok) return;
+    try {
+      await api(LIVE_API, { method: 'POST', body: JSON.stringify({ name: preset.name }) });
+      await refreshLive();
+      setMessage(`“${preset.name}” is now the live paper-trading setting`);
+    } catch (e) {
+      setMessage(`Could not make it live: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const stopLive = async () => {
+    if (!window.confirm('Stop following the preset? The trader goes back to the settings of the chart.')) return;
+    try {
+      await api(LIVE_API, { method: 'POST', body: JSON.stringify({ clear: true }) });
+      setLive(null);
+      setMessage('The trader follows the chart’s settings again');
+    } catch (e) {
+      setMessage(`Could not stop it: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const save = async ({ name, originalName, updateSettings }: NonNullable<typeof draft>) => {
     const trimmedName = name.trim();
     if (!trimmedName) {
       setMessage('Enter a preset name.');
       return;
     }
-    try {
-      const saved = readVariantPresets();
-      const original = saved.find((preset) => preset.name === originalName);
-      if (originalName !== undefined && !original) {
-        setPresets(saved);
-        setMessage('That preset is no longer available.');
-        return;
-      }
-      if (saved.some((preset) => preset !== original && preset.name.toLowerCase() === trimmedName.toLowerCase())) {
-        setMessage('That preset name is already in use.');
-        return;
-      }
-      const preset = { name: trimmedName, settings: original && !updateSettings ? original.settings : settings };
-      persist(original ? saved.map((item) => item === original ? preset : item) : [...saved, preset]);
-      if (!original || updateSettings || loadedName === original.name) setLoadedName(trimmedName);
-      setDraft(null);
-      setMessage(original ? `Updated “${trimmedName}”` : `Saved “${trimmedName}”`);
-    } catch {
-      setMessage('Preset could not be saved.');
+    const saved = presets;
+    const original = saved.find((preset) => preset.name === originalName);
+    if (originalName !== undefined && !original) {
+      setMessage('That preset is no longer available.');
+      return;
     }
+    if (saved.some((preset) => preset !== original && sameName(preset.name, trimmedName))) {
+      setMessage('That preset name is already in use.');
+      return;
+    }
+    const preset: VariantPreset = { name: trimmedName, settings: original && !updateSettings ? original.settings : settings, updatedAt: Date.now() };
+    try {
+      await api(PRESETS_API, { method: 'POST', body: JSON.stringify({ name: trimmedName, settings: preset.settings, rename: original?.name }) });
+    } catch (e) {
+      setMessage(`Preset could not be saved to the server: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    persist(original ? saved.map((item) => item === original ? preset : item) : [...saved, preset]);
+    if (!original || updateSettings || loadedName === original.name) setLoadedName(trimmedName);
+    setDraft(null);
+    setMessage(original ? `Updated “${trimmedName}”` : `Saved “${trimmedName}”`);
   };
 
-  const deletePreset = (name: string) => {
-    if (!window.confirm(`Delete preset “${name}”?`)) return;
+  const deletePreset = async (name: string) => {
+    if (!window.confirm(`Delete preset “${name}”?${live && sameName(live.name, name) ? '\n\nIt is the live setting: the trader keeps its copy until you press Stop.' : ''}`)) return;
     try {
-      const saved = readVariantPresets();
-      const next = saved.filter((preset) => preset.name !== name);
-      if (next.length === saved.length) {
-        setPresets(saved);
-        setMessage('That preset is no longer available.');
-        return;
-      }
-      persist(next);
-      setMessage(`Deleted “${name}”`);
-    } catch {
-      setMessage('Preset could not be deleted.');
+      await api(`${PRESETS_API}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+    } catch (e) {
+      setMessage(`Preset could not be deleted: ${e instanceof Error ? e.message : String(e)}`);
+      return;
     }
+    persist(presets.filter((preset) => preset.name !== name));
+    setMessage(`Deleted “${name}”`);
   };
 
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -1274,6 +1353,7 @@ function VariantPresets({
     return () => document.removeEventListener('mousedown', closeOutside);
   }, []);
   return (
+    <>
     <details ref={menuRef} className="relative" onToggle={() => setDraft(null)}>
       <summary
         className={`${compareButton} flex cursor-pointer list-none select-none items-center gap-1`}
@@ -1294,7 +1374,7 @@ function VariantPresets({
           className="flex items-center gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
-            save({ name: draft?.name ?? '' });
+            void save({ name: draft?.name ?? '' });
           }}
         >
           <input
@@ -1331,18 +1411,34 @@ function VariantPresets({
                 >
                   {preset.name}
                 </button>
+                {live && sameName(live.name, preset.name) ? (
+                  <span
+                    className="rounded bg-[#26a69a]/20 px-1 text-[11px] text-[#26a69a]"
+                    title={preset.updatedAt && preset.updatedAt > live.appliedAt ? 'Live, but the preset was saved again since: the trader still runs the earlier copy. Make it live again to switch.' : 'The AR auto trader runs these settings'}
+                  >
+                    {preset.updatedAt && preset.updatedAt > live.appliedAt ? 'live · older' : 'live'}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="px-1 text-[11px] text-[#787b86] hover:text-[#26a69a]"
+                  title="Make this saved preset the settings of the live paper trader"
+                  onClick={() => void makeLive(preset)}
+                >
+                  Make live
+                </button>
                 <button
                   type="button"
                   className="px-1 text-[11px] text-[#787b86] hover:text-[#d1d4dc]"
                   title="Overwrite with the current variant settings"
-                  onClick={() => save({ name: preset.name, originalName: preset.name, updateSettings: true })}
+                  onClick={() => void save({ name: preset.name, originalName: preset.name, updateSettings: true })}
                 >
                   Update
                 </button>
                 <button
                   type="button"
                   className="px-1 text-[11px] text-[#787b86] hover:text-[#f23645]"
-                  onClick={() => deletePreset(preset.name)}
+                  onClick={() => void deletePreset(preset.name)}
                 >
                   Delete
                 </button>
@@ -1353,6 +1449,19 @@ function VariantPresets({
         {message && <p role="status" className="mt-1.5 break-all text-[11px] text-[#b2b5be]">{message}</p>}
       </div>
     </details>
+    {live && (
+      <span
+        className="flex items-center gap-1.5 rounded border border-[#26a69a]/40 bg-[#26a69a]/10 px-2 py-1 text-[12px] text-[#26a69a]"
+        title={`The AR auto trader runs the saved preset “${live.name}” (since ${new Date(live.appliedAt).toLocaleString()}). Changes made on the chart do not reach it.`}
+      >
+        <span aria-hidden>●</span>
+        <span>Live: <span className="font-medium">{live.name}</span></span>
+        <button type="button" onClick={() => void stopLive()} className="text-[#787b86] underline decoration-dotted hover:text-[#d1d4dc]" title="Go back to following the chart's settings">
+          Stop
+        </button>
+      </span>
+    )}
+    </>
   );
 }
 

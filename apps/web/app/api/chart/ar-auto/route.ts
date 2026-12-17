@@ -54,7 +54,13 @@ export async function GET(req: Request) {
       markets: ofAccount(account).map((b) => String(b._id).split(':')[1]).filter((m): m is string => !!m).sort(),
       heartbeat,
       running: heartbeat != null && now - heartbeat.at < AR_AUTO_STALE_MS,
-      control: { enabled: control.enabled, lots: control.lots, initial: control.initial, updatedAt: control.updatedAt },
+      control: {
+        enabled: control.enabled,
+        lots: control.lots,
+        initial: control.initial,
+        updatedAt: control.updatedAt,
+        live: control.live ? { name: control.live.name, appliedAt: control.live.appliedAt } : null,
+      },
       trades,
       view: accountView(trades, control.initial, mine?.lastPrice ?? null, market),
     };

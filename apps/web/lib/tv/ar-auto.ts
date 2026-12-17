@@ -18,7 +18,7 @@ export interface ArAutoResponse {
   heartbeat: Heartbeat | null;
   /** The heartbeat is fresh (the process is alive). */
   running: boolean;
-  control: { enabled: boolean; lots: number; initial: number; updatedAt: number };
+  control: { enabled: boolean; lots: number; initial: number; updatedAt: number; live?: { name: string; appliedAt: number } | null };
   /** Newest last, at most 100. */
   trades: BookedTrade[];
   view: AccountView | null;

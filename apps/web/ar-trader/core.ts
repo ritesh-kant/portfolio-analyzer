@@ -107,13 +107,14 @@ export function fiveMinute(minutes: Bar[]): Bar[] {
 }
 
 /** The strategy's settings for NSE: the chart's NSE defaults, the shared AR Strategy settings on top. */
-export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined): ArStrategyCfg {
+export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, keepFlowRule = false): ArStrategyCfg {
   // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
   const { gamma: _old, ...rest } = saved ?? {};
   void _old;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
   // 'range' is a chart-only test rule (2026-12-02): the trader keeps the decision tree
-  const flowRule = rest.flowRule === 'range' ? 'tree' : rest.flowRule;
+  // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
+  const flowRule = rest.flowRule === 'range' && !keepFlowRule ? 'tree' : rest.flowRule;
   return { ...arStrategyDefaults(NSE_TZ), ...rest, ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
 }
 
@@ -277,6 +278,11 @@ export interface BookedTrade {
   checklist: Record<StepKey, Check> | null;
   /** The full strategy settings it was taken with. */
   settings: ArStrategyCfg;
+  /**
+   * The saved preset that was live when it was booked; null = the chart's own settings; absent on trades from before
+   * 2026-12-17 (unknown).
+   */
+  preset?: string | null;
   /** Gamma regime and levels when it was confirmed; null without a snapshot (absent on trades from before 11-28). */
   gamma?: ArTrade['gamma'];
   /** First tick seen through the fill / exit price (what triggered it live), ms. */
@@ -293,6 +299,8 @@ export interface BookCtx {
   day: string;
   contract: Contract;
   cfg: ArStrategyCfg;
+  /** The saved preset made live now (null = the chart's settings): stamped on each trade booked. */
+  preset?: string | null;
   lots: number;
   enabled: boolean;
   /** Trades confirmed on candles that closed before this (unix s) are not booked: the service was not running. */
@@ -402,6 +410,7 @@ export class Book {
       flow: null,
       checklist: result.reads[confirmIndex]?.checks ?? null,
       settings: ctx.cfg,
+      preset: ctx.preset ?? null,
       liveFillAt: null,
       liveExitAt: null,
       events: [],

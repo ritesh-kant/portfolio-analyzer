@@ -23,7 +23,7 @@ import {
 } from './core.ts';
 import type { History } from './history.ts';
 import type { FeedMarket } from './proto.ts';
-import { type ArStore, type Control, DEFAULT_CONTROL, type Heartbeat } from './store.ts';
+import { type ArStore, type Control, controlCfg, DEFAULT_CONTROL, type Heartbeat } from './store.ts';
 
 /**
  * One trading session of the AR auto paper trader. Fed by the live Upstox feed (main.ts) or a replayed one
@@ -181,7 +181,7 @@ export class Trader {
   }
 
   private applyControl() {
-    const next = resolveCfg({ ...this.control.nse, ...this.control.shared });
+    const next = resolveCfg(controlCfg(this.control), !!this.control.live);
     if (this.deps.mode === 'replay' && this.deps.footprint) next.footprint = this.deps.footprint;
     if (JSON.stringify(next) !== JSON.stringify(this.cfg)) {
       if (this.data) {
@@ -358,6 +358,7 @@ export class Trader {
       day: this.day,
       contract: this.data.contract,
       cfg: this.cfg,
+      preset: this.control.live?.name ?? null,
       lots: Math.max(1, Math.round(this.control.lots || 1)),
       enabled: this.enabled(),
       bookFromS: this.bookFromS,

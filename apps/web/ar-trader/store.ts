@@ -33,10 +33,35 @@ export interface Control {
   nse: Partial<ArStrategyCfg>;
   lots: number;
   initial: number;
+  /**
+   * A saved preset made live: its settings (a snapshot, so editing the preset later changes nothing live) win over
+   * `shared` and `nse`, and the chart's own edits stop reaching the trader until it is cleared.
+   */
+  live?: LiveSettings | null;
   updatedAt: number;
 }
 
-export const DEFAULT_CONTROL: Omit<Control, '_id' | 'updatedAt'> = { enabled: false, shared: {}, nse: {}, lots: 1, initial: 500_000 };
+export interface LiveSettings {
+  name: string;
+  cfg: Partial<ArStrategyCfg>;
+  appliedAt: number;
+}
+
+/** A saved Strategy Tester variant: a name and its AR Strategy settings. */
+export interface PresetDoc {
+  /** The name, lower-cased: names are unique whatever their case. */
+  _id: string;
+  name: string;
+  settings: Partial<ArStrategyCfg>;
+  updatedAt: number;
+}
+
+export const DEFAULT_CONTROL: Omit<Control, '_id' | 'updatedAt'> = { enabled: false, shared: {}, nse: {}, lots: 1, initial: 500_000, live: null };
+
+/** The settings the trader runs: the chart's, then the live preset over them. */
+export function controlCfg(c: Pick<Control, 'shared' | 'nse' | 'live'>): Partial<ArStrategyCfg> {
+  return { ...c.nse, ...c.shared, ...(c.live?.cfg ?? {}) };
+}
 
 export interface Heartbeat {
   _id: string;
@@ -127,6 +152,9 @@ export class ArStore {
   get control(): Collection<Control> {
     return this.db.collection<Control>('ar_auto_control');
   }
+  get presets(): Collection<PresetDoc> {
+    return this.db.collection<PresetDoc>('ar_presets');
+  }
   get heartbeat(): Collection<Heartbeat> {
     return this.db.collection<Heartbeat>('ar_auto_heartbeat');
   }
@@ -160,6 +188,19 @@ export class ArStore {
     // an account with sessions but no trades (a replay that booked nothing) still gets its tab
     const [a, b] = await Promise.all([this.trades.distinct('account'), this.sessions.distinct('account')]);
     return [...new Set([...(a as string[]), ...(b as string[])])];
+  }
+
+  async listPresets(): Promise<PresetDoc[]> {
+    return this.presets.find({}).sort({ updatedAt: 1 }).toArray();
+  }
+
+  async savePreset(name: string, settings: Partial<ArStrategyCfg>, rename?: string): Promise<void> {
+    if (rename && rename.toLowerCase() !== name.toLowerCase()) await this.presets.deleteOne({ _id: rename.toLowerCase() });
+    await this.presets.replaceOne({ _id: name.toLowerCase() }, { name, settings, updatedAt: Date.now() }, { upsert: true });
+  }
+
+  async deletePreset(name: string): Promise<boolean> {
+    return (await this.presets.deleteOne({ _id: name.toLowerCase() })).deletedCount > 0;
   }
 
   async readControl(): Promise<Control> {

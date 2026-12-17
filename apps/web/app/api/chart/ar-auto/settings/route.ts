@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { AR_PER_MARKET, traderPart } from '../../../../../lib/tv/ar-shared';
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
+import { AR_PER_MARKET, cleanCfg, traderPart } from '../../../../../lib/tv/ar-shared';
+import type { ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
 import { ArStore } from '../../../../../ar-trader/store';
 
 /**
@@ -13,17 +13,6 @@ import { ArStore } from '../../../../../ar-trader/store';
 export const dynamic = 'force-dynamic';
 
 
-function clean(cfg: Record<string, unknown>): Partial<ArStrategyCfg> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(cfg)) {
-    const def = (AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>)[k];
-    if (def === undefined || typeof v !== typeof def) continue;
-    if (typeof v === 'number' && !Number.isFinite(v)) continue;
-    out[k] = v;
-  }
-  return out as Partial<ArStrategyCfg>;
-}
-
 export async function POST(req: Request) {
   let body: { cfg?: Record<string, unknown>; nse?: boolean };
   try {
@@ -31,7 +20,7 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'bad JSON' }, { status: 400 });
   }
-  const cfg = clean(body.cfg ?? {});
+  const cfg = cleanCfg(body.cfg ?? {});
   const patch: { shared: Partial<ArStrategyCfg>; nse?: Partial<ArStrategyCfg> } = { shared: traderPart(cfg) };
   if (body.nse) {
     const nse: Record<string, unknown> = {};

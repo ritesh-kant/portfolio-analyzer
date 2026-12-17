@@ -5,7 +5,9 @@ import { Book, accountView, crosses, fiveMinute, resolveCfg, sessionOpen } from 
 import { decodeFeed, encodeFeed } from '../../ar-trader/proto.ts';
 import { synthesizeFeed } from '../../ar-trader/replay-feed.ts';
 import { checkSession } from '../../ar-trader/replay-check.ts';
+import { controlCfg } from '../../ar-trader/store.ts';
 import { Trader } from '../../ar-trader/trader.ts';
+import { cleanCfg, untestedLive } from './ar-shared.ts';
 import { arAutoStatusLine } from './ar-auto.ts';
 
 // The AR auto paper trader (apps/web/ar-trader/): feed decoding, candles, the paper book and the replay check.
@@ -293,4 +295,50 @@ test('NQ book (ar-trader/nq.ts): $20 a point per contract, the NQ=F chart symbol
   const r = book.apply(fakeRun({ n: 6, trades: [trade({ exitIndex: 5, exit: 106, outcome: 'target', points: 6, r: 3 })] }), ctx({ contract: nq }));
   assert.equal(t.pnl, 120);
   assert.match(r.changes[0].events.at(-1).text, /\$\+120/);
+});
+
+test('ar-trader book: a trade records the live preset it was booked under (null = the chart\u2019s settings)', () => {
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  const own = new Book();
+  own.apply(fakeRun({ n: 3, pending }), ctx());
+  assert.equal(own.list()[0].preset, null);
+  const named = new Book();
+  named.apply(fakeRun({ n: 3, pending }), ctx({ preset: 'stack-imb-fixed-r' }));
+  assert.equal(named.list()[0].preset, 'stack-imb-fixed-r');
+});
+
+test('ar-trader live preset: its settings win over the chart\u2019s; without one nothing changes; the trader keeps its own rules', () => {
+  const shared = { minRR: 2, targetR: 0, stackRatio: 3 };
+  const nse = { flatAt: 15 * 3600 + 15 * 60 };
+  // no live preset (absent or cleared): the chart's settings, as before
+  assert.deepEqual(controlCfg({ shared, nse }), { ...nse, ...shared });
+  assert.deepEqual(controlCfg({ shared, nse, live: null }), { ...nse, ...shared });
+  // a live preset covers the shared and per-market settings it holds, and the rest still come from the chart
+  const live = { name: 'p', appliedAt: 1, cfg: { targetR: 2.2, flatAt: 15 * 3600 + 22 * 60, gammaLocations: true, sessionLevels: 'on' } };
+  const merged = controlCfg({ shared, nse, live });
+  assert.equal(merged.targetR, 2.2);
+  assert.equal(merged.flatAt, 15 * 3600 + 22 * 60);
+  assert.equal(merged.minRR, 2);
+  // chart-only settings now reach the strategy, but the trader still confirms on ticks only and never runs the continuation test
+  const run = resolveCfg({ ...merged, continuation: 'also', footprint: 'estimate' });
+  assert.equal(run.gammaLocations, true);
+  assert.equal(run.sessionLevels, 'on');
+  assert.equal(run.footprint, 'ticks');
+  assert.equal(run.continuation, 'off');
+  // the chart's own 'range' flow rule is still swapped for the tree, but a saved preset made live keeps it
+  assert.equal(resolveCfg({ flowRule: 'range' }).flowRule, 'tree');
+  assert.equal(resolveCfg({ flowRule: 'range' }, true).flowRule, 'range');
+});
+
+test('untestedLive names the preset settings the trader has not run live before', () => {
+  assert.deepEqual(untestedLive({}), []);
+  assert.deepEqual(
+    untestedLive({ gammaLocations: true, fibZones: false, parallelZones: true, flowRule: 'range', stackRatio: 4, continuation: 'also' }).sort(),
+    ['fibZones', 'flowRule', 'parallelZones', 'stackRatio'],
+  );
+});
+
+test('cleanCfg keeps only known settings of the right type, never gamma', () => {
+  const out = cleanCfg({ targetR: 2.2, runner: true, nonsense: 1, minRR: 'two', gamma: 'off', swing4hMult: Number.NaN, fibZones: false });
+  assert.deepEqual(out, { targetR: 2.2, runner: true, fibZones: false });
 });

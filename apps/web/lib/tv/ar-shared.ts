@@ -1,4 +1,4 @@
-import type { ArStrategyCfg } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg } from './ar-strategy.ts';
 
 /**
  * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
@@ -35,8 +35,36 @@ export const TRADER_FLOW_RULES: readonly string[] = ['tree', 'video', 'ours'];
 export function traderPart(cfg: Cfg | undefined): Cfg {
   const out = sharedPart(cfg) as Record<string, unknown>;
   if (out.flowRule !== undefined && !TRADER_FLOW_RULES.includes(out.flowRule as string)) delete out.flowRule;
-  // chart-only test settings never reach the trader
-  for (const k of ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail']) delete out[k];
+  // chart-only test settings never reach the trader through the chart's own edits
+  for (const k of CHART_ONLY_KEYS) delete out[k];
+  return out as Cfg;
+}
+
+/** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
+export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail'];
+
+/**
+ * The settings of a preset the trader has not run live before (chart-only tests set to something other than their
+ * default), for the confirmation before it is made live. The trader still confirms on recorded ticks only and never
+ * runs the continuation test, whatever the preset says.
+ */
+export function untestedLive(cfg: Cfg): string[] {
+  const defaults = AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>;
+  const own = cfg as Record<string, unknown>;
+  const keys = CHART_ONLY_KEYS.filter((k) => !k.startsWith('cont') && own[k] !== undefined && JSON.stringify(own[k]) !== JSON.stringify(defaults[k]));
+  if (cfg.flowRule !== undefined && !TRADER_FLOW_RULES.includes(cfg.flowRule)) keys.push('flowRule');
+  return keys;
+}
+
+/** Only known settings with the default's type (a posted settings object is not trusted); never `gamma`. */
+export function cleanCfg(cfg: Record<string, unknown>): Cfg {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(cfg)) {
+    const def = (AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>)[k];
+    if (def === undefined || k === 'gamma' || typeof v !== typeof def) continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
+    out[k] = v;
+  }
   return out as Cfg;
 }
 

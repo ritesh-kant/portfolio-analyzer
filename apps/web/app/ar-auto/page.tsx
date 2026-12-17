@@ -59,6 +59,19 @@ function DirBadge({ t }: { t: BookedTrade }) {
   );
 }
 
+/** The preset a trade was booked under: shown for a named preset; a trade from the chart's settings (or before this was recorded) shows none. */
+function PresetBadge({ t }: { t: BookedTrade }) {
+  if (!t.preset) return null;
+  return (
+    <span
+      className="inline-block max-w-[9rem] truncate rounded-full bg-sky-100 px-2 py-0.5 align-middle text-[10px] font-bold tracking-wide text-sky-800"
+      title={`Taken under the live preset “${t.preset}”`}
+    >
+      {t.preset}
+    </span>
+  );
+}
+
 function tradeOutcome(t: BookedTrade) {
   if (t.status !== 'closed') return OUTCOMES[t.status];
   return t.outcome ? OUTCOMES[t.outcome] : 'Closed';
@@ -81,6 +94,7 @@ function TradeRow({ t, active, onClick }: { t: BookedTrade; active: boolean; onC
         <span className="block font-semibold">{t.market ?? 'NIFTY'}</span>
         <span className="ar-muted mt-1 block text-sm">
           {t.dir === 'long' ? 'Long' : 'Short'} · {hhmm(cancelled ? t.confirmTime + 300 : t.entryTime ?? t.confirmTime)}
+          {t.preset ? <> · <PresetBadge t={t} /></> : null}
         </span>
       </span>
       <span className="text-right">
@@ -315,6 +329,9 @@ function TradeDetail({ t, account }: { t: BookedTrade; account: string }) {
             <h3 id="ar-detail-title" className="font-display text-xl font-bold sm:text-2xl">{t.market ?? 'NIFTY'} futures</h3>
             <p className="ar-muted mt-1 flex flex-wrap items-center gap-2 text-sm">
               {dateLabel(t.day)} <DirBadge t={t} />
+              {t.preset !== undefined ? (
+                t.preset ? <PresetBadge t={t} /> : <span className="text-xs" title="No saved preset was live: the trader ran the chart's own settings">chart settings</span>
+              ) : null}
             </p>
           </div>
           <Link href={chartUrlFor(focusOf(t))} target="_blank" rel="noopener noreferrer" className="ar-control">
@@ -601,6 +618,13 @@ export default function ArAutoPage() {
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [reload, setReload] = useState(0);
   const refetch = useCallback(() => setReload((n) => n + 1), []);
+  const [live, setLive] = useState<{ name: string; appliedAt: number } | null | undefined>(undefined);
+  useEffect(() => {
+    fetch('/api/chart/ar-auto/live', { cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<{ live: { name: string; appliedAt: number } | null }>) : null))
+      .then((b) => setLive(b ? b.live : undefined))
+      .catch(() => setLive(undefined));
+  }, [reload]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const a = params.get('account');
@@ -663,7 +687,22 @@ export default function ArAutoPage() {
   return (
     <div className="ar-review">
       <header className="ar-page-header">
-        <h1 className="font-display text-3xl font-bold tracking-tight">AR auto trades</h1>
+        <div>
+          <h1 className="font-display text-3xl font-bold tracking-tight">AR auto trades</h1>
+          {live !== undefined && account === 'live' ? (
+            <p className="ar-muted mt-1 text-sm" title="The saved preset the AR auto trader runs (made live from the chart's Strategy Tester, Compare tab)">
+              Live settings:{' '}
+              {live ? (
+                <>
+                  <strong className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-800">{live.name}</strong>
+                  <span> since {new Date(live.appliedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+                </>
+              ) : (
+                <strong>the chart&apos;s own settings</strong>
+              )}
+            </p>
+          ) : null}
+        </div>
         <div className="ar-field ar-account">
           <label htmlFor="ar-account">Account</label>
           <select
