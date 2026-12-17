@@ -611,14 +611,16 @@ test('inDeltaView: range presets, custom dates and the minimum delta', () => {
   assert.ok(inDeltaView(a, v({ range: 'custom' }), newest, dayOf));
 });
 
-test('deltaDepthDays: 3 months at least, then 6 months or a year, custom reaches its start date', () => {
+test('deltaDepthDays: 2 months at least, then 3 or 6 months or a year, custom reaches its start date', () => {
   const now = Date.UTC(2026, 9, 21) / 1000;
   const v = (o) => ({ ...DELTA_VIEW_DEFAULTS, ...o });
-  assert.equal(DELTA_VIEW_DEFAULTS.range, '3m');
-  for (const range of ['1w', '2w', '1m', '2m', '3m']) assert.equal(deltaDepthDays(v({ range }), now), 93);
+  assert.equal(DELTA_VIEW_DEFAULTS.range, '2m');
+  for (const range of ['1w', '2w', '1m', '2m']) assert.equal(deltaDepthDays(v({ range }), now), 62);
+  assert.equal(deltaDepthDays(v({ range: '3m' }), now), 93);
   assert.equal(deltaDepthDays(v({ range: '6m' }), now), 186);
-  assert.equal(deltaDepthDays(v({ range: 'custom' }), now), 93);
-  assert.equal(deltaDepthDays(v({ range: 'custom', from: '2026-09-01' }), now), 93);
+  assert.equal(deltaDepthDays(v({ range: 'custom' }), now), 62);
+  assert.equal(deltaDepthDays(v({ range: 'custom', from: '2026-09-01' }), now), 62);
+  assert.equal(deltaDepthDays(v({ range: 'custom', from: '2026-08-01' }), now), 93);
   assert.equal(deltaDepthDays(v({ range: 'custom', from: '2026-05-01' }), now), 186);
   assert.equal(deltaDepthDays(v({ range: 'custom', from: '2025-12-01' }), now), 366);
 });

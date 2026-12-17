@@ -202,6 +202,19 @@ export interface ArStrategyCfg {
    */
   runner: boolean;
   /**
+   * With `runner`: where the stop goes when a candle closes beyond the target, in R from the entry (e.g. 2 with a 2.2R
+   * target keeps 2R and leaves 0.2R of room). 0 = at the target itself (the default). Never past the target. OURS to
+   * test (2026-12-18, user's idea after TCS 9 Dec: the stop sat on the target and a 2.2-point dip stopped it out
+   * before a move to 2,744).
+   */
+  runnerLockR: number;
+  /**
+   * With `runner`: how the stop trails once the target is passed. 'follow' (default) = as `trail` says, behind each
+   * candle when that is off (what the runner always did); or 'candle', 'poc15', or 'off' (the stop stays where the
+   * target put it). OURS to test (2026-12-18).
+   */
+  runnerTrail: 'follow' | 'candle' | 'poc15' | 'off';
+  /**
    * How to enter after confirmation: 'lvn' (default since 2026-11-30, his "entry candle pulls back into the
    * confirmation candle's low-volume node" [S+V 3:21–3:22]; the middle of the candle when its footprint has no usable
    * row), 'pullback' (before: the middle of the confirmation candle, ours), or the close.
@@ -492,6 +505,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   targetR: 0,
   targetCap: false,
   runner: false,
+  runnerLockR: 0,
+  runnerTrail: 'follow',
   entry: 'lvn',
   entryWait: 3,
   confirmWithin: 6,
@@ -574,8 +589,12 @@ export function arStrategyDefaults(timeZone: string): ArStrategyCfg {
 }
 
 export type CheckState = 'pass' | 'warn' | 'fail' | 'wait';
+/** Why an environment check is not a pass: the trend, a sideways market, a choppy day, low volume, too few candles. */
+export type EnvKind = 'trend' | 'sideways' | 'choppy' | 'volume' | 'data';
 export interface Check {
   state: CheckState;
+  /** An environment check that did not pass: which part of it. */
+  kind?: EnvKind;
   /** The whole read in one line (logs, tooltips, tests). */
   text: string;
   /** Optional split of `text` for the panel: one marked line per part, then an unmarked detail line. */
@@ -721,6 +740,30 @@ export interface ArStrategyResult {
    * the live paper trader shows it as a working order.
    */
   pending?: ArPendingOrder | null;
+  /** Setups the strategy watched that ended without a trade (see `ArSetupEnd`); the funnel in the tester counts them. */
+  ends?: ArSetupEnd[];
+}
+
+/**
+ * One setup that ended without a trade: price reached a location and the strategy watched it, then the footprint
+ * never confirmed it (`flipped: false`) or something later refused it (`flipped: true`: the trend, the room to the
+ * target, reward ÷ risk, a stack at the fill, the time window, or an order that never filled). Trades are the other
+ * way a setup ends.
+ */
+/** What stopped a setup the footprint had confirmed. */
+export type RefusalKey = EnvKind | 'location' | 'room' | 'reward' | 'stack' | 'time' | 'order' | 'busy';
+
+export interface ArSetupEnd {
+  index: number;
+  dir: 'long' | 'short';
+  source: LocationSource;
+  /** The location in words, as a trade on it would carry them (`ArTrade.location`): one location, however often it was tested. */
+  where: string;
+  flipped: boolean;
+  /** For a confirmed setup (`flipped`): the check that stopped it. */
+  why?: RefusalKey;
+  /** Its words, as the checklist put them (when there are any beyond `why`). */
+  note?: string;
 }
 
 export interface ArPendingOrder {
@@ -840,6 +883,13 @@ function legValueArea(bars: Bar[], from: number, to: number, rows: number): { va
   valueAreas.set(key, area);
   return area;
 }
+
+/** Which check stopped a setup, from the skip it left. */
+const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
+  k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
+
+/** Which location technique a leg comes from. */
+const sourceOf = (l: Pick<Leg, 'noun'>): LocationSource => (l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : 'fib');
 
 function makeLeg(bars: Bar[], from: Pivot, to: Pivot, rows: number, zone: ArStrategyCfg['zone'], noun: Leg['noun'] = 'swing'): Leg {
   const span = to.price - from.price;
@@ -1054,6 +1104,7 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategy
   const trades: ArTrade[] = [];
   const idOf = new Map<string, number>();
   const skips: ArSkip[] = [];
+  const ends: ArSetupEnd[] = runs.flatMap((r) => r.ends ?? []);
   let busyUntil = -1;
   for (const { t, run } of all) {
     // `>=`: one run lets a trade enter on the very candle the last one exited (a re-entry at the same level, e.g.
@@ -1063,7 +1114,8 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategy
       idOf.set(`${run}:${t.id}`, id);
       trades.push({ ...t, id });
       busyUntil = t.exitIndex ?? Infinity;
-    } else
+    } else {
+      ends.push({ index: t.confirmIndex, dir: t.dir, source: t.source ?? 'fib', where: t.location ?? '', flipped: true, why: 'busy' });
       skips.push({
         index: t.confirmIndex,
         price: bars[t.confirmIndex]?.close ?? t.entry,
@@ -1071,6 +1123,7 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategy
         step: 'entry',
         reason: `already in a trade from another location (locations side by side): ${t.location ?? 'this setup'} not taken`,
       });
+    }
   }
   const seen = new Set<string>();
   for (const r of runs)
@@ -1112,7 +1165,7 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategy
       .map((r) => r.pending)
       .filter((p): p is ArPendingOrder => p != null && p.confirmIndex > busyUntil)
       .sort((a, b) => a.confirmIndex - b.confirmIndex)[0] ?? null;
-  return { reads, trades, skips, pending };
+  return { reads, trades, skips, pending, ends };
 }
 
 function runArStrategyOne(
@@ -1174,6 +1227,9 @@ function runArStrategyOne(
   /** The leg each trade was taken on (`swingRearm`). */
   const tradeLegs = new Map<number, Leg>();
   const skips: ArSkip[] = [];
+  const ends: ArSetupEnd[] = [];
+  /** A location in words: a trade on it carries the same text, so setups and trades on one location can be matched. */
+  const locName = (l: Leg): string => (l.level ? `${l.noun} ${levelName(l.level)}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
   if (bars.length < 3) return { reads, trades, skips };
 
   const pivots = swings(bars, cfg.swingMult).pivots;
@@ -1363,9 +1419,13 @@ function runArStrategyOne(
         if (cfg.runner && (long ? b.close > open.target : b.close < open.target)) {
           // closed beyond the target: lock it in as the stop and let the trade run (manageStop trails from here)
           runners.add(open.id);
-          if (long ? open.target > open.stopNow : open.target < open.stopNow) {
-            open.stopNow = open.target;
-            open.stopMoves.push({ index: i, price: open.target, why: 'trail' });
+          // the stop goes to the target (its profit locked), or `runnerLockR` R from the entry when that is nearer
+          const risk = Math.abs(open.entry - open.stop);
+          const lock = cfg.runnerLockR > 0 ? (long ? open.entry + cfg.runnerLockR * risk : open.entry - cfg.runnerLockR * risk) : open.target;
+          const to = long ? Math.min(lock, open.target) : Math.max(lock, open.target);
+          if (long ? to > open.stopNow : to < open.stopNow) {
+            open.stopNow = to;
+            open.stopMoves.push({ index: i, price: to, why: 'trail' });
           }
           if (closesAt >= cfg.flatAt) {
             exit = b.close;
@@ -1392,12 +1452,14 @@ function runArStrategyOne(
     if (!open && pending) {
       const long = pending.dir === 'long';
       if (i > pending.until) {
+        ends.push({ index: pending.confirmIndex, dir: pending.dir, source: sourceOf(pending.leg), where: locName(pending.leg), flipped: true, why: 'order' });
         skips.push({ index: pending.confirmIndex, price: bars[pending.confirmIndex]!.close, dir: pending.dir, step: 'entry', reason: `pull-back to ${pending.limit.toFixed(2)} never came` });
         retire(pending.leg, 'expired', i);
         pending = null;
       } else if (closesAt >= cfg.flatAt || newSession) {
         // a fill now would be flattened at this candle's close (or the order would carry over into the next session):
         // the order is cancelled instead (2026-12-05: a BANKNIFTY long filled at 15:10 and was flattened at 15:15)
+        ends.push({ index: pending.confirmIndex, dir: pending.dir, source: sourceOf(pending.leg), where: locName(pending.leg), flipped: true, why: 'order' });
         skips.push({
           index: pending.confirmIndex,
           price: bars[pending.confirmIndex]!.close,
@@ -1415,6 +1477,7 @@ function runArStrategyOne(
         const flag = stackAt(pending.dir, fill, pending.confirmIndex, i - 1);
         const why = stackSkip(flag, pending.leg);
         if (why) {
+          ends.push({ index: pending.confirmIndex, dir: pending.dir, source: sourceOf(pending.leg), where: locName(pending.leg), flipped: true, why: 'stack' });
           skips.push({ index: i, price: fill, dir: pending.dir, step: 'entry', reason: why });
           pending = null;
         } else {
@@ -1450,6 +1513,7 @@ function runArStrategyOne(
             l.deadAt = j;
           } else rearmed = retire(l, 'expired', j);
           if (!rearmed && touched != null && l === active) {
+            ends.push({ index: j - 1, dir: l.dir === 'up' ? 'long' : 'short', source: sourceOf(l), where: locName(l), flipped: false });
             skips.push({
               index: j - 1,
               price: bars[j - 1]!.close,
@@ -1746,6 +1810,7 @@ function runArStrategyOne(
       const inWindow = minute >= cfg.windowStart && minute < cfg.windowEnd;
       if (i - leg.touchIndex > cfg.confirmWithin) {
         const rearmed = retire(leg, 'expired', i);
+        ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: false });
         const reason = leg.flowNoData
           ? `${noFp} for the order-flow check`
           : `no absorption + delta flip within ${cfg.confirmWithin} candles of the touch`;
@@ -1760,11 +1825,13 @@ function runArStrategyOne(
         checks.confirmation = { state: 'wait', text: waitText };
       } else if (!inWindow) {
         checks.confirmation = { state: 'fail', text: `confirmed at ${fmtTime(b.time, tz)} ${market.clock}, outside the ${windowText(cfg)} ${market.clock} window` };
+        ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: true, why: 'time' });
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmation outside ${windowText(cfg)} ${market.clock} time` });
         retire(leg, 'used', i);
       } else if (closesAt >= cfg.flatAt) {
         // confirmed by a candle that closes at the flat time: any entry would be flattened at once
         checks.confirmation = { state: 'fail', text: `confirmed by the candle closing at ${hhmm(Math.min(closesAt, 1439))} ${market.clock}: no time left before the ${hhmm(cfg.flatAt)} flat` };
+        ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: true, why: 'time' });
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmed at the ${hhmm(cfg.flatAt)} ${market.clock} flat time: no time left for the trade` });
         retire(leg, 'used', i);
       } else {
@@ -1821,6 +1888,7 @@ function runArStrategyOne(
         const rr = Number.isFinite(target) ? Math.abs(target - entryPx) / Math.max(1e-9, Math.abs(entryPx - stop)) : 0;
         const touch = leg.touchIndex ?? i;
         retire(leg, 'used', i);
+        const skipsBefore = skips.length;
         if (decision.fail) {
           skips.push({ index: i, price: bars[i]!.close, dir, step: decision.fail.step, reason: decision.fail.text });
         } else if (!Number.isFinite(target)) {
@@ -1846,6 +1914,8 @@ function runArStrategyOne(
           if (cfg.targetR > 0) target = fixedTarget(dir, entryPx, stop, target);
           pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch };
         }
+        // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
+        if (skips.length > skipsBefore) ends.push({ index: i, dir, source: sourceOf(leg), where: locName(leg), flipped: true, why: refusalOf(skips[skips.length - 1]!, checks.environment), note: skips[skips.length - 1]!.reason });
       }
     }
 
@@ -1860,7 +1930,7 @@ function runArStrategyOne(
   const resting: ArPendingOrder | null = pending
     ? { dir: pending.dir, limit: pending.limit, stop: pending.stop, target: pending.target, confirmIndex: pending.confirmIndex, until: pending.until, rule: pending.rule, warnings: pending.warnings, flow: pending.flow, gamma: pending.gamma }
     : null;
-  return { reads, trades, skips, pending: resting };
+  return { reads, trades, skips, pending: resting, ends };
 
   /**
    * A setup on this leg is over (confirmation expired, decided, or its order never filled). The week range and a
@@ -2207,10 +2277,13 @@ function runArStrategyOne(
         if (tighter(be)) move(be, 'breakeven');
       }
     }
-    const trailing = runners.has(t.id) || (cfg.trail !== 'off' && (cfg.breakeven <= 0 || t.breakevenAt != null));
+    const runner = runners.has(t.id);
+    // a runner trails as `runnerTrail` says ('follow': as `trail`, behind each candle when that is off)
+    const mode = runner ? (cfg.runnerTrail === 'follow' ? (cfg.trail === 'poc15' ? 'poc15' : 'candle') : cfg.runnerTrail) : cfg.trail;
+    const trailing = runner ? mode !== 'off' : cfg.trail !== 'off' && (cfg.breakeven <= 0 || t.breakevenAt != null);
     if (!trailing) return;
     const buf = (a14[i] ?? 0) * cfg.stopBuffer;
-    const poc = cfg.trail === 'poc15' ? poc15(i) : null;
+    const poc = mode === 'poc15' ? poc15(i) : null;
     const p = poc != null ? (long ? poc - buf : poc + buf) : long ? b.low - buf : b.high + buf;
     if (tighter(p) && placeable(p)) move(p, 'trail');
   }
@@ -2277,8 +2350,8 @@ function runArStrategyOne(
       entryRule,
       flow,
       gamma,
-      location: leg.level ? `${leg.noun} ${levelName(leg.level)}` : legName(leg, { bars, tz: shownTz, sessionStart: 0 }),
-      source: leg.noun === 'gamma level' ? 'gamma' : leg.noun === 'session level' ? 'session' : 'fib',
+      location: locName(leg),
+      source: sourceOf(leg),
     };
     trades.push(t);
     tradeLegs.set(t.id, leg);
@@ -2384,12 +2457,13 @@ function envCheck(
 ): Check {
   const week = leg ? leg.noun === 'week range' : cfg.range !== 'swing';
   const t = week ? `week range ${trendWord[trend]}` : `1h trend ${trendWord[trend]}`;
-  if (!env1h || !env4h) return { state: 'wait', text: `${t}; not enough 1h/4h candles to read the market yet` };
+  if (!env1h || !env4h) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const m = `1h ${envWord[env1h.env]}, 4h ${envWord[env4h.env]}`;
-  if (env1h.env === 'compression' || env4h.env === 'compression') return { state: 'fail', text: `${t}; ${m}: choppy, no trade` };
+  if (env1h.env === 'compression' || env4h.env === 'compression') return { state: 'fail', kind: 'choppy', text: `${t}; ${m}: choppy, no trade` };
   if (trend === 'neutral')
     return {
       state: 'fail',
+      kind: week ? 'trend' : 'sideways',
       text: week
         ? `${t}: no week range yet, or price closed past its 0.886 (structure may be turning), so no trade until a new high or low · ${m}`
         : `${t}: the latest swings show no clear direction, so no trade · ${m}`,
@@ -2399,10 +2473,10 @@ function envCheck(
   const sideways = cfg.sidewaysWhen === 'either' ? side1 || side4 : side1 && side4;
   if (sideways)
     return cfg.sideways === 'block'
-      ? { state: 'fail', text: `${t}; ${m}: sideways, no trade` }
-      : { state: 'warn', text: `${t}; ${m}: sideways, so pullbacks follow through less` };
+      ? { state: 'fail', kind: 'sideways', text: `${t}; ${m}: sideways, no trade` }
+      : { state: 'warn', kind: 'sideways', text: `${t}; ${m}: sideways, so pullbacks follow through less` };
   const aligned = leg && ((trend === 'bull' && leg.dir === 'up') || (trend === 'bear' && leg.dir === 'down'));
-  if (leg && !aligned) return { state: 'fail', text: `${t}; this swing goes against it: no trade` };
+  if (leg && !aligned) return { state: 'fail', kind: 'trend', text: `${t}; this swing goes against it: no trade` };
   return { state: 'pass', text: `${t}; ${m}` };
 }
 
@@ -2440,11 +2514,12 @@ function structureCheck(
   const week = leg ? leg.noun === 'week range' : cfg.range !== 'swing';
   const t = week ? `week range ${trendWord[trend]}` : leg ? `intraday swing ${leg.dir}` : 'no intraday swing';
   const one = s1 ? ` · 1h ${dirWord[s1.dir]}` : '';
-  if (choppy) return { state: 'fail', text: `${t}; ${choppy}${one}` };
-  if (!s4) return { state: 'wait', text: `${t}; not enough 4h swings yet to read the market` };
+  if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}${one}` };
+  if (!s4) return { state: 'wait', kind: 'data', text: `${t}; not enough 4h swings yet to read the market` };
   if (trend === 'neutral')
     return {
       state: 'fail',
+      kind: week ? 'trend' : 'sideways',
       text: week
         ? `${t}: no week range yet, or price closed past its 0.886 (structure may be turning), so no trade until a new high or low · 4h ${dirWord[s4.dir]}`
         : `4h sideways (${s4.why}): an intraday swing needs a 4h trend to follow, so no trade${one}`,
@@ -2452,15 +2527,16 @@ function structureCheck(
   const legDir: Bias = leg ? (leg.dir === 'up' ? 'bull' : 'bear') : trend;
   if (s4.dir === 'neutral') {
     return cfg.sideways === 'block'
-      ? { state: 'fail', text: `${t}; 4h sideways: ${s4.why}, no trade${one}` }
-      : { state: 'warn', text: `${t}; 4h sideways: ${s4.why}, so only a fade of the range's edge${one}` };
+      ? { state: 'fail', kind: 'sideways', text: `${t}; 4h sideways: ${s4.why}, no trade${one}` }
+      : { state: 'warn', kind: 'sideways', text: `${t}; 4h sideways: ${s4.why}, so only a fade of the range's edge${one}` };
   }
   if (legDir !== s4.dir)
     return {
       state: 'fail',
+      kind: 'trend',
       text: `${t}; 4h trending ${dirWord[s4.dir]} (${s4.why}) but the ${leg ? 'zone' : 'trend'} points ${dirWord[legDir]}: no trade${one}`,
     };
-  if (!week && leg && trend !== legDir) return { state: 'fail', text: `${t}; this swing goes against it: no trade` };
+  if (!week && leg && trend !== legDir) return { state: 'fail', kind: 'trend', text: `${t}; this swing goes against it: no trade` };
   return { state: 'pass', text: `${t}; 4h trending ${dirWord[s4.dir]}: ${s4.why}${one}` };
 }
 
@@ -2472,17 +2548,17 @@ function structureCheck(
 function gammaEnvCheck(leg: Leg, dir: Bias | null, read: string, choppy: string | null, cfg: ArStrategyCfg): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
   const t = `${leg.noun} ${idea}`;
-  if (choppy) return { state: 'fail', text: `${t}; ${choppy}` };
-  if (dir == null) return { state: 'wait', text: `${t}; not enough 1h/4h candles to read the market yet` };
+  if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
+  if (dir == null) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
   if (dir === 'neutral')
     return cfg.sideways === 'block'
-      ? { state: 'fail', text: `${t}; ${read}: sideways, no trade` }
-      : { state: 'warn', text: `${t}; ${read}: sideways, so a fade of the level only` };
+      ? { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, no trade` }
+      : { state: 'warn', kind: 'sideways', text: `${t}; ${read}: sideways, so a fade of the level only` };
   if (dir !== legDir)
     return cfg.gammaCounter === 'warn'
-      ? { state: 'warn', text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr` }
-      : { state: 'fail', text: `${t}; ${read}: against the trend, no trade (the course: never against the bias, at any level)` };
+      ? { state: 'warn', kind: 'trend', text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr` }
+      : { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, no trade (the course: never against the bias, at any level)` };
   return { state: 'pass', text: `${t}; ${read}` };
 }
 
@@ -2604,11 +2680,11 @@ function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: nu
  */
 function volumeCheck(check: Check, rv: RelVolume | null, min: number, t: number, chartSecs: number, tz: string): Check {
   if (check.state === 'fail' || check.state === 'wait') return check;
-  if (!rv) return { state: 'warn', text: `${check.text} · volume not checked: fewer than 5 earlier days to compare` };
+  if (!rv) return { state: 'warn', kind: 'volume', text: `${check.text} · volume not checked: fewer than 5 earlier days to compare` };
   const span = `${fmtTime(t + chartSecs - (rv.toMin - rv.fromMin) * 60, tz)}–${fmtTime(t + chartSecs, tz)}`;
   const read = `volume ${rv.ratio.toFixed(2)}× usual for ${span}`;
   if (rv.ratio < min)
-    return { state: 'fail', text: `${check.text} · ${read}: low participation (below ${min}×, our threshold), no trade` };
+    return { state: 'fail', kind: 'volume', text: `${check.text} · ${read}: low participation (below ${min}×, our threshold), no trade` };
   return { ...check, text: `${check.text} · ${read}` };
 }
 

@@ -4,13 +4,13 @@ import { NSE_TZ, type Contract, type SessionData, prepareRun, sessionOpen } from
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { futureContracts, type FutureContract } from '../broker/upstox-instruments';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg } from './ar-strategy';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, type LocationSource, type RefusalKey } from './ar-strategy';
 import { dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { mergeSnapshots, parseSnapshots, snapshotFileName } from './gamma-history';
-import type { RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade } from './recorded-futures';
+import type { RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade, SourceFunnel, FunnelLocation } from './recorded-futures';
 import { COST_DEFAULTS, costPoints, tradeResults } from './strategy-tester';
 import { DAY_DIR, TICKS_DIR, tickFileName } from './ticks.server';
 
@@ -142,7 +142,7 @@ type Loaded = { skipped: string } | { data: SessionData };
 const shared = globalThis as typeof globalThis & { __recordedFuturesData?: Map<string, Promise<Loaded>> };
 const loadedSessions = (shared.__recordedFuturesData ??= new Map());
 const preparedSessions = new Map<string, Prepared>();
-const tradeCache = new Map<string, RecordedTrade[]>();
+const tradeCache = new Map<string, { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] }>();
 const DATA_LIMIT = 160;
 const TRADE_LIMIT = 20_000;
 
@@ -209,20 +209,59 @@ export async function compareRecordedSession(
   if ('skipped' in loaded) return { session, skipped: loaded.skipped };
   const { contract, prepared: { bars, firstToday, run } } = loaded;
 
-  const runSettings = (settings: Partial<ArStrategyCfg>): RecordedTrade[] => {
+  const runSettings = (settings: Partial<ArStrategyCfg>) => {
     const cfg: ArStrategyCfg = { ...arStrategyDefaults(NSE_TZ), ...dropGamma(settings), footprint: 'ticks' };
     const id = `${sessionId(session)}|${JSON.stringify(cfg)}`;
     const cached = tradeCache.get(id);
     if (cached) return cached;
-    const trades = replay(cfg);
-    tradeCache.set(id, trades);
+    const replayed = replay(cfg);
+    tradeCache.set(id, replayed);
     if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
-    return trades;
+    return replayed;
   };
-  const replay = (cfg: ArStrategyCfg): RecordedTrade[] => {
+  const replay = (cfg: ArStrategyCfg) => {
     const result = run(cfg, (price) => costPoints(costs, price, contract));
     const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
-    return tradeResults(inSession, costs, contract).map(({ trade, net }) => ({
+    // one location counts once however often price tested it that session: reached, and confirmed if any test was
+    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; why?: RefusalKey; note?: string; whyAt: number }>();
+    const note = (source: LocationSource, dir: 'long' | 'short', where: string) => {
+      const key = `${source}|${dir}|${where}`;
+      let entry = seen.get(key);
+      if (!entry) {
+        entry = { source, dir, where, confirmed: false, traded: false, net: 0, tradeAt: 0, whyAt: -1 };
+        seen.set(key, entry);
+      }
+      return entry;
+    };
+    const costed = tradeResults(inSession, costs, contract);
+    for (const { trade, net } of costed) {
+      const entry = note(trade.source ?? 'fib', trade.dir, trade.location ?? '');
+      entry.confirmed = entry.traded = true;
+      entry.net += net;
+      entry.tradeAt = entry.tradeAt || bars[trade.entryIndex]!.time;
+    }
+    for (const end of result.ends ?? []) {
+      if (end.index < firstToday) continue;
+      const entry = note(end.source, end.dir, end.where);
+      if (!end.flipped) continue;
+      entry.confirmed = true;
+      // what finally stopped it: the last confirmed refusal
+      if (end.index >= entry.whyAt) [entry.why, entry.note, entry.whyAt] = [end.why, end.note, end.index];
+    }
+    const funnel: SourceFunnel = {};
+    const locations: FunnelLocation[] = [];
+    for (const { source, dir, where, confirmed, traded, net, tradeAt, why, note: text, whyAt } of seen.values()) {
+      if (confirmed) {
+        locations.push(traded
+          ? { source, dir, where, at: tradeAt, outcome: 'traded', net }
+          : { source, dir, where, at: bars[whyAt]?.time ?? 0, outcome: why ?? 'data', note: text });
+      }
+      const f = (funnel[source] ??= { reached: 0, confirmed: 0, refused: {} });
+      f.reached += 1;
+      if (confirmed) f.confirmed += 1;
+      if (confirmed && !traded) f.refused![why ?? 'data'] = (f.refused![why ?? 'data'] ?? 0) + 1;
+    }
+    const trades = costed.map(({ trade, net }) => ({
       entry: bars[trade.entryIndex]!.time,
       exit: bars[trade.exitIndex!]!.time,
       side: trade.dir,
@@ -235,8 +274,11 @@ export async function compareRecordedSession(
       source: trade.source,
       location: trade.location,
     }));
+    return { trades, funnel, locations };
   };
-  return { session, a: runSettings(chart), b: runSettings(variant) };
+  const a = runSettings(chart);
+  const b = runSettings(variant);
+  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations };
 }
 
 /**

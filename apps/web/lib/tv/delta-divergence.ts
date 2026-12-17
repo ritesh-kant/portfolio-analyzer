@@ -195,7 +195,7 @@ export interface DeltaView {
   minDelta: number;
 }
 
-export const DELTA_VIEW_DEFAULTS: DeltaView = { range: '3m', from: '', to: '', minDelta: 0 };
+export const DELTA_VIEW_DEFAULTS: DeltaView = { range: '2m', from: '', to: '', minDelta: 0 };
 
 /** Days each preset looks back from the newest candle (a month is 31 days). */
 export const DELTA_RANGE_DAYS: Record<Exclude<DeltaRange, 'custom'>, number> = {
@@ -208,8 +208,9 @@ export const DELTA_RANGE_DAYS: Record<Exclude<DeltaRange, 'custom'>, number> = {
 };
 
 /**
- * How many days of 1-minute bars to load for a view: 3 months at least, then 6 months or a year, so switching
- * between the shorter presets never reloads. A custom range reaches back to its start date.
+ * How many days of 1-minute bars to load for a view: 2 months at least (the 60 days a 5-minute chart holds), then
+ * 3 months, 6 months or a year, so switching between the shorter presets never reloads. A custom range reaches back
+ * to its start date.
  */
 export function deltaDepthDays(view: DeltaView, nowSec: number): number {
   const need =
@@ -218,7 +219,7 @@ export function deltaDepthDays(view: DeltaView, nowSec: number): number {
         ? Math.ceil((nowSec - Date.parse(`${view.from}T00:00:00Z`) / 1000) / 86400) + 1
         : 0
       : DELTA_RANGE_DAYS[view.range];
-  return need <= 93 || !Number.isFinite(need) ? 93 : need <= 186 ? 186 : 366;
+  return need <= 62 || !Number.isFinite(need) ? 62 : need <= 93 ? 93 : need <= 186 ? 186 : 366;
 }
 
 /**

@@ -242,6 +242,28 @@ test('a confirmation outside the time window is skipped with the reason', () => 
   assert.ok(skips.some((s) => s.step === 'confirmation' && /outside/.test(s.reason)));
 });
 
+test('funnel: a setup ends as a trade, or as an end that says whether the footprint had confirmed it', () => {
+  // taken: no end recorded
+  const taken = run(segments(50, UP), { entry: 'close' });
+  assert.equal(taken.trades.length, 1);
+  assert.equal(taken.trades[0].source, 'fib');
+  assert.equal((taken.ends ?? []).length, 0);
+  // confirmed, then refused (window, reward ÷ risk): flipped
+  for (const [cfg, why] of [[{ windowStart: 0, windowEnd: 1 }, 'time'], [{ minRR: 50 }, 'reward']]) {
+    const r = run(segments(50, UP), { entry: 'close', ...cfg });
+    assert.equal(r.trades.length, 0);
+    assert.ok(r.ends.length >= 1 && r.ends.every((e) => e.flipped && e.source === 'fib' && e.why === why && e.where), JSON.stringify(r.ends));
+  }
+  // refused by the environment: the kind says which part (a 4h that points the other way is the trend)
+  const down = run(segments(50, UP), { entry: 'close', envRule: 'efficiency', trendRule: 'bull' });
+  for (const e of down.ends ?? []) if (e.flipped) assert.ok(['trend', 'sideways', 'choppy', 'volume', 'data', 'reward', 'stack', 'room', 'time', 'order', 'location', 'busy'].includes(e.why), JSON.stringify(e));
+  // never confirmed (no footprint within the window): not flipped
+  const quiet = flowScenario({ absorbVol: 100 });
+  const blind = runFlow(quiet.bars, undefined, { entry: 'close', confirmWithin: 2 });
+  assert.equal(blind.trades.length, 0);
+  assert.ok(blind.ends.length >= 1 && blind.ends.every((e) => !e.flipped && e.source === 'fib'), JSON.stringify(blind.ends));
+});
+
 test('reward ÷ risk below the minimum is skipped', () => {
   const { trades, skips } = run(segments(50, UP), { entry: 'close', minRR: 50 });
   assert.equal(trades.length, 0);
@@ -1013,6 +1035,58 @@ test('trail: after breakeven the stop follows each completed candle’s low, onl
   const noBe = run(bars, { entry: 'close', breakeven: 0, trail: 'candle' }).trades[0];
   assert.equal(noBe.stopMoves[0].why, 'trail');
   assert.equal(noBe.stopMoves[0].index, entryIndex + 1);
+});
+
+test('runner: the stop goes to the target, or to runnerLockR when that is lower; a candle only touching the target still exits', () => {
+  const probe = afterLong((e) => []);
+  const t0 = run(probe.bars, { entry: 'close', breakeven: 0, trail: 'off' }).trades[0];
+  const risk = Math.abs(t0.entry - t0.stop);
+  const e = t0.entry;
+  const target = e + 2.2 * risk;
+  const mk = (next) => afterLong(() => next(e, risk)).bars;
+  const cfg = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, runner: true };
+  // 1: a candle closes beyond the target, then the next dips 0.1R below the target (still above 2R)
+  const bars = mk((e, r) => [
+    [e, e + 2.5 * r, e + 0.5 * r, e + 2.3 * r],
+    [e + 2.3 * r, e + 2.4 * r, e + 2.1 * r, e + 2.2 * r],
+    [e + 2.2 * r, e + 2.3 * r, e + 1.9 * r, e + 2.0 * r],
+  ]);
+  const onTarget = run(bars, cfg).trades[0];
+  assert.equal(onTarget.stopMoves[0].price, target, 'default: the stop sits on the target');
+  assert.ok(Math.abs(onTarget.r - 2.2) < 1e-6, `stopped out on the target: ${onTarget.r}`);
+  const lock2 = run(bars, { ...cfg, runnerLockR: 2 }).trades[0];
+  assert.ok(Math.abs(lock2.stopMoves[0].price - (e + 2 * risk)) < 1e-9, 'the stop goes to 2R');
+  assert.ok(lock2.exitIndex > onTarget.exitIndex, 'the 2.1R dip no longer stops it out');
+  // 2: a lock above the target is held at the target
+  const high = run(bars, { ...cfg, runnerLockR: 5 }).trades[0];
+  assert.equal(high.stopMoves[0].price, target);
+  // 3: a candle that only touches the target (closes back inside) exits there, runner or not
+  const touch = mk((e, r) => [[e, e + 2.5 * r, e + 0.5 * r, e + 2.0 * r]]);
+  const t = run(touch, { ...cfg, runnerLockR: 2 }).trades[0];
+  assert.equal(t.outcome, 'target');
+});
+
+test('runner: runnerTrail picks how the stop follows after the target (default = as the trailing stop, candle when that is off)', () => {
+  const probe = afterLong((e) => []);
+  const t0 = run(probe.bars, { entry: 'close', breakeven: 0, trail: 'off' }).trades[0];
+  const risk = Math.abs(t0.entry - t0.stop);
+  const e = t0.entry;
+  const target = e + 2.2 * risk;
+  const bars = afterLong(() => [
+    [e, e + 2.5 * risk, e + 0.5 * risk, e + 2.3 * risk], // closes beyond the target: runner, stop on the target
+    [e + 2.3 * risk, e + 3.5 * risk, e + 2.4 * risk, e + 3.4 * risk], // a higher low
+    [e + 3.4 * risk, e + 3.5 * risk, e + 2.3 * risk, e + 3.0 * risk], // a dip below that low, above the target
+  ]).bars;
+  const cfg = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, runner: true };
+  const dflt = run(bars, cfg).trades[0];
+  const candle = run(bars, { ...cfg, runnerTrail: 'candle' }).trades[0];
+  assert.deepEqual(dflt.stopMoves, candle.stopMoves, "'follow' with trail off = behind each candle");
+  assert.equal(candle.outcome, 'trail');
+  assert.ok(candle.exit > target, 'trailed above the target before the dip');
+  const off = run(bars, { ...cfg, runnerTrail: 'off' }).trades[0];
+  assert.equal(off.stopMoves.length, 1, 'the stop stays where the target put it');
+  assert.equal(off.stopMoves[0].price, target);
+  assert.notEqual(off.outcome, 'trail', 'the dip stays above the target: not stopped out');
 });
 
 test('management, no look-ahead: any prefix gives the same checklist and finished trades', () => {

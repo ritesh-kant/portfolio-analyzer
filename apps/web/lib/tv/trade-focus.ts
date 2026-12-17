@@ -26,6 +26,12 @@ export interface TradeFocus {
   target?: number | null;
   /** A booked AR auto trade: everything the chart's right panel shows about it. */
   booked?: BookedFocus;
+  /**
+   * Open it as the AR Strategy draws a trade (the Strategy Tester's Trades view) instead of the paper-trade review:
+   * the chart finds the trade in its own run, or in a run of `cfg` (a Compare variant), once the symbol's data is in.
+   * It falls back to the paper-trade review when the chart's run has no such trade.
+   */
+  strategy?: { which: 'Chart' | 'Variant'; cfg?: Partial<import('./ar-strategy').ArStrategyCfg> };
 }
 
 /** The booked AR auto trade behind a TradeFocus (ar-trader/ BookedTrade, trimmed to what the chart shows). */

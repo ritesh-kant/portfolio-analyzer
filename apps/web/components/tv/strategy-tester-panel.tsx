@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type ArStrategyCfg,
   type ArStrategyResult,
@@ -35,7 +35,7 @@ import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
 import { LocationTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
-import { type RecordedFutures, RecordedFuturesBacktest, useRecordedFuturesBacktest } from './recorded-futures-backtest';
+import { type RecordedFutures, RecordedFuturesBacktest, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 
 /**
@@ -200,6 +200,8 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   targetR: 'Fixed target (R)',
   targetCap: 'Fixed target only when nearer',
   runner: 'Run past the target',
+  runnerLockR: 'Stop after the target (R)',
+  runnerTrail: 'Trail after the target',
   gammaBreakeven: 'Positive gamma: breakeven share',
   swingRearm: 'Swing leg: re-arm after breakeven',
   trail: 'Trailing stop',
@@ -267,16 +269,30 @@ export function StrategyTesterPanel(p: Props) {
     };
   }, [ins.id, ins.currency, p.currency]);
 
-  const results = useMemo(() => (p.result ? tradeResults(p.result.trades, costs, p.contract) : []), [p.result, costs, p.contract]);
-  const stats = useMemo(() => testerStats(results), [results]);
-  const open = p.result?.trades.filter((t) => t.outcome === 'open') ?? [];
-
   // The recorded-futures run lives here, not in Compare: Compare unmounts while the chart loads another symbol
   // (opening a recorded trade does that), and the results must still be there afterwards.
   const recorded = useRecordedFuturesBacktest();
+  // The day range also narrows "This chart": only trades entered on those days count.
+  const { from: rangeFrom, to: rangeTo } = recorded.range;
+  const inRange = useCallback(<T extends { entryIndex: number }>(trades: T[]): T[] => {
+    if (!rangeFrom && !rangeTo) return trades;
+    return trades.filter((t) => {
+      const day = ymd(p.times[t.entryIndex]);
+      return (!rangeFrom || day >= rangeFrom) && (!rangeTo || day <= rangeTo);
+    });
+  }, [rangeFrom, rangeTo, p.times]);
+  const shownTrades = useMemo<ArTrade[]>(() => (p.result ? inRange(p.result.trades) : []), [p.result, inRange]);
+  const results = useMemo(() => (p.result ? tradeResults(shownTrades, costs, p.contract) : []), [p.result, shownTrades, costs, p.contract]);
+  const stats = useMemo(() => testerStats(results), [results]);
+  const open = shownTrades.filter((t) => t.outcome === 'open');
   const showRecordedTrade = p.onShowTrade && ((focus: TradeFocus) => {
     setFull(false);
-    p.onShowTrade!(focus);
+    // a variant's trade is found in a run of the variant's settings on the chart's own data
+    const strategy = focus.strategy && {
+      ...focus.strategy,
+      cfg: focus.strategy.which === 'Variant' ? { ...dropGamma(b ?? {}), footprint: 'ticks' as const } : undefined,
+    };
+    p.onShowTrade!(strategy ? { ...focus, strategy } : focus);
   });
   // Compare: B starts as a copy of the chart's settings.
   // The variant the user set survives a page refresh (`tv:testerVariant`); read after mount, before the copy below.
@@ -294,7 +310,8 @@ export function StrategyTesterPanel(p: Props) {
   }, [tab, p.cfg?.arStrat]);
   const { runVariant } = p;
   const bResult = useMemo(() => (tab === 'compare' && b ? runVariant(b) : null), [tab, b, runVariant]);
-  const bResults = useMemo(() => (bResult ? tradeResults(bResult.trades, costs, p.contract) : []), [bResult, costs, p.contract]);
+  const bShown = useMemo<ArTrade[]>(() => (bResult ? inRange(bResult.trades) : []), [bResult, inRange]);
+  const bResults = useMemo(() => (bResult ? tradeResults(bShown, costs, p.contract) : []), [bResult, bShown, costs, p.contract]);
   const bStats = useMemo(() => testerStats(bResults), [bResults]);
 
   const first = p.times[0];
@@ -400,8 +417,9 @@ export function StrategyTesterPanel(p: Props) {
         <Compare
           a={stats}
           b={bStats}
-          aTrades={p.result.trades}
-          bTrades={bResult?.trades ?? []}
+          aTrades={shownTrades}
+          bTrades={bShown}
+          recordedDays={p.times.length ? { first: ymd(first), last: ymd(last) } : null}
           aResults={results}
           bResults={bResults}
           times={p.times}
@@ -1374,6 +1392,7 @@ function Compare({
   onReset,
   onUse,
   recorded,
+  recordedDays,
   onShowRecordedTrade,
 }: {
   a: TesterStats;
@@ -1397,6 +1416,8 @@ function Compare({
   onReset: () => void;
   onUse: () => void;
   recorded: RecordedFutures;
+  /** The span of the chart's loaded candles, for the date pickers in "This chart". */
+  recordedDays: { first: string; last: string } | null;
   onShowRecordedTrade?: (focus: TradeFocus) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -1437,6 +1458,15 @@ function Compare({
     const timer = window.setTimeout(() => rerun.current(), 300);
     return () => window.clearTimeout(timer);
   }, [stale, variantKey]);
+  // A different date range replays the sessions inside it.
+  const rangeKey = `${recorded.range.from}|${recorded.range.to}`;
+  const firstRange = useRef(rangeKey);
+  useEffect(() => {
+    if (firstRange.current === rangeKey) return;
+    firstRange.current = rangeKey;
+    if (backtest) rerun.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the range changes
+  }, [rangeKey]);
   const overlap = useMemo(() => tradeOverlap(aTrades, bTrades), [aTrades, bTrades]);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   const r = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}R`;
@@ -1475,6 +1505,7 @@ function Compare({
             );
           })}
         </div>
+        <SessionRange recorded={recorded} bounds={backtest ? undefined : recordedDays} />
         {running && (
           <button type="button" onClick={close} className="text-[12px] text-[#787b86] hover:text-[#d1d4dc]">
             Cancel

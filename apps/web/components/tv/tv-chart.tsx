@@ -1190,6 +1190,15 @@ export function TvChart({
     setReady(true);
   }, []);
 
+  // keep the address bar on the symbol being shown (main chart only), so a refresh or a shared link opens the same one
+  useEffect(() => {
+    if (!ready || pane !== 0) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('symbol') === symbol) return;
+    url.searchParams.set('symbol', symbol);
+    window.history.replaceState(null, '', url);
+  }, [ready, pane, symbol]);
+
   useEffect(() => {
     if (ready)
       save(paneKey('tv:settings', pane), {
@@ -1819,8 +1828,10 @@ export function TvChart({
         volumeSince: volumeSince ?? undefined,
         // recorded volume steps for the continuation's big-trade model (replay: only those before its end)
         tape: tapeSteps,
-        // 1-minute candles for the previous session's value area (`sessionLevels`), as the chart's own profiles use
-        fineBars: profileFine ?? undefined,
+        // No `fineBars`: the previous session's value area (`sessionLevels`) is built from the 5-minute candles, as the AR
+        // trader and the recorded-futures replay build it (they have no 1-minute history of the day before). From 1-minute
+        // candles pVAL / pVAH moved by up to ~6 points (TCS 27 Nov: pVAL 2580.63 vs 2586.27), so the same setup was
+        // taken in the trader and missed on the chart.
         cfg,
       });
     // gamma is fixed ('levels', "as he trades it") since 2026-11-29: a saved `gamma` is ignored
@@ -1935,7 +1946,6 @@ export function TvChart({
     meta?.tickSize,
     replayEnd,
     tickSteps.series,
-    profileFine,
   ]);
 
   // ── gamma levels (GEX) ────────────────────────────────────────────────
@@ -3086,10 +3096,27 @@ export function TvChart({
   // AR model layers → primitive. `arFocus`: the trade hovered in the Strategy Tester.
   const [arFocus, setArFocus] = useState<number | null>(null);
   const [arReview, setArReview] = useState<{ symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir'] } | null>(null);
+  // A trade the chart's own run does not hold (a Compare variant's), drawn like the others: re-found from the variant's
+  // settings on this chart's data (`cfg`), or the finished trade itself (`trade`). Its id is -1.
+  const [arExtraReq, setArExtraReq] = useState<{
+    symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir']; cfg?: Partial<ArStrategyCfg>; trade?: ArTrade;
+  } | null>(null);
+  const arExtra = useMemo(() => {
+    const r = arExtraReq;
+    if (!r || r.symbol !== symbol || r.tfId !== tfId) return null;
+    const trade = r.trade
+      ?? arState?.runStrat?.(r.cfg)?.trades.find((t) => t.dir === r.dir && bars[t.entryIndex]?.time === r.entryTime);
+    return trade ? { ...trade, id: -1 } : null;
+  }, [arExtraReq, arState, bars, symbol, tfId]);
   const selectedArTrade = arReview?.symbol === symbol && arReview.tfId === tfId
-    ? arState?.strat?.trades.find((trade) => trade.dir === arReview.dir && bars[trade.entryIndex]?.time === arReview.entryTime) ?? null
+    ? (arExtra && arExtra.dir === arReview.dir && bars[arExtra.entryIndex]?.time === arReview.entryTime ? arExtra : null)
+      ?? arState?.strat?.trades.find((trade) => trade.dir === arReview.dir && bars[trade.entryIndex]?.time === arReview.entryTime)
+      ?? null
     : null;
-  useEffect(() => setArReview(null), [symbol, tfId]);
+  useEffect(() => {
+    setArReview(null);
+    setArExtraReq(null);
+  }, [symbol, tfId]);
 
   const focusedArTrade = selectedArTrade?.id ?? arFocus;
   /** Centre the chart on candle `index` and re-fit prices to it (AR panel and Strategy Tester trade lists). */
@@ -3195,12 +3222,23 @@ export function TvChart({
   // symbol, centres on its entry, draws its entry / exit and the gamma levels known at that moment, and every other
   // open chart does the same (each on its own timeframe).
   const pendingTradeRef = useRef<TradeFocus | null>(null);
+  const pendingReviewRef = useRef<{ f: TradeFocus; since: number } | null>(null);
+  const [reviewTick, setReviewTick] = useState(0);
   showTradeRef.current = (f, broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ trade: f, symbol: f.symbol, tfId, symbolChanged: false, tfChanged: false });
     setArReview(null);
+    setArExtraReq(null);
     setArGammaPin(null);
-    setTradeFocus(f);
     pendingTradeRef.current = f;
+    if (f.strategy) {
+      // drawn as the AR Strategy draws a trade once the symbol's run is in (see the effect below)
+      setTradeFocus(null);
+      pendingReviewRef.current = { f, since: Date.now() };
+      setReviewTick((n) => n + 1);
+    } else {
+      pendingReviewRef.current = null;
+      setTradeFocus(f);
+    }
     if (f.symbol !== symbol) setSymbol(f.symbol);
     else setTradeJumpTick((n) => n + 1);
   };
@@ -3208,9 +3246,11 @@ export function TvChart({
   goLiveRef.current = (broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
     pendingTradeRef.current = null;
+    pendingReviewRef.current = null;
     focusTimeRef.current = null;
     setTradeFocus(null);
     setArReview(null);
+    setArExtraReq(null);
     setArGammaPin(null);
     chartRef.current?.timeScale().scrollToRealTime();
     chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
@@ -3242,6 +3282,34 @@ export function TvChart({
     const id = window.setTimeout(() => goToTimeRef.current(at, f.symbol), 50);
     return () => window.clearTimeout(id);
   }, [symbol, tradeBarsReady, tradeJumpTick, raw.key]);
+  // A trade opened "as the strategy draws it" (Compare's recorded futures): find it in the chart's own run, or in a run
+  // of the variant's settings; the footprints may still be loading, so keep looking for a few seconds, then fall back
+  // to the paper-trade review.
+  useEffect(() => {
+    const pending = pendingReviewRef.current;
+    if (!pending || pending.f.symbol !== symbol || !tradeBarsReady) return;
+    const { f } = pending;
+    const entryTime = f.entryTime ?? f.t;
+    const dir = f.dir ?? 'long';
+    const cfg = f.strategy?.cfg;
+    const match = (t: ArTrade) => t.dir === dir && bars[t.entryIndex]?.time === entryTime;
+    const found = !arStratCfg ? null : cfg ? arState?.runStrat?.(cfg)?.trades.find(match) : arState?.strat?.trades.find(match);
+    if (found) {
+      pendingReviewRef.current = null;
+      setArReview({ symbol, tfId, entryTime, dir });
+      setArExtraReq(cfg ? { symbol, tfId, entryTime, dir, cfg } : null);
+      if (!compact) showArPanel(true);
+      setArGammaPin(tradeGamma(found));
+      return;
+    }
+    if (arStratCfg && Date.now() - pending.since < 12000) {
+      const id = window.setTimeout(() => setReviewTick((n) => n + 1), 700);
+      return () => window.clearTimeout(id);
+    }
+    pendingReviewRef.current = null;
+    setTradeFocus(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tradeGamma / showArPanel are plain closures
+  }, [symbol, tfId, tradeBarsReady, arState, arStratCfg, reviewTick]);
   // the gamma levels known at the trade's entry: the last snapshot read at or before it
   useEffect(() => {
     if (!tradeFocus) return;
@@ -3311,6 +3379,30 @@ export function TvChart({
       lines.push(main.series.createPriceLine({ price: tradeFocus.target, color: UP, lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Target' }));
     tradeLinesRef.current = { series: main.series, lines };
   }, [tradeFocus, symbol, chartType, fp.on, bars.length > 0]);
+  // A reviewed strategy trade (no paper-trade review) gets its target and exit on the price axis too.
+  const reviewLinesRef = useRef<{ series: ISeriesApi<SeriesType, Time>; lines: IPriceLine[] } | null>(null);
+  useEffect(() => {
+    const old = reviewLinesRef.current;
+    if (old) {
+      try {
+        for (const l of old.lines) old.series.removePriceLine(l);
+      } catch {
+        /* series already removed */
+      }
+      reviewLinesRef.current = null;
+    }
+    const main = mainRef.current;
+    const t = selectedArTrade;
+    if (!main || !t || tradeFocus) return;
+    const lines: IPriceLine[] = [];
+    if (Number.isFinite(t.target))
+      lines.push(main.series.createPriceLine({ price: t.target, color: UP, lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Target' }));
+    if (t.exit != null && t.exitIndex != null) {
+      const gain = t.dir === 'long' ? t.exit - t.entry : t.entry - t.exit;
+      lines.push(main.series.createPriceLine({ price: t.exit, color: gain >= 0 ? UP : DOWN, lineWidth: 2 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Exit' }));
+    }
+    reviewLinesRef.current = { series: main.series, lines };
+  }, [selectedArTrade, tradeFocus, symbol, chartType, fp.on, bars.length > 0]);
   // ...and when it happened, on the candles: confirmation, fill, each stop move, exit (as on /ar-auto's chart)
   const tradeMarksRef = useRef<{ series: ISeriesApi<SeriesType, Time>; api: ISeriesMarkersPluginApi<Time> } | null>(null);
   useEffect(() => {
@@ -3392,7 +3484,10 @@ export function TvChart({
             decoders: arState.decoders,
             lastIndex: bars.length - 1,
             swings: arState.swings,
-            trades: arState.strat?.trades ?? [],
+            // the variant's trade replaces the chart's own at the same entry, so the two never overlap
+            trades: arExtra
+              ? [...(arState.strat?.trades ?? []).filter((t) => !(t.dir === arExtra.dir && t.entryIndex === arExtra.entryIndex)), arExtra]
+              : arState.strat?.trades ?? [],
             skips: arState.strat?.skips ?? [],
             stacks: arState.stack?.zones ?? [],
             stackUsed: arState.stack?.showUsed ?? false,
@@ -3401,7 +3496,7 @@ export function TvChart({
           }
         : null,
     );
-  }, [arState, focusedArTrade, bars.length, decimals, chartType, fp.on]);
+  }, [arState, arExtra, focusedArTrade, bars.length, decimals, chartType, fp.on]);
 
   // News badges → primitive.
   useEffect(() => {
@@ -5106,8 +5201,10 @@ export function TvChart({
   };
   const showArTradeGamma = (trade: ArTrade) => {
     pendingTradeRef.current = null;
+    pendingReviewRef.current = null;
     setTradeFocus(null);
     setArReview(null);
+    setArExtraReq(null);
     const next = tradeGamma(trade);
     setArGammaPin((cur) =>
       next && cur?.symbol === next.symbol && cur.close === next.close && cur.asOf === next.asOf ? null : next,
@@ -5117,34 +5214,27 @@ export function TvChart({
     const entryTime = bars[trade.entryIndex]?.time;
     if (entryTime == null) return;
     pendingTradeRef.current = null;
+    pendingReviewRef.current = null;
     setTradeFocus(null);
+    setArExtraReq(null);
     setArReview({ symbol, tfId, entryTime, dir: trade.dir });
     if (!compact) showArPanel(true);
     setArGammaPin(tradeGamma(trade));
     goToBar(trade.entryIndex);
   };
-  /** Strategy Tester → Compare: a trade only the variant takes is not in the chart's run, so it is drawn as a trade
-   *  focus (entry / exit, stop and target lines, centred), on this chart only. */
+  /** Strategy Tester → Compare: a trade only the variant takes is not in the chart's run, so it is drawn beside the
+   *  chart's own trades, as the strategy draws them (the trade is kept, on this chart only). */
   const showVariantTrade = (trade: ArTrade) => {
     const entryTime = bars[trade.entryIndex]?.time;
     if (entryTime == null) return;
-    const exitTime = trade.exitIndex != null ? (bars[trade.exitIndex]?.time ?? null) : null;
-    showTradeRef.current?.(
-      {
-        symbol,
-        t: entryTime,
-        entryTime,
-        exitTime,
-        entry: trade.entry,
-        exit: trade.exit,
-        dir: trade.dir,
-        pnl: null,
-        stop: trade.stop,
-        target: trade.target,
-        label: `Variant ${trade.dir} · ${trade.location ?? 'not in the chart settings'}`,
-      },
-      false,
-    );
+    pendingTradeRef.current = null;
+    pendingReviewRef.current = null;
+    setTradeFocus(null);
+    setArExtraReq({ symbol, tfId, entryTime, dir: trade.dir, trade });
+    setArReview({ symbol, tfId, entryTime, dir: trade.dir });
+    if (!compact) showArPanel(true);
+    setArGammaPin(tradeGamma(trade));
+    goToBar(trade.entryIndex);
   };
   const [brokerOpen, setBrokerOpen] = useState(false);
   const [brokerSel, setBrokerSel] = useState<string | null>(null);
@@ -5423,7 +5513,7 @@ export function TvChart({
   const reviewedEntry = selectedArTrade ? bars[selectedArTrade.entryIndex]?.time : undefined;
   const reviewLabel = paperTrade?.label ?? (reviewedEntry == null
     ? 'Trade gamma'
-    : `AR trade · ${new Date(wallClock(reviewedEntry, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}`);
+    : `${selectedArTrade?.id === -1 ? 'Variant trade' : 'AR trade'} · ${new Date(wallClock(reviewedEntry, displayTz) * 1000).toISOString().slice(5, 16).replace('T', ' ')}`);
   const reviewPnl = paperTrade?.booked?.money?.net ?? paperTrade?.pnl;
   const reviewCurrency = paperTrade?.booked?.money ? paperTrade.booked.currency ?? '₹' : '';
   const reviewPriceFormat = useMemo(

@@ -649,7 +649,7 @@ const GROUP_KEYS = {
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR'],
-  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner'],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail'],
   session: ['windowStart', 'windowEnd', 'flatAt', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
@@ -778,7 +778,7 @@ export function ArStrategyFields({
             : ''
         }`,
     v.trail === 'off' ? 'no trailing stop' : v.trail === 'candle' ? 'trail behind each candle' : 'trail past the 15-min POC',
-    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${v.runner ? ', runner past it' : ''}`,
+    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${v.runner ? `, then the stop goes to ${(v.runnerLockR ?? 0) > 0 ? `${r1(v.runnerLockR ?? 0)} R` : 'the target'}${v.runnerTrail === 'off' ? ' and stays' : ' and trails'}` : ''}`,
   ].join(' · ');
   // One line per group, under its heading: what its settings add up to, readable with the group closed.
   const structure = v.envRule === 'structure';
@@ -1305,7 +1305,9 @@ export function ArStrategyFields({
           own feed for the futures it trades); elsewhere it is estimated from 1-minute bars, where the delta mostly
           repeats the candle&apos;s colour. By default only recorded ticks confirm, so symbols nobody records (NQ, most
           stocks) take no trades. &quot;Also 1-minute estimates&quot; lets estimates confirm for exploration; those trades
-          are marked est. The AR auto trader always uses recorded ticks only.
+          are marked est. The AR auto trader always uses recorded ticks only. This setting has no date range of its own:
+          it covers the candles the chart has loaded (1-minute: last 7 days, 5-minute and above: last 60 days).
+          Compare → Recorded futures always uses recorded ticks, and has a calendar to pick its dates.
         </div>
         </>)}
         {sub('Timing', ['confirmWithin'], <>
@@ -1512,7 +1514,7 @@ export function ArStrategyFields({
             ? 'Off: the stop stays where it was placed until the stop or the target is hit (or the flat time).'
             : 'Off: no move to breakeven; the trailing stop starts from the first candle after the fill.',
         })}
-        {sub('Trailing stop', ['trail'], <>
+        {sub('Trailing stop (until the target)', ['trail'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           <HintLabel
             label="Trail"
@@ -1541,7 +1543,7 @@ export function ArStrategyFields({
             ? 'Off: after breakeven the stop stays at breakeven until the target or the flat time.'
             : 'Off: the stop never moves; the trade ends at the stop, the target or the flat time.',
         })}
-        {sub('Target', ['targetR', 'runner'], <>
+        {sub('Target', ['targetR'], <>
         <NumberField
           label="Fixed target (R, 0 = next level)"
           hint="0 = aim at the next level (his). Above 0 = exit at that many R from the entry instead. Setups are still filtered by Min reward ÷ risk against the level target, so the same setups are taken. Test."
@@ -1551,14 +1553,39 @@ export function ArStrategyFields({
           step={0.5}
           onChange={(n) => set({ targetR: Math.min(10, n) })}
         />
-        <Check
-          label="Run past the target (test)"
-          hint={`If a candle closes beyond the target, keep the trade and move the stop to the target (its profit locked)${v.trail === 'off' ? '. The trailing stop is off, so the stop then stays at the target' : ', then trail'}. A candle that only touches the target exits there.`}
-          changed={changed('runner')}
-          checked={v.runner ?? false}
-          onChange={(runner) => set({ runner })}
-        />
         </>)}
+        {sub('After the target (run past it)', ['runner', 'runnerLockR', 'runnerTrail'], <>
+        <NumberField
+          label="Stop goes to (R, 0 = the target)"
+          hint="Where the stop goes when a candle closes beyond the target, in R from the entry. 0 = on the target itself (its profit locked). With a 2.2 R target, 2 leaves 0.2 R of room so a small pull-back does not stop the trade out. Never above the target. Test."
+          changed={changed('runnerLockR')}
+          value={v.runnerLockR ?? 0}
+          min={0}
+          step={0.1}
+          onChange={(n) => set({ runnerLockR: Math.min(10, n) })}
+        />
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          <HintLabel
+            label="Then trail"
+            hint="How the stop follows price after that. Same as the trailing stop above: whatever that section says (behind each candle when it is off). Don't trail: the stop stays where the target put it until it is hit or the flat time."
+          />
+          <select
+            value={v.runnerTrail ?? 'follow'}
+            onChange={(e) => set({ runnerTrail: e.target.value as ArStrategyCfg['runnerTrail'] })}
+            {...controlStyle('runnerTrail', 'w-48')}
+          >
+            <option value="follow">Same as the trailing stop above</option>
+            <option value="candle">Behind each candle</option>
+            <option value="poc15">Past the last 15-min POC</option>
+            <option value="off">{"Don't trail"}</option>
+          </select>
+        </label>
+        </>, {
+          on: v.runner ?? false,
+          onChange: (runner) => set({ runner }),
+          tips: { on: 'On: click to exit at the target instead', off: 'Off: click to keep the trade past the target' },
+          offNote: 'Off: a candle that reaches the target exits there. On: if a candle closes beyond the target, the trade stays open with the stop moved up and trailing.',
+        })}
       </Group>
       <Group title="Session" {...group('session')} summary={sessionPlan}>
         {sub('Trade window', ['windowStart', 'windowEnd', 'flatAt'], <>

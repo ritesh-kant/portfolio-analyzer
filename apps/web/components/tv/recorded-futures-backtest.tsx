@@ -3,12 +3,16 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import { LocationCounts, LocationTag, sourceCounts } from './location-tag';
+import { LocationFunnel } from './location-funnel';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import {
+  type ConfirmedLocation,
   type RecordedComparison,
   type RecordedInventory,
   type RecordedSession,
   type RecordedTrade,
+  recordedFunnel,
+  recordedLocations,
   recordedPairs,
   recordedStats,
 } from '../../lib/tv/recorded-futures';
@@ -33,6 +37,14 @@ export function useRecordedFuturesBacktest() {
   const active = useRef<AbortController | null>(null);
   const last = useRef<RecordedComparison[] | undefined>(undefined);
   const inventoryRef = useRef<RecordedInventory | undefined>(undefined);
+  // The days to replay (YYYY-MM-DD, inclusive; '' leaves that end open) and the span of everything recorded.
+  const [range, setRangeState] = useState({ from: '', to: '' });
+  const rangeRef = useRef(range);
+  const [bounds, setBounds] = useState<{ first: string; last: string } | null>(null);
+  const setRange = (next: { from: string; to: string }) => {
+    rangeRef.current = next;
+    setRangeState(next);
+  };
   useEffect(() => () => active.current?.abort(), []);
 
   function close() {
@@ -52,8 +64,12 @@ export function useRecordedFuturesBacktest() {
     try {
       // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
       if (refresh || !inventoryRef.current) inventoryRef.current = await fetch(endpoint, { signal }).then(json);
-      const inventory = inventoryRef.current!;
-      const { sessions } = inventory;
+      const everything = inventoryRef.current!;
+      const days = everything.sessions.map((session) => session.day);
+      setBounds(days.length ? { first: days.reduce((a, b) => (a < b ? a : b)), last: days.reduce((a, b) => (a > b ? a : b)) } : null);
+      const { from, to } = rangeRef.current;
+      const sessions = everything.sessions.filter((session) => (!from || session.day >= from) && (!to || session.day <= to));
+      const inventory = { ...everything, sessions };
       if (signal.aborted) return;
       setBacktest({ inventory, completed: 0, settings, settingsKey, previous });
       const order = new Map(sessions.map((session, index) => [`${session.key}:${session.day}`, index]));
@@ -103,7 +119,7 @@ export function useRecordedFuturesBacktest() {
   // Kept here, with the results, so they survive the tester re-mounting while the chart loads another symbol.
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  return { backtest, start, close, expanded, setExpanded, selected, setSelected };
+  return { backtest, start, close, expanded, setExpanded, selected, setSelected, range, setRange, bounds };
 }
 
 function json(response: Response) {
@@ -184,6 +200,21 @@ function focusFor(session: RecordedSession, trade: RecordedTrade, side: 'Chart' 
     stop: trade.stop ?? null,
     target: trade.target ?? null,
     label: `${side} ${trade.side} ${session.market} · ${shortDay(session.day)} ${clock.format(trade.entry * 1000)} · ${trade.outcome} ${money(trade.net)}`,
+    strategy: { which: side },
+  };
+}
+
+/** A footprint-confirmed location opened on the chart: a trade as the strategy draws it, else just centred on the candle. */
+function locationFocus(location: ConfirmedLocation): TradeFocus {
+  const { session, at, dir } = location;
+  const when = `${shortDay(session.day)} ${clock.format(at * 1000)}`;
+  const traded = location.outcome === 'traded';
+  return {
+    symbol: chartSymbol(session),
+    t: at,
+    dir,
+    label: `Variant ${dir} ${session.market} · ${when} · ${location.where} · ${traded ? `traded ${money(location.net ?? 0)}` : 'not traded'}`,
+    ...(traded ? { entryTime: at, strategy: { which: 'Variant' as const } } : {}),
   };
 }
 
@@ -260,7 +291,7 @@ function Results({ comparisons, open, setOpen, links }: {
       <td className="py-1 pl-6 pr-2 text-left">
         <button
           type="button"
-          onClick={() => show(variant ? 'Variant' : 'Chart')}
+          onClick={() => show(variant && !same ? 'Variant' : 'Chart')}
           disabled={!links.onShowTrade}
           title="Show this trade on the chart"
           className={`rounded px-1 py-0.5 text-left text-[#7ea4ff] hover:bg-[#2a2e39] hover:underline disabled:text-[#b2b5be] disabled:no-underline`}
@@ -297,6 +328,13 @@ function Results({ comparisons, open, setOpen, links }: {
         <Card name="Net without best 3" a={a.count > 3 ? a.withoutTop3 : null} b={b.count > 3 ? b.withoutTop3 : null}
           format={money} hint="Net after removing the 3 most profitable trades: does the result depend on a few lucky ones?" />
       </div>
+
+      <LocationFunnel
+        rows={recordedFunnel(covered)}
+        locations={recordedLocations(covered)}
+        when={(location) => `${shortDay(location.session.day)} ${clock.format(location.at * 1000)}`}
+        onOpen={(location) => links.onShowTrade?.(locationFocus(location))}
+      />
 
       <div className="mb-1 mt-4 flex max-w-[720px] items-center justify-between">
         <h4 className="text-[12px] font-semibold">By symbol</h4>
@@ -454,5 +492,26 @@ export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
         {inventory?.recorderUnavailable && <p className="mt-1">Local recorder files were unavailable.</p>}
       </details>
     </section>
+  );
+}
+
+/** Which recorded days to replay: two dates in the Compare toolbar (not a strategy setting, so not in the variant). */
+export function SessionRange({ recorded, bounds: own }: { recorded: RecordedFutures; bounds?: { first: string; last: string } | null }) {
+  const { range, setRange } = recorded;
+  const bounds = own ?? recorded.bounds;
+  const input = 'w-[116px] rounded border border-[#2a2e39] bg-[#1e222d] px-1.5 py-0.5 text-[12px] text-[#d1d4dc] outline-none [color-scheme:dark] focus:border-[#2962ff]';
+  return (
+    <div className="flex items-center gap-1.5 text-[12px] text-[#787b86]"
+      title="Only days the tick recorder or the AR trader captured can be replayed. Leave both empty for all of them.">
+      <span>Days</span>
+      <input type="date" aria-label="From date" value={range.from || bounds?.first || ''} min={bounds?.first} max={range.to || bounds?.last}
+        onChange={(e) => setRange({ ...range, from: e.target.value })} className={input} />
+      <span>→</span>
+      <input type="date" aria-label="To date" value={range.to || bounds?.last || ''} min={range.from || bounds?.first} max={bounds?.last}
+        onChange={(e) => setRange({ ...range, to: e.target.value })} className={input} />
+      {(range.from || range.to) && (
+        <button type="button" onClick={() => setRange({ from: '', to: '' })} className="text-[#7ea4ff] hover:underline">All</button>
+      )}
+    </div>
   );
 }
