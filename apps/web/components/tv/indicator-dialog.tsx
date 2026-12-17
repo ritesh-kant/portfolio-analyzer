@@ -644,7 +644,7 @@ const GROUP_KEYS = {
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
     'sessionLevels',
-    'requireOutsideValue', 'requireStack', 'stackRatio', 'parallelZones',
+    'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
@@ -804,8 +804,12 @@ export function ArStrategyFields({
         v.gammaLocations ? `gamma levels (${v.gammaScope === 'nearest' ? 'nearest expiry' : 'every expiry'})` : null,
         v.sessionLevels === 'on' ? 'previous-session levels' : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
-        v.requireOutsideValue ? 'zone outside the value area' : null,
-        v.requireStack ? `fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.fibZones && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
+        v.fibZones && v.requireStack ? `Fib fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.gammaLocations && v.gammaRequireOutside ? 'gamma zone outside the previous value area' : null,
+        v.gammaLocations && v.gammaRequireStack ? `gamma fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.sessionLevels === 'on' && v.sessionRequireOutside ? 'session-level zone outside the previous value area' : null,
+        v.sessionLevels === 'on' && v.sessionRequireStack ? `session-level fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
       ].filter(Boolean).join(' · ');
   const flowName = {
     tree: 'His decision tree (aggression fails, delta flips)',
@@ -861,20 +865,24 @@ export function ArStrategyFields({
     </div>
   );
   const zoneFilters = (
+    outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside',
+    stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack',
+    valueLabel: string,
+  ) => (
     <>
         <Check
-          label="Zone must sit outside the value area"
-          changed={changed('requireOutsideValue')}
-          checked={v.requireOutsideValue}
-          onChange={(on) => set({ requireOutsideValue: on })}
+          label={valueLabel}
+          changed={changed(outsideKey)}
+          checked={v[outsideKey]}
+          onChange={(on) => set({ [outsideKey]: on })}
         />
         <Check
           label="Fill must be in a stacked-imbalance zone (estimated)"
-          changed={changed('requireStack')}
-          checked={v.requireStack}
-          onChange={(on) => set({ requireStack: on })}
+          changed={changed(stackKey)}
+          checked={v[stackKey]}
+          onChange={(on) => set({ [stackKey]: on })}
         />
-        {v.requireStack && (
+        {v[stackKey] && (
           <>
             <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
               Stacked imbalance ratio
@@ -1154,13 +1162,13 @@ export function ArStrategyFields({
           checked={v.sessionLegs}
           onChange={(on) => set({ sessionLegs: on })}
         />
-        {zoneFilters}
+        {zoneFilters('requireOutsideValue', 'requireStack', 'Zone must sit outside the value area')}
         </>, {
           on: v.fibZones,
           onChange: (on) => set({ fibZones: on }),
           offNote: 'Off: Fib zones are not traded. The week range and swings are still followed, so the week range still sets the trend.',
         })}
-        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
+        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaRequireOutside', 'gammaRequireStack', 'stackRatio'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Gamma read from
           <select
@@ -1213,18 +1221,18 @@ export function ArStrategyFields({
           target the next major level. The band, the snapshot age and which levels count in which regime are ours.
           Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
         </div>
-        {zoneFilters}
+        {zoneFilters('gammaRequireOutside', 'gammaRequireStack', 'Zone must sit outside the previous session’s value area')}
         </>, {
           on: v.gammaLocations,
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionLevels', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
+        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
         </div>
-        {zoneFilters}
+        {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area')}
         </>, {
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),

@@ -1,3 +1,4 @@
+import type { LocationSource } from './ar-strategy';
 import { median } from './strategy-tester';
 
 export interface RecordedSession {
@@ -25,6 +26,9 @@ export interface RecordedTrade {
   exitPrice?: number | null;
   stop?: number;
   target?: number | null;
+  /** Which location technique found the trade, and its words (absent in results from before they were sent). */
+  source?: LocationSource;
+  location?: string;
 }
 
 export type RecordedComparison =

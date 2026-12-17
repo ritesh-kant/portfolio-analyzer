@@ -213,12 +213,20 @@ export interface ArStrategyCfg {
   confirmWithin: number;
   /** Stop buffer beyond the extreme, × ATR 14. */
   stopBuffer: number;
-  /** A zone inside the value area fails instead of warning. */
+  /** Fib zone: a zone inside the value area fails instead of warning. */
   requireOutsideValue: boolean;
+  /** Gamma levels: the level's zone must sit outside the previous session's value area. */
+  gammaRequireOutside: boolean;
+  /** Previous-session levels: the level's zone must sit outside the previous session's value area. */
+  sessionRequireOutside: boolean;
   /** Take a setup even when a step only warns (never when one fails). */
   allowWarnings: boolean;
-  /** Only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
+  /** Fib zone: only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
   requireStack: boolean;
+  /** Gamma levels: the same stacked-imbalance fill filter. */
+  gammaRequireStack: boolean;
+  /** Previous-session levels: the same stacked-imbalance fill filter. */
+  sessionRequireStack: boolean;
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -489,8 +497,12 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   confirmWithin: 6,
   stopBuffer: 0.1,
   requireOutsideValue: false,
+  gammaRequireOutside: false,
+  sessionRequireOutside: false,
   allowWarnings: true,
   requireStack: false,
+  gammaRequireStack: false,
+  sessionRequireStack: false,
   absorbVol: 1.5,
   flipShare: 0.1,
   flowRule: 'tree',
@@ -656,7 +668,12 @@ export interface ArTrade {
   gamma: TradeGamma | null;
   /** The location it was taken at, in words: "week range …", "swing …", a gamma level or a previous-session level. */
   location?: string;
+  /** Which technique found that location: a Fib zone (swing or week range), a gamma level or a previous-session level. */
+  source?: LocationSource;
 }
+
+/** The three ways the strategy finds a location. */
+export type LocationSource = 'fib' | 'gamma' | 'session';
 
 export interface StopMove {
   index: number;
@@ -1028,7 +1045,7 @@ const STATE_RANK: Record<CheckState, number> = { pass: 3, warn: 2, wait: 1, fail
 
 /**
  * `parallelZones`: merge one run per location source. Trades in entry order, one position at a time (the earlier entry
- * wins; a later one must enter after it exits; an open trade blocks the rest), renumbered. Each candle's checklist is
+ * wins; a later one must enter on or after the candle it exits; an open trade blocks the rest), renumbered. Each candle's checklist is
  * the run holding the merged trade open there, else the run furthest along (confirmation, then location). A trade the
  * merge drops becomes a skip, as an entry refused while another trade was open.
  */
@@ -1039,7 +1056,9 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategy
   const skips: ArSkip[] = [];
   let busyUntil = -1;
   for (const { t, run } of all) {
-    if (t.entryIndex > busyUntil) {
+    // `>=`: one run lets a trade enter on the very candle the last one exited (a re-entry at the same level, e.g.
+    // TCS 9 Dec: out at 12:50, back in at 12:50), so the merge must too, or gamma 3 + previous-session 4 shows 6
+    if (t.entryIndex >= busyUntil) {
       const id = trades.length + 1;
       idOf.set(`${run}:${t.id}`, id);
       trades.push({ ...t, id });
@@ -1263,8 +1282,8 @@ function runArStrategyOne(
     const tol = (a14[asOf] ?? 0) * 0.1;
     return zoneAt(fillZones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
-  const stackSkip = (flag: StackFlag | null) =>
-    !cfg.requireStack
+  const stackSkip = (flag: StackFlag | null, leg: Leg) =>
+    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -1280,6 +1299,34 @@ function runArStrategyOne(
   // a gap longer than this between candles starts a new session: an hour, or one candle on a chart coarser than that
   // (on 4-hour candles consecutive candles are 4 hours apart without any break)
   const sessionGap = Math.max(3600, chartSecs);
+  /** The previous session's levels as seen from the session starting at `ss` (memoised). */
+  const levelsAt = (ss: number): SessionLevel[] => {
+    let lv = sLevels.get(ss);
+    if (!lv) {
+      // the last full session before this one: a short special session (Diwali Muhurat, ~75 minutes) is skipped,
+      // so Monday after it reads Friday's levels (operator's call 2026-12-09)
+      let from = -1;
+      let to = -1;
+      for (let k = sessionStarts.length - 2; k >= 0; k--) {
+        const a = sessionStarts[k]!;
+        const z = sessionStarts[k + 1]! - 1;
+        if (bars[z]!.time + chartSecs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) {
+          [from, to] = [a, z];
+          break;
+        }
+      }
+      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows) : [];
+      sLevels.set(ss, lv);
+    }
+    return lv;
+  };
+  /** Does the zone [near, far] overlap the previous session's value area (null when there is none)? */
+  const insidePriorValue = (near: number, far: number): boolean | null => {
+    const lv = levelsAt(sessionStart);
+    const vah = lv.find((l) => l.name === 'pVAH')?.price;
+    const val = lv.find((l) => l.name === 'pVAL')?.price;
+    return vah == null || val == null ? null : Math.min(near, far) < vah && Math.max(near, far) > val;
+  };
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]!;
     const newSession = i > 0 && b.time - bars[i - 1]!.time > sessionGap;
@@ -1366,7 +1413,7 @@ function runArStrategyOne(
         const fill = long ? Math.min(pending.limit, b.open) : Math.max(pending.limit, b.open);
         // zones known when the order was resting: at the previous candle's close
         const flag = stackAt(pending.dir, fill, pending.confirmIndex, i - 1);
-        const why = stackSkip(flag);
+        const why = stackSkip(flag, pending.leg);
         if (why) {
           skips.push({ index: i, price: fill, dir: pending.dir, step: 'entry', reason: why });
           pending = null;
@@ -1537,6 +1584,7 @@ function runArStrategyOne(
           const again = g?.dead && g.deadAt != null && g.deadAt < i && g.trades < cfg.legTrades;
           if ((!g || again) && side === dir) {
             const made = makeGammaLeg(l, strike, dir, band, i, far);
+            if (cfg.gammaRequireOutside) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
             made.trades = g?.trades ?? 0;
             g = made;
             gLegs.set(key, g);
@@ -1560,23 +1608,7 @@ function runArStrategyOne(
     const sessLegs: Leg[] = [];
     const sBand = (a14[i] ?? 0) * cfg.gammaBand;
     if (cfg.sessionLevels === 'on' && sessionStart > 0 && sBand > 0) {
-      let lv = sLevels.get(sessionStart);
-      if (!lv) {
-        // the last full session before this one: a short special session (Diwali Muhurat, ~75 minutes) is skipped,
-        // so Monday after it reads Friday's levels (operator's call 2026-12-09)
-        let from = -1;
-        let to = -1;
-        for (let k = sessionStarts.length - 2; k >= 0; k--) {
-          const a = sessionStarts[k]!;
-          const z = sessionStarts[k + 1]! - 1;
-          if (bars[z]!.time + chartSecs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) {
-            [from, to] = [a, z];
-            break;
-          }
-        }
-        lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows) : [];
-        sLevels.set(sessionStart, lv);
-      }
+      const lv = levelsAt(sessionStart);
       const side = (p: number) => (b.close > p + sBand ? 'up' : b.close < p - sBand ? 'down' : null);
       for (const l of lv) {
         for (const dir of ['up', 'down'] as const) {
@@ -1585,6 +1617,7 @@ function runArStrategyOne(
           const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
           if ((!s || again) && side(l.price) === dir) {
             const made = makeSessionLeg(l, dir, sBand, i);
+            if (cfg.sessionRequireOutside) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
             made.trades = s?.trades ?? 0;
             s = made;
             sLegs.set(key, s);
@@ -1806,7 +1839,7 @@ function runArStrategyOne(
           if (cfg.targetR > 0) target = fixedTarget(dir, b.close, stop, target);
           // market order at this (complete) close: managed from the next candle
           const flag = stackAt(dir, b.close, i, i);
-          const why = stackSkip(flag);
+          const why = stackSkip(flag, leg);
           if (why) skips.push({ index: i, price: b.close, dir, step: 'entry', reason: why });
           else open = openTrade(leg, touch, dir, b.close, stop, target, i, i, decision.warnings, flag, rule, flow, gamma);
         } else {
@@ -2245,6 +2278,7 @@ function runArStrategyOne(
       flow,
       gamma,
       location: leg.level ? `${leg.noun} ${levelName(leg.level)}` : legName(leg, { bars, tz: shownTz, sessionStart: 0 }),
+      source: leg.noun === 'gamma level' ? 'gamma' : leg.noun === 'session level' ? 'session' : 'fib',
     };
     trades.push(t);
     tradeLegs.set(t.id, leg);
@@ -2604,6 +2638,11 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
   if (leg.dead) return { state: 'wait', text: `the setup at ${name} ran out of time at ${when}: waiting for another test` };
   if (leg.touchIndex == null)
     return { state: 'wait', text: `${leg.noun} ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - lv.price).toFixed(2)} away (band ${bandText})` };
+  const insideFail =
+    leg.insideValue && (leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
+      ? 'zone overlaps the previous session’s value area: a busy price'
+      : null;
+  if (insideFail) return { state: 'fail', text: `price reached ${name}; ${insideFail}` };
   const stack = lv.kind !== 'session' && lv.labels.length >= 2 ? `${lv.labels.length} labels on this strike (${lv.labels.join('·')}): a stacked level` : null;
   return {
     state: 'pass',

@@ -232,6 +232,8 @@ export async function compareRecordedSession(
       exitPrice: trade.exit ?? null,
       stop: trade.stop,
       target: trade.target ?? null,
+      source: trade.source,
+      location: trade.location,
     }));
   };
   return { session, a: runSettings(chart), b: runSettings(variant) };

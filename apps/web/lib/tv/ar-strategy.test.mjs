@@ -339,6 +339,8 @@ test('stacked imbalances: each trade records a zone at the fill; "require" skips
   assert.ok(blind.skips.some((s) => /no footprint data/.test(s.reason)));
   // off by default: the zone is only recorded
   assert.equal(withStacks([]).trades.length, 1);
+  // each location has its own filter: the gamma and previous-session ones do not touch a Fib zone's trade
+  assert.equal(withStacks([], covered, { gammaRequireStack: true, sessionRequireStack: true }).trades.length, 1);
   // a stack printed on an estimated footprint does not count under the base rule (recorded ticks only), as in the AR
   // trader; it does with the estimates exploration switch
   const est = { ...zone(base.confirmIndex), estimated: true };
@@ -1458,6 +1460,22 @@ test('parallelZones: merging runs keeps one position at a time, renumbers ids an
   // candle 3: the run holding the merged trade wins over a run further along; candle 8: the level run's trade, renumbered
   assert.equal(m.reads.find((r) => r.index === 3).tradeId, 1);
   assert.equal(m.reads.find((r) => r.index === 8).tradeId, 2);
+});
+
+test('parallelZones: a trade entering on the candle the last one exited is kept (a same-level re-entry)', () => {
+  const bars = Array.from({ length: 12 }, (_, i) => bar(T0 + i * H, 100, 101, 99, 100));
+  const trade = (id, entryIndex, exitIndex, location) => ({
+    id, dir: 'long', touchIndex: entryIndex - 1, confirmIndex: entryIndex, entryIndex, entry: 100, stop: 99, target: 103,
+    exitIndex, exit: 101, outcome: 'trail', stopNow: 99, stopMoves: [], breakevenAt: null, points: 1, r: 1, warnings: [],
+    stack: null, entryRule: 'close', flow: null, gamma: null, location,
+  });
+  // one run: out at candle 5, back in at candle 5 (TCS 9 Dec: out 12:50, in 12:50); a trade still open at 5 is refused
+  const gamma = { trades: [trade(1, 2, 5, 'C1'), trade(2, 5, 8, 'C1')], skips: [], pending: null, reads: [] };
+  const level = { trades: [trade(1, 6, 7, 'PDH')], skips: [], pending: null, reads: [] };
+  const m = mergeZoneRuns(bars, [gamma, level]);
+  assert.deepEqual(m.trades.map((t) => [t.entryIndex, t.location]), [[2, 'C1'], [5, 'C1']]);
+  assert.equal(m.skips.length, 1);
+  assert.match(m.skips[0].reason, /PDH/);
 });
 
 test('parallelZones off, or one location source on: the same run as before', () => {

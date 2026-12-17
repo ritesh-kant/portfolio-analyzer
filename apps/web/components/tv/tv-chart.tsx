@@ -2001,6 +2001,34 @@ export function TvChart({
     !tradeGammaPinned;
 
   const gexStatus = (): ReactNode => {
+    // Reviewing a trade: its gamma is the snapshot pinned to it, not the newest one (2026-12-17: the legend kept showing
+    // 17 Dec 15:20 beside a 30 Nov 14:45 trade).
+    if (tradeGammaPinned && arGammaPin && !arGammaPin.none && arGammaPinSnap) {
+      const snap = arGammaPinSnap;
+      const set = gammaSet(snap, arGammaPin.scope);
+      const when = new Date(snap.asOf * 1000).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata',
+      });
+      // the same "futures minus spot" the live label shows, from the snapshot's own prices
+      const shift = !gexRes?.proxy && snap.scale ? snap.spot * (snap.scale - 1) : null;
+      const shiftTxt = shift != null ? `${shift >= 0 ? '+' : ''}${shift.toFixed(1)}` : '';
+      return (
+        <span
+          className="whitespace-nowrap tabular-nums"
+          style={{ color: set.netGex >= 0 ? UP : DOWN }}
+          title={`Net GEX at the reviewed trade (${arGammaPin.scope === 'nearest' ? 'nearest expiry' : 'every expiry'}), from the snapshot of ${when} IST: not the live one. Positive = dealer hedging damps moves; negative = it amplifies them. An estimate built on an assumed dealer position.`}
+        >
+          {fmtGex(set.netGex, gexRes?.currency)}
+          <span className="text-[#787b86]">
+            {shift != null ? ` · ${shiftTxt} fut` : ''} · {when} · trade
+          </span>
+        </span>
+      );
+    }
     if (!gexRes) return <span className="text-[#787b86]">loading…</span>;
     if (!gexRes.supported) return <span className="text-[#787b86]">{gexRes.reason}</span>;
     if (replayEnd != null)
@@ -2452,8 +2480,11 @@ export function TvChart({
         color: c,
         lineWidth: (major ? 2 : 1) as LineWidth,
         lineStyle: arGammaPin.fresh ? (major ? LineStyle.Solid : LineStyle.Dashed) : LineStyle.Dotted,
-        axisLabelVisible: !pastTradeShown && (allGammaAxisLabels || relevant),
-        title: pastTradeShown ? '' : `γ ${l.name}`,
+        // Reviewing a past trade used to blank both, leaving unnamed lines (2026-12-17: the 64,000 stack sat there
+        // with no label). The names stay; the price tags go on the levels that matter so they don't crowd the
+        // trade's own entry, stop and target tags.
+        axisLabelVisible: allGammaAxisLabels || relevant || (pastTradeShown && major),
+        title: `γ ${l.name}`,
       });
     });
     arGammaLinesRef.current = { series: main.series, lines };

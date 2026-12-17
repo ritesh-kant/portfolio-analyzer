@@ -1,7 +1,8 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
+import { LocationCounts, LocationTag, sourceCounts } from './location-tag';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import {
   type RecordedComparison,
@@ -124,8 +125,10 @@ const shortDay = (day: string) =>
 type Stats = ReturnType<typeof recordedStats>;
 
 /** One headline number: the variant's value large, the chart's beside it, and the change. */
-function Card({ name, a, b, format, change, better = 'higher', hint }: {
+function Card({ name, a, b, format, change, better = 'higher', hint, detail }: {
   name: string;
+  /** Under the number: the variant's trades by location technique. */
+  detail?: ReactNode;
   a: number | null;
   b: number | null;
   format: (n: number) => string;
@@ -145,6 +148,7 @@ function Card({ name, a, b, format, change, better = 'higher', hint }: {
           </span>
         )}
       </div>
+      {detail}
       <div className="text-[11px] tabular-nums text-[#787b86]">chart {a == null ? '–' : format(a)}</div>
     </div>
   );
@@ -263,6 +267,7 @@ function Results({ comparisons, open, setOpen, links }: {
         >
           {shortDay(day)} {clock.format(trade.entry * 1000)} · {trade.side}
         </button>
+        <span className="ml-1.5"><LocationTag source={(variant ?? chart)?.source} location={(variant ?? chart)?.location} /></span>
       </td>
       <td />
       <td className="px-1 py-1 text-right">{cellButton('Chart', chart)}</td>
@@ -286,7 +291,9 @@ function Results({ comparisons, open, setOpen, links }: {
         <Card name="Median / trade" a={a.count ? a.median : null} b={b.count ? b.median : null} format={money}
           hint="The typical trade: half made more, half made less" />
         <Card name="Win rate" a={a.count ? a.winRate : null} b={b.count ? b.winRate : null} format={percent} change={points} />
-        <Card name="Trades" a={a.count} b={b.count} format={String} better="none" />
+        <Card name="Trades" a={a.count} b={b.count} format={String} better="none"
+          detail={<LocationCounts counts={sourceCounts(covered.flatMap((item) => item.b))} />}
+          hint="The variant's trades, by the technique that found each location (Fib zone, gamma level, previous-session level)" />
         <Card name="Net without best 3" a={a.count > 3 ? a.withoutTop3 : null} b={b.count > 3 ? b.withoutTop3 : null}
           format={money} hint="Net after removing the 3 most profitable trades: does the result depend on a few lucky ones?" />
       </div>

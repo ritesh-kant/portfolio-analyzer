@@ -33,6 +33,7 @@ import {
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
+import { LocationTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
 import { type RecordedFutures, RecordedFuturesBacktest, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -135,8 +136,12 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   confirmWithin: 'Confirm within',
   stopBuffer: 'Stop buffer',
   allowWarnings: 'Take warned setups',
-  requireOutsideValue: 'Zone outside value',
-  requireStack: 'Fill in a stacked-imbalance zone',
+  requireOutsideValue: 'Fib: zone outside value',
+  requireStack: 'Fib: fill in a stacked-imbalance zone',
+  gammaRequireOutside: 'Gamma: zone outside value',
+  gammaRequireStack: 'Gamma: fill in a stacked-imbalance zone',
+  sessionRequireOutside: 'Previous-session: zone outside value',
+  sessionRequireStack: 'Previous-session: fill in a stacked-imbalance zone',
   absorbVol: 'Absorption volume ×',
   flipShare: 'Delta flip share',
   flipVsAgg: 'Tree: flip delta ≥ × failed aggression',
@@ -740,7 +745,7 @@ function TradesTable({
     time: 'End of day',
     open: 'Open',
   };
-  const columns = ['Entry time', 'Side', 'Result', 'Net after costs'];
+  const columns = ['Entry time', 'Side', 'Location', 'Result', 'Net after costs'];
   if (allColumns) {
     columns.push('Trade #', 'Net R', 'Entry', 'Stop', 'Target', 'Exit time', 'Exit', 'Points', 'Confirmation', 'Gamma', 'Warnings');
   }
@@ -784,6 +789,7 @@ function TradesTable({
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
+            <td className={td}><LocationTag source={t.source} location={t.location} /></td>
             <td className={td}>{OUT[t.outcome]}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}
