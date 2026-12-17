@@ -12,7 +12,7 @@ import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
 import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
 import { ArStore, closeMongo } from './store.ts';
-import { telegramFromEnv, telegramNotifier } from './telegram.ts';
+import { daySummary, telegramFromEnv, telegramNotifier } from './telegram.ts';
 import { Trader } from './trader.ts';
 
 /**
@@ -220,7 +220,11 @@ async function live(account: string, store: ArStore | null, localDir: string | n
     },
   });
   feed.start();
-  void notifier?.say(`🤖 <b>AR auto trader started</b> · ${all.map((t) => t.market).join(', ')} · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}`);
+  const started = store ? await store.readControl().catch(() => null) : null;
+  void notifier?.say(
+    `🤖 <b>AR auto trader started</b> · ${all.length} futures · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}` +
+      ` · settings: ${started?.live ? `preset ${started.live.name.replace(/&/g, '&amp;').replace(/</g, '&lt;')}` : 'the chart’s'}`,
+  );
 
   const until = args.until ? Number(args.until.slice(0, 2)) * 60 + Number(args.until.slice(3, 5)) : CLOSE_MIN + 1;
   let stop: { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string } | null = null;
@@ -251,6 +255,14 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   log(`stopping: ${s.detail}`);
   feed.stop();
   await Promise.all(all.map((t) => t.finish(Date.now(), s.status, s.detail)));
+  // the session's result, once (not on a holiday, a token failure or a stop by a signal mid-session)
+  if (notifier && store && s.status === 'stopped' && s.detail === 'session over') {
+    try {
+      await notifier.say(daySummary(await store.tradesOf(account, { day }), day, account));
+    } catch (e) {
+      log(`day summary failed: ${String(e).split(tg!.token).join('<token>')}`);
+    }
+  }
   return s.code;
 }
 

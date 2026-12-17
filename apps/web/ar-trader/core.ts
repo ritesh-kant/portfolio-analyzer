@@ -1,5 +1,6 @@
 import { avrDays, dailyAtrByDay, nseFrontMonthSince, sessionBoxes } from '../lib/tv/ar.ts';
 import { marketOf } from '../lib/tv/ar-auto.ts';
+import { sameCfg } from '../lib/tv/ar-shared.ts';
 import {
   type ArPendingOrder,
   type ArStrategyCfg,
@@ -503,7 +504,10 @@ export class Book {
         t.cancelReason = skip?.reason ?? 'order no longer resting';
         touch(t, { kind: 'cancel', text: `order cancelled: ${t.cancelReason}` });
       } else if ((t.status === 'open' || t.status === 'closed') && !t.events.some((e) => e.kind === 'vanished')) {
-        touch(t, { kind: 'vanished', text: 'the strategy no longer shows this trade (data revised?)' });
+        // A trade booked under other settings than the ones running now (a preset made live, a chart edit, a new
+        // release) is simply not reproducible: it stays as booked, with no alert. Only a trade the same settings
+        // should still show, and do not, is odd enough to report.
+        if (sameCfg(t.settings, ctx.cfg)) touch(t, { kind: 'vanished', text: 'the strategy no longer shows this trade (data revised?)' });
       }
     }
     return { changes: [...changes.values()], declined: declinedNow };

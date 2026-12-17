@@ -13,36 +13,48 @@ const trade = (over = {}) => ({
   settings: {}, gamma: null, liveFillAt: null, liveExitAt: null, events: [], cancelReason: null, updatedAt: AT, ...over,
 });
 
-test('telegram: which book events are alerted (no trail moves, no candle-close revisions)', () => {
-  assert.ok(alertable({ at: AT, kind: 'order', text: '' }));
-  assert.ok(alertable({ at: AT, kind: 'fill', text: '' }));
+test('telegram: only a closed trade is alerted; orders, fills, breakeven moves and cancels only when verbose', () => {
   assert.ok(alertable({ at: AT, kind: 'exit', text: '' }));
-  assert.ok(alertable({ at: AT, kind: 'cancel', text: '' }));
-  assert.ok(alertable({ at: AT, kind: 'stop', text: 'stop → 865.50 (breakeven)' }));
-  assert.ok(!alertable({ at: AT, kind: 'stop', text: 'stop → 866.10 (trail)' }));
-  assert.ok(!alertable({ at: AT, kind: 'revised', text: 'exit revised' }));
+  for (const e of [
+    { kind: 'order', text: '' },
+    { kind: 'fill', text: '' },
+    { kind: 'cancel', text: '' },
+    { kind: 'vanished', text: '' },
+    { kind: 'stop', text: 'stop → 865.50 (breakeven)' },
+  ]) {
+    assert.ok(!alertable({ at: AT, ...e }), `${e.kind} is quiet by default`);
+  }
+  assert.ok(alertable({ at: AT, kind: 'order', text: '' }, true));
+  assert.ok(alertable({ at: AT, kind: 'fill', text: '' }, true));
+  assert.ok(alertable({ at: AT, kind: 'cancel', text: '' }, true));
+  assert.ok(alertable({ at: AT, kind: 'stop', text: 'stop → 865.50 (breakeven)' }, true));
+  assert.ok(!alertable({ at: AT, kind: 'stop', text: 'stop → 866.10 (trail)' }, true));
+  assert.ok(!alertable({ at: AT, kind: 'vanished', text: '' }, true));
+  assert.ok(!alertable({ at: AT, kind: 'revised', text: 'exit revised' }, true));
 });
 
 test('telegram: order, fill and exit messages carry the plan and P&L, with HTML escaped', () => {
-  const order = alertText(trade({ status: 'working', entry: null }), { at: AT, kind: 'order', price: 865.5, text: '' });
+  const order = alertText(trade({ status: 'working', entry: null }), { at: AT, kind: 'order', price: 865.5, text: '' }, 'live', true);
   assert.match(order, /AR ORDER LONG M&amp;M/);
   assert.match(order, /Limit <b>865\.50<\/b>/);
   assert.match(order, /Stop 862\.00 · Target 872\.50 \(2\.0R\)/);
   assert.match(order, /09:55:00 IST · paper/);
   assert.ok(!order.includes('M&M'), 'raw & would make Telegram reject the message');
 
-  const fill = alertText(trade(), { at: AT, kind: 'fill', price: 865.5, text: '' });
+  const fill = alertText(trade(), { at: AT, kind: 'fill', price: 865.5, text: '' }, 'live', true);
+  assert.equal(alertText(trade(), { at: AT, kind: 'fill', price: 865.5, text: '' }), null);
   assert.match(fill, /🟢 <b>AR FILLED LONG/);
 
   const exit = alertText(trade({ status: 'closed', exit: 872.5, outcome: 'target', points: 7, r: 2, pnl: 4550 }), { at: AT, kind: 'exit', price: 872.5, text: '' });
-  assert.match(exit, /💰 <b>AR EXIT LONG/);
-  assert.match(exit, /target @ <b>872\.50<\/b>/);
-  assert.match(exit, /\+7\.00 pts · \+2\.00R · <b>\+₹4,550<\/b> gross/);
+  assert.match(exit, /✅ <b>WON \+₹/);
+  assert.match(exit, /LONG M&amp;M · after charges/);
+  assert.match(exit, /target hit · \+2\.00R · \+7\.00 pts/);
+  assert.match(exit, /Gross \+₹4,550 · charges ₹/);
 
   const loss = alertText(trade({ status: 'closed', exit: 862, outcome: 'stop', points: -3.5, r: -1, pnl: -2275 }), { at: AT, kind: 'exit', text: '' });
-  assert.match(loss, /🔻/);
-  assert.match(loss, /-₹2,275/);
-  assert.equal(alertText(trade(), { at: AT, kind: 'stop', text: 'stop → 866 (trail)' }), null);
+  assert.match(loss, /❌ <b>LOST -₹/);
+  assert.match(loss, /stopped out · -1\.00R/);
+  assert.equal(alertText(trade(), { at: AT, kind: 'stop', text: 'stop → 866 (trail)' }, 'live', true), null);
 });
 
 test('telegram: config from env, and the notifier sends in order and never logs the token', async () => {
@@ -56,18 +68,18 @@ test('telegram: config from env, and the notifier sends in order and never logs 
     sent.push({ url, body: JSON.parse(init.body) });
     return new Response('{}', { status: 200 });
   };
+  const closed = trade({ status: 'closed', exit: 872.5, outcome: 'target', points: 7, r: 2, pnl: 4550 });
   const notify = telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), ok);
   await notify({
-    trade: trade(),
+    trade: closed,
     events: [
       { at: AT, kind: 'fill', price: 865.5, text: '' },
       { at: AT, kind: 'stop', price: 866, text: 'stop → 866.00 (trail)' },
       { at: AT, kind: 'exit', price: 872.5, text: '' },
     ],
   });
-  assert.equal(sent.length, 2, 'the trail move is not sent');
-  assert.match(sent[0].body.text, /FILLED/);
-  assert.match(sent[1].body.text, /EXIT/);
+  assert.equal(sent.length, 1, 'only the exit is sent: not the fill, not the trail move');
+  assert.match(sent[0].body.text, /WON/);
   assert.equal(sent[0].body.chat_id, '42');
   assert.equal(sent[0].body.parse_mode, 'HTML');
 
@@ -75,16 +87,16 @@ test('telegram: config from env, and the notifier sends in order and never logs 
   const down = async () => {
     throw new TypeError('fetch failed for https://api.telegram.org/botSECRET123/sendMessage');
   };
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), bad)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), bad)({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
   let calls = 0;
   const downOnce = async (url, init) => {
     if (calls++ === 0) return down();
     return ok(url, init);
   };
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), downOnce, 1)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), downOnce, 1)({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
   assert.equal(calls, 2, 'a network error is retried once');
-  assert.equal(sent.length, 3, 'and the retry is sent');
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down, 1)({ trade: trade(), events: [{ at: AT, kind: 'fill', text: '' }] });
+  assert.equal(sent.length, 2, 'and the retry is sent');
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down, 1)({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
   assert.deepEqual(logs, [
     'telegram: HTTP 400 Bad Request: chat not found',
     'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',

@@ -6,6 +6,7 @@ import { decodeFeed, encodeFeed } from '../../ar-trader/proto.ts';
 import { synthesizeFeed } from '../../ar-trader/replay-feed.ts';
 import { checkSession } from '../../ar-trader/replay-check.ts';
 import { controlCfg } from '../../ar-trader/store.ts';
+import { alertText, daySummary } from '../../ar-trader/telegram.ts';
 import { Trader } from '../../ar-trader/trader.ts';
 import { cleanCfg, untestedLive } from './ar-shared.ts';
 import { arAutoStatusLine } from './ar-auto.ts';
@@ -295,6 +296,55 @@ test('NQ book (ar-trader/nq.ts): $20 a point per contract, the NQ=F chart symbol
   const r = book.apply(fakeRun({ n: 6, trades: [trade({ exitIndex: 5, exit: 106, outcome: 'target', points: 6, r: 3 })] }), ctx({ contract: nq }));
   assert.equal(t.pnl, 120);
   assert.match(r.changes[0].events.at(-1).text, /\$\+120/);
+});
+
+function closedBook(over = {}, exit = { exit: 98, outcome: 'stop', points: -2, r: -1 }) {
+  const book = new Book();
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  book.apply(fakeRun({ n: 3, pending }), ctx(over));
+  book.apply(fakeRun({ n: 6, trades: [trade({ exitIndex: 4, ...exit })] }), ctx(over));
+  return book;
+}
+
+test('ar-trader book: a trade the strategy no longer shows is reported only if it was booked under the same settings', () => {
+  // same settings: odd, so reported
+  const same = closedBook();
+  const r1 = same.apply(fakeRun({ n: 6 }), ctx());
+  assert.deepEqual(r1.changes.flatMap((c) => c.events.map((e) => e.kind)), ['vanished']);
+  // booked under other settings (a preset made live, a chart edit): not reproducible, so left as booked, no alert
+  const other = closedBook();
+  const r2 = other.apply(fakeRun({ n: 6 }), ctx({ cfg: { ...cfg, targetR: 2.2 } }));
+  assert.deepEqual(r2.changes.flatMap((c) => c.events.map((e) => e.kind)), []);
+  assert.equal(other.list()[0].status, 'closed');
+});
+
+test('telegram: only a closed trade is alerted (won or lost, net of charges); orders and fills only when verbose', () => {
+  const lost = closedBook({ preset: 'stack-imb-fixed-r' }).list()[0];
+  const ev = (kind) => ({ kind, at: Date.UTC(2026, 11, 17, 6, 30), text: kind });
+  assert.equal(alertText(lost, ev('order')), null);
+  assert.equal(alertText(lost, ev('fill')), null);
+  assert.equal(alertText(lost, ev('cancel')), null);
+  assert.equal(alertText(lost, ev('vanished')), null);
+  assert.ok(alertText(lost, ev('order'), 'live', true)?.includes('ORDER'));
+  const text = alertText(lost, ev('exit'));
+  assert.match(text, /❌ <b>LOST -₹/);
+  assert.match(text, /after charges/);
+  assert.match(text, /stopped out · -1\.00R/);
+  assert.match(text, /Preset: stack-imb-fixed-r/);
+  const won = closedBook({}, { exit: 106, outcome: 'target', points: 6, r: 3 }).list()[0];
+  assert.match(alertText(won, ev('exit')), /✅ <b>WON \+₹/);
+  assert.match(alertText(won, ev('exit')), /target hit/);
+  assert.doesNotMatch(alertText(won, ev('exit')), /Preset:/);
+});
+
+test('telegram: the day summary counts wins and losses net of charges, and says so on a quiet day', () => {
+  const lost = closedBook({ preset: 'p' }).list()[0];
+  const won = closedBook({}, { exit: 106, outcome: 'target', points: 6, r: 3 }).list()[0];
+  const text = daySummary([lost, won], DAY);
+  assert.match(text, /2 trades · ✅ 1 won · ❌ 1 lost/);
+  assert.match(text, /Net <b>[-+]₹/);
+  assert.match(text, /Preset: p/);
+  assert.match(daySummary([], DAY), /No closed trades today/);
 });
 
 test('ar-trader book: a trade records the live preset it was booked under (null = the chart\u2019s settings)', () => {
