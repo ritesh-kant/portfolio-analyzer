@@ -3129,17 +3129,77 @@ export function TvChart({
   }, [symbol, tfId]);
 
   const focusedArTrade = selectedArTrade?.id ?? arFocus;
+  // A highlight that stays on the candle a trade list opened, until another trade is opened, the chart goes back to
+  // live, or the symbol / timeframe changes: a soft vertical band plus a slowly pulsing ring. It is keyed by the
+  // candle's time (not its index, which shifts when earlier bars load) and re-positioned every frame so it follows
+  // scrolling, zooming and price-scale changes.
+  const pulseElRef = useRef<HTMLDivElement>(null);
+  const pulseRafRef = useRef(0);
+  const pulseTimeRef = useRef<number | null>(null);
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
+  const clearPulse = () => {
+    pulseTimeRef.current = null;
+    cancelAnimationFrame(pulseRafRef.current);
+    if (pulseElRef.current) pulseElRef.current.style.opacity = '0';
+  };
+  const pulseBar = (index: number) => {
+    const t = bars[index]?.time;
+    if (typeof t !== 'number') return;
+    pulseTimeRef.current = t;
+    cancelAnimationFrame(pulseRafRef.current);
+    const frame = () => {
+      const el = pulseElRef.current;
+      const chart = chartRef.current;
+      const series = mainRef.current?.series;
+      const time = pulseTimeRef.current;
+      if (!el || !chart || !series || time == null) return;
+      const list = barsRef.current;
+      const i = list.findIndex((b) => b.time === time);
+      const bar = i >= 0 ? list[i] : undefined;
+      const x = bar ? chart.timeScale().logicalToCoordinate(i as never) : null;
+      const y = bar ? series.priceToCoordinate((bar.high + bar.low) / 2) : null;
+      if (x == null || y == null) {
+        el.style.opacity = '0';
+      } else {
+        const w = Math.max(10, (chart.timeScale().options().barSpacing ?? 8) * 1.6);
+        el.style.opacity = '1';
+        el.style.transform = `translate(${x}px, 0)`;
+        const band = el.firstElementChild as HTMLElement | null;
+        const ring = el.lastElementChild as HTMLElement | null;
+        if (band) {
+          band.style.width = `${w}px`;
+          band.style.left = `${-w / 2}px`;
+        }
+        if (ring) ring.style.top = `${y - 16}px`;
+      }
+      pulseRafRef.current = requestAnimationFrame(frame);
+    };
+    pulseRafRef.current = requestAnimationFrame(frame);
+  };
+  useEffect(() => () => cancelAnimationFrame(pulseRafRef.current), []);
+  useEffect(() => {
+    clearPulse();
+  }, [symbol, tfId]);
   /** Centre the chart on candle `index` and re-fit prices to it (AR panel and Strategy Tester trade lists). */
-  const goToBar = (index: number, broadcast = true) => {
+  const goToBar = (index: number, broadcast = true, zoom = false) => {
     const ts = chartRef.current?.timeScale();
     if (!ts) return;
     // every other open chart jumps to the same moment (their own timeframe / bar grid)
     const t = bars[index]?.time;
     if (broadcast && typeof t === 'number')
       chanRef.current?.postMessage({ goTo: t, symbol, tfId, symbolChanged: false, tfChanged: false });
-    const r = ts.getVisibleLogicalRange();
-    const half = r ? (r.to - r.from) / 2 : 60;
-    ts.setVisibleLogicalRange({ from: index - half, to: index + half });
+    if (zoom) {
+      // A trade opened from a list: a fixed window of ~4 h around its timestamp (40–120 candles, a little more after
+      // the entry than before it), whatever the chart was zoomed to before, so the candles are big enough to read.
+      const span = Math.min(120, Math.max(40, Math.round((4 * 3600) / tf.secs)));
+      ts.setVisibleLogicalRange({ from: index - span * 0.4, to: index + span * 0.6 });
+      pulseBar(index);
+    } else {
+      const r = ts.getVisibleLogicalRange();
+      const half = r ? (r.to - r.from) / 2 : 60;
+      ts.setVisibleLogicalRange({ from: index - half, to: index + half });
+    }
     // re-fit prices to the trade's candles, like the bottom bar's "auto"
     chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     setAutoScale(true);
@@ -3225,7 +3285,7 @@ export function TvChart({
   // Every open chart goes to the moment, whatever its symbol (a NIFTY trade also centres a BANKNIFTY pane on its time).
   goToTimeRef.current = (t) => {
     if (!bars.length) return;
-    goToBar(lastBarAtOrBefore(bars, t), false);
+    goToBar(lastBarAtOrBefore(bars, t), false, true);
   };
 
   // A trade picked in the trading panel's lists (manual paper history, AR auto trades): this chart switches to its
@@ -3257,6 +3317,7 @@ export function TvChart({
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
     pendingTradeRef.current = null;
     pendingReviewRef.current = null;
+    clearPulse();
     focusTimeRef.current = null;
     setTradeFocus(null);
     setArReview(null);
@@ -5235,7 +5296,7 @@ export function TvChart({
     setArReview({ symbol, tfId, entryTime, dir: trade.dir });
     if (!compact) showArPanel(true);
     setArGammaPin(tradeGamma(trade));
-    goToBar(trade.entryIndex);
+    goToBar(trade.entryIndex, true, true);
   };
   /** Strategy Tester → Compare: a trade only the variant takes is not in the chart's run, so it is drawn beside the
    *  chart's own trades, as the strategy draws them (the trade is kept, on this chart only). */
@@ -5249,7 +5310,7 @@ export function TvChart({
     setArReview({ symbol, tfId, entryTime, dir: trade.dir });
     if (!compact) showArPanel(true);
     setArGammaPin(tradeGamma(trade));
-    goToBar(trade.entryIndex);
+    goToBar(trade.entryIndex, true, true);
   };
   const [brokerOpen, setBrokerOpen] = useState(false);
   const [brokerSel, setBrokerSel] = useState<string | null>(null);
@@ -5558,7 +5619,7 @@ export function TvChart({
       style={{ fontFamily: FONT }}
       onMouseDownCapture={embed && !embed.active ? embed.onActivate : undefined}
     >
-      <style>{`.tv-over-drawing, .tv-over-drawing * { cursor: pointer !important; } .tv-tool, .tv-tool * { cursor: crosshair !important; }`}</style>
+      <style>{`.tv-over-drawing, .tv-over-drawing * { cursor: pointer !important; } .tv-tool, .tv-tool * { cursor: crosshair !important; } @keyframes tv-pulse-ping { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(2.2); opacity: 0; } } .tv-pulse-ring { animation: tv-pulse-ping 1.8s ease-out infinite; }`}</style>
       {chrome(
         embed?.topSlot,
         <div className="group/tb relative z-50 shrink-0 bg-[#131722]" onMouseLeave={() => setTopBarPeek(true)}>
@@ -5761,6 +5822,14 @@ export function TvChart({
               // the TradingView attribution logo sits bottom-left: lift it above the footprint's Delta / Volume strip
               className={`absolute inset-0 ${fp.on && fp.showDelta ? '[&_#tv-attr-logo]:!bottom-[52px]' : ''}`}
             />
+            <div
+              ref={pulseElRef}
+              className="pointer-events-none absolute inset-y-0 left-0 z-10 opacity-0"
+              style={{ willChange: 'transform, opacity' }}
+            >
+              <div className="absolute inset-y-0 bg-[#f5c542]/15 shadow-[0_0_0_1px_rgba(245,197,66,0.45)]" />
+              <div className="tv-pulse-ring absolute -left-4 h-8 w-8 rounded-full border-2 border-[#f5c542]" />
+            </div>
             {textEdit ? (
               <input
                 data-tv-ui

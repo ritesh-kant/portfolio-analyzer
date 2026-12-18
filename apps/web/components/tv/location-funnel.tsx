@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { RefusalKey } from '../../lib/tv/ar-strategy';
 import type { ConfirmedLocation, FunnelRow } from '../../lib/tv/recorded-futures';
 import type { LocationSource } from '../../lib/tv/ar-strategy';
@@ -30,6 +31,22 @@ const REFUSALS: Record<RefusalKey, string> = {
   busy: 'already in another trade',
 };
 
+/** What each check means, in plain words, for the popup. */
+const EXPLAIN: Record<RefusalKey, string> = {
+  stack: 'The footprint flipped our way, but the fill candle did not show a stack of three or more imbalanced price rows in our direction, which this variant requires before it enters.',
+  trend: 'The 4h (or 1h) trend runs against this direction, and the variant does not trade against the trend.',
+  sideways: 'The 4h chart was moving sideways (higher highs and higher lows both missing), and the variant does not trade a sideways market.',
+  choppy: 'The day range so far was too small compared with a normal day, so the day was treated as choppy and skipped.',
+  volume: 'Volume on the recent candles was too low to trust the footprint.',
+  data: 'Too few candles had been recorded to read the market, so the checks could not run.',
+  room: 'There was not enough free space between the entry and the next level to reach a target.',
+  reward: 'The target was too close compared with the stop, so the reward ÷ risk was below the minimum.',
+  location: 'A zone rule said no, for example the zone overlapped the value area where price is busy.',
+  time: 'The setup came outside the trade window, or too close to the flat-by time.',
+  order: 'The pull-back order was placed but price never came back to fill it.',
+  busy: 'The strategy was already in another trade on this future.',
+};
+
 const refusalList = (refused: FunnelRow['refused']) =>
   (Object.entries(refused) as [RefusalKey, number][]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 
@@ -43,6 +60,55 @@ const HEADS: { text: string; title: string }[] = [
 
 const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
+
+/** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */
+function WhyDialog({ location, when, onClose }: { location: ConfirmedLocation; when: string; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  const traded = location.outcome === 'traded';
+  const where = location.where.replace(/^(gamma level|session level)\s*/, '');
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/55 p-4" onMouseDown={onClose} data-tv-ui>
+      <div
+        role="dialog"
+        aria-label={traded ? 'Why this location was traded' : 'Why this location was not traded'}
+        className="w-[min(420px,94vw)] rounded-lg border border-[#363a45] bg-[#1e222d] p-4 text-[12px] text-[#d1d4dc] shadow-2xl"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-semibold text-white">{traded ? 'Why this was traded' : 'Why this was not traded'}</div>
+            <div className="mt-0.5 text-[11px] text-[#787b86]">{when} · {location.session.market} · {location.dir}</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-[#787b86] hover:text-white">✕</button>
+        </div>
+        <div className="mt-2 flex items-center gap-1.5">
+          <LocationTag source={location.source} />
+          <span className="text-[#9598a1]">{where}</span>
+        </div>
+        <div className="mt-3 rounded border border-[#2a2e39] bg-[#161a25] p-2.5">
+          {traded ? (
+            <>
+              <div className={(location.net ?? 0) > 0 ? 'font-medium text-[#26a69a]' : 'font-medium text-[#f23645]'}>Traded {money(location.net ?? 0)}</div>
+              <p className="mt-1 text-[#9598a1]">Every check passed, so the strategy entered. The number is the net result of its trades here, after costs.</p>
+            </>
+          ) : (
+            <>
+              <div className="text-[#7ea4ff]">Stopped by: {REFUSALS[location.outcome as RefusalKey]}</div>
+              <p className="mt-1 text-[#9598a1]">{EXPLAIN[location.outcome as RefusalKey]}</p>
+              {location.note && <p className="mt-2 border-t border-[#2a2e39] pt-2 text-[#d1d4dc]"><span className="text-[#787b86]">The check said: </span>{location.note}</p>}
+            </>
+          )}
+        </div>
+        {!traded && <p className="mt-2 text-[11px] text-[#787b86]">This is the last check that refused it. Footprint had confirmed the location, and a location can be refused several times before it is dropped for good.</p>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 type View = { source: LocationSource | 'all'; why: 'all' | RefusalKey };
 
@@ -72,6 +138,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
   onOpen: (location: ConfirmedLocation) => void;
 }) {
   const [view, setView] = useState<View | null>(null);
+  const [why, setWhy] = useState<ConfirmedLocation | null>(null);
   if (!rows.length) return null;
   const total = rows.reduce(
     (sum, r) => ({ reached: sum.reached + r.reached, confirmed: sum.confirmed + r.confirmed, taken: sum.taken + r.taken, won: sum.won + r.won, lost: sum.lost + r.lost }),
@@ -174,10 +241,19 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                         <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level)\s*/, '')}</span>
                       </div>
                     </td>
-                    <td className="px-2 py-1 text-right" title={l.note}>
+                    <td className="whitespace-nowrap px-2 py-1 text-right">
                       {l.outcome === 'traded'
                         ? <span className={(l.net ?? 0) > 0 ? 'text-[#26a69a]' : 'text-[#f23645]'}>Traded {money(l.net ?? 0)}</span>
                         : <span className="text-[#b2b5be]">{REFUSALS[l.outcome]}</span>}
+                      <button
+                        type="button"
+                        onClick={() => setWhy(l)}
+                        title={l.outcome === 'traded' ? 'Why this was traded' : 'Why this was not traded'}
+                        aria-label="Why this location ended this way"
+                        className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-[#4c525e] align-middle text-[10px] italic leading-none text-[#9598a1] hover:border-[#7ea4ff] hover:text-[#7ea4ff]"
+                      >
+                        i
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -186,6 +262,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
           </div>
         </div>
       )}
+      {why && <WhyDialog location={why} when={when(why)} onClose={() => setWhy(null)} />}
     </div>
   );
 }
