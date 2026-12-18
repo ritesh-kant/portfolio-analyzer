@@ -89,6 +89,7 @@ The chart shows the `replay` account (badge **AR AUTO · REPLAY**) only while a 
 | `feed.ts`, `proto.ts` | Upstox V3 feed: authorize, ONE socket, reconnect with backoff; protobuf decoder (no dependency) |
 | `history.ts` | Public candle API: 5m / 1m since listing / daily |
 | `store.ts` | Mongo: `ar_auto_control`, `ar_auto_heartbeat`, `ar_auto_trades`, `ar_auto_sessions`, `ar_auto_gamma` |
+| `archive.ts`, `archive-cli.ts` | The S3 session archive: upload after each session, trim old payloads in Mongo (`pnpm ar:archive`) |
 | `../app/ar-auto/page.tsx`, `../components/ar-trade-chart.tsx` | The trade review page and its chart |
 | `../app/api/chart/ar-auto/trades`, `…/trade-chart` | Every trade of an account; one trade's chart rebuilt from its recorded session (`sessionChart` in `core.ts`) |
 | `replay-check.ts`, `replay-feed.ts` | The replay check; the replayed feed |
@@ -169,6 +170,40 @@ Steps, each one yours to approve:
 3. **Smoke test** (a green deploy does not mean the task starts): `aws ecs run-task …` (the stack's `RunNow` output, with the scanner's network configuration), then read its exit code and the log group `/ecs/portfolio-analyzer/ar-trader-prod`. On a market day it should log `feed open` and `segments: NSE_FO NORMAL_OPEN`. This is also the proof that the token works from AWS.
 4. **Enable the schedule**: redeploy with `ScheduleState=ENABLED`. It runs at 09:05 IST, Mon–Fri.
 5. **Turn on "Auto paper"** in the AR model panel when you want it to place orders.
+
+## Session archive (S3)
+
+Atlas's free tier holds 512 MB, and each recorded session is ~0.3 MB (on 2026-12-18: 218 sessions, 59 MB of the
+database's 97 MB). Twelve futures a day would fill it within months. So after each session the trader copies every
+session not yet archived to S3 (`archive.ts`), and trims old ones in Mongo:
+
+- **Where:** `s3://portfolio-analyzer-ar-archive-<account>-prod/sessions/<account>/<day>/<market>.json.gz`. Each file
+  is the Mongo document with its payloads unpacked, so `zcat` reads it. The bucket is versioned, private, and kept if
+  the stack is deleted.
+- **When:** at the end of a full session ("session over"), not after a stop by a signal. A crashed day is archived the
+  next evening.
+- **Trimming:** once a session is archived and its day is older than `ArchiveKeepDays` (stack parameter, 0 = never),
+  its `history` and `live` payloads are removed from Mongo. The ~0.4 KB metadata stays, so every list of sessions
+  works as before, and `ArStore.loadSession` reads the payloads back from S3. A payload is removed only after the S3
+  copy is read back and matches (size + SHA-256), and only if the session was not saved again since it was archived.
+  Nothing is ever deleted from S3.
+- **Reading old days elsewhere** (the chart on Vercel, a Mac): attach the stack's `ArchiveReadPolicyArn` to an IAM
+  user and give its key as `AR_ARCHIVE_ACCESS_KEY_ID` / `AR_ARCHIVE_SECRET_ACCESS_KEY`, with `AR_ARCHIVE_BUCKET` (Vercel
+  reserves the `AWS_*` names). Without them a trimmed day loads with no ticks, like a day nobody recorded.
+
+```bash
+pnpm ar:archive status
+```
+Mongo only: per account, how many sessions are archived, out of date, not archived and trimmed, and the MB they hold.
+
+```bash
+pnpm ar:archive sweep --dry-run
+```
+What a sweep would do. `sweep` alone uploads; `sweep --keep-days 21` also trims. It needs `AR_ARCHIVE_BUCKET` and AWS
+credentials.
+
+**Turning it on:** deploy the stack with the default `ArchiveKeepDays=0` (archive only), let one session end, check that
+`pnpm ar:archive status` shows every session archived, then redeploy with `ArchiveKeepDays=21`.
 
 ## The review page (/ar-auto)
 

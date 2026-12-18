@@ -11,6 +11,7 @@ import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
 import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
 import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
+import { sweepFromEnv } from './archive.ts';
 import { ArStore, closeMongo } from './store.ts';
 import { daySummary, telegramFromEnv, telegramNotifier } from './telegram.ts';
 import { Trader } from './trader.ts';
@@ -263,6 +264,8 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   log(`stopping: ${s.detail}`);
   feed.stop();
   await Promise.all(all.map((t) => t.finish(Date.now(), s.status, s.detail)));
+  // copy the sessions to S3 and trim old ones in Mongo (archive.ts); not after a signal: ECS kills the task 30 s later
+  if (store && s.status === 'stopped' && s.detail === 'session over') await sweepFromEnv(store.sessions, day, log);
   // the session's result, once (not on a holiday, a token failure or a stop by a signal mid-session)
   if (notifier && store && s.status === 'stopped' && s.detail === 'session over') {
     try {

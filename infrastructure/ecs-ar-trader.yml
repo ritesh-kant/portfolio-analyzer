@@ -43,6 +43,14 @@ Parameters:
     # resident, ~600 MB at peak with the strategy runs; 512 MB would risk an OOM kill.
     Type: String
     Default: '1024'
+  ArchiveKeepDays:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >-
+      Sessions stay whole in Mongo for this many days after they are archived to S3, then keep only their metadata
+      there (apps/web/ar-trader/archive.ts). 0 = never trim (archive only). Set 21 once `pnpm ar:archive status`
+      shows every session archived.
   ScheduleState:
     Type: String
     Default: DISABLED
@@ -73,6 +81,55 @@ Resources:
               }
             ]
           }
+
+  # The session archive (apps/web/ar-trader/archive.ts): sessions/<account>/<day>/<market>.json.gz, written by the
+  # trader after each session. Atlas's free tier (512 MB) cannot hold the sessions for long; this keeps them all.
+  # Versioned, so a re-archived session (saved again after a restart) keeps its earlier copy for 30 days.
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub portfolio-analyzer-ar-archive-${AWS::AccountId}-${Stage}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 2
+
+  # For whatever reads archived sessions outside AWS (the chart on Vercel, `pnpm ar:archive` on a Mac): attach it to
+  # an IAM user and give that user's key to the reader as AR_ARCHIVE_ACCESS_KEY_ID / AR_ARCHIVE_SECRET_ACCESS_KEY.
+  ArchiveReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub ar-archive-read-${Stage}
+      Description: Read the AR trader's session archive (no write, no delete)
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub ${ArchiveBucket.Arn}/sessions/*
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt ArchiveBucket.Arn
 
   LogGroup:
     Type: AWS::Logs::LogGroup
@@ -106,7 +163,8 @@ Resources:
                   - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_BOT_TOKEN
                   - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_CHAT_ID
 
-  # The process needs no AWS API at run time (Mongo + Upstox only): an empty task role.
+  # At run time the process talks to Mongo and Upstox, and to S3 only for the session archive: write and read back
+  # objects under sessions/. No delete: trimming happens in Mongo, never in the archive.
   TaskRole:
     Type: AWS::IAM::Role
     Properties:
@@ -117,6 +175,18 @@ Resources:
           - Effect: Allow
             Principal: { Service: ecs-tasks.amazonaws.com }
             Action: sts:AssumeRole
+      Policies:
+        - PolicyName: session-archive
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource: !Sub ${ArchiveBucket.Arn}/sessions/*
+              # without ListBucket a missing object answers 403 instead of 404
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt ArchiveBucket.Arn
 
   TaskDefinition:
     Type: AWS::ECS::TaskDefinition
@@ -142,6 +212,10 @@ Resources:
             - { Name: MONGODB_DB_NAME, Value: portfolio_analyzer }
             # the container user cannot write under /app; the session copy goes to the task's scratch disk
             - { Name: AR_LOCAL_DIR, Value: /tmp/ar-trader }
+            # the session archive, swept after each session (ar-trader/archive.ts)
+            - { Name: AR_ARCHIVE_BUCKET, Value: !Ref ArchiveBucket }
+            - { Name: AR_ARCHIVE_REGION, Value: !Ref AWS::Region }
+            - { Name: AR_ARCHIVE_KEEP_DAYS, Value: !Ref ArchiveKeepDays }
           Secrets:
             - Name: MONGODB_URI
               ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/MONGODB_URI
@@ -215,6 +289,10 @@ Resources:
 Outputs:
   RepositoryUri:
     Value: !GetAtt Repository.RepositoryUri
+  ArchiveBucketName:
+    Value: !Ref ArchiveBucket
+  ArchiveReadPolicyArn:
+    Value: !Ref ArchiveReadPolicy
   TaskDefinitionArn:
     Value: !Ref TaskDefinition
   RunNow:

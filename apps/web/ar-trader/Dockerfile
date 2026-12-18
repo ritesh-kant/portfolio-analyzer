@@ -6,7 +6,7 @@
 #
 # Node 24 runs the TypeScript directly (type stripping), so there is no build step: the image holds the trader, the
 # chart's strategy code it shares (apps/web/lib/tv) and the Upstox instrument lookup, at the same relative paths as
-# in the repo. Its only npm dependency is the MongoDB driver.
+# in the repo. Its npm dependencies are the MongoDB driver and the S3 client (the session archive).
 FROM node:24-bookworm-slim
 
 ENV NODE_ENV=production

@@ -459,7 +459,7 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 "$LOCAL_TAG" \
             node --experimental-strip-types --no-warnings --test \
-            lib/tv/ar-trader.test.mjs lib/tv/ar-strategy.test.mjs lib/tv/ar-shared.test.mjs
+            lib/tv/ar-trader.test.mjs lib/tv/ar-strategy.test.mjs lib/tv/ar-shared.test.mjs lib/tv/ar-archive.test.mjs
 
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2

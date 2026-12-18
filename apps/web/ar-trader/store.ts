@@ -2,6 +2,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Binary, type Collection, type Db, MongoClient } from 'mongodb';
 import type { ArStrategyCfg, Check, StepKey } from '../lib/tv/ar-strategy.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
+import type { ArchiveRef } from './archive.ts';
 import type { BookedTrade, Contract, SessionData } from './core.ts';
 import { loadEnv } from './env.ts';
 
@@ -17,6 +18,9 @@ import { loadEnv } from './env.ts';
  *                      session's 1-minute candles, ticks and gamma snapshots), gzipped, for the replay check and the
  *                      trade charts on /ar-auto
  *   ar_auto_gamma      _id = '<symbol>:<asOf>': each future's gamma snapshots, recorded every 15 minutes
+ *
+ * Sessions are archived to S3 after the close (`archive.ts`); an archived session older than AR_ARCHIVE_KEEP_DAYS keeps
+ * only its metadata here, and `loadSession` reads its payloads back from S3.
  *
  * One process trades several futures (one book per future, `marketOf`); the switch and settings are shared.
  */
@@ -105,9 +109,14 @@ export interface StoredSession {
   startedAt: number;
   /** Trades confirmed on candles closing before this (unix s) were not booked. */
   bookFromS: number;
-  history: Binary;
-  live: Binary;
+  /** Absent once the session is archived and trimmed (`strippedAt`): then it is in S3 (`archive`). */
+  history?: Binary;
+  live?: Binary;
   updatedAt: number;
+  /** The S3 copy (archive.ts), made from the save with this `updatedAt`. */
+  archive?: ArchiveRef;
+  /** When `history` and `live` were removed here, the S3 copy being checked first. */
+  strippedAt?: number;
   /** Where the session's ticks came from: the live feed, a recorded file, synthesized from 1-minute candles, or none. */
   tickSource: 'feed' | 'recorded' | 'synthetic' | 'none';
 }
@@ -258,8 +267,22 @@ export class ArStore {
   async loadSession(account: string, day: string, market: string): Promise<{ meta: StoredSession; data: SessionData } | null> {
     const doc = await this.sessions.findOne({ _id: `${account}:${market}:${day}` });
     if (!doc) return null;
-    const hist = unpack<Pick<SessionData, 'bars5' | 'bars1' | 'daily'>>(doc.history) ?? { bars5: [], bars1: [], daily: [] };
-    const live = unpack<Pick<SessionData, 'minutes' | 'ticks' | 'gamma'>>(doc.live) ?? { minutes: [], ticks: [] };
+    type Hist = Pick<SessionData, 'bars5' | 'bars1' | 'daily'>;
+    type Live = Pick<SessionData, 'minutes' | 'ticks' | 'gamma'>;
+    let storedHist = unpack<Hist>(doc.history);
+    let storedLive = unpack<Live>(doc.live);
+    if ((!storedHist || !storedLive) && doc.archive) {
+      // trimmed after archiving: the payloads are in S3 (null where the archive is not configured, e.g. no bucket set)
+      const { readArchive } = await import('./archive.ts');
+      const archived = await readArchive(doc.archive).catch((e: unknown) => {
+        console.warn(`session archive: ${doc._id} not readable from S3: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      });
+      storedHist ??= (archived?.history as Hist | null) ?? null;
+      storedLive ??= (archived?.live as Live | null) ?? null;
+    }
+    const hist = storedHist ?? { bars5: [], bars1: [], daily: [] };
+    const live = storedLive ?? { minutes: [], ticks: [] };
     return { meta: doc, data: { day, contract: doc.contract, step: doc.step, ...hist, ...live } };
   }
 }
