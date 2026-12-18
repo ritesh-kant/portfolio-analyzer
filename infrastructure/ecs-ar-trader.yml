@@ -126,7 +126,9 @@ Resources:
         Statement:
           - Effect: Allow
             Action: s3:GetObject
-            Resource: !Sub ${ArchiveBucket.Arn}/sessions/*
+            Resource:
+              - !Sub ${ArchiveBucket.Arn}/sessions/*
+              - !Sub ${ArchiveBucket.Arn}/ticks/*
           - Effect: Allow
             Action: s3:ListBucket
             Resource: !GetAtt ArchiveBucket.Arn
@@ -182,7 +184,10 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [s3:PutObject, s3:GetObject]
-                Resource: !Sub ${ArchiveBucket.Arn}/sessions/*
+                Resource:
+                  - !Sub ${ArchiveBucket.Arn}/sessions/*
+                  # the NSE cash stocks' tick files (stock-recorder.ts)
+                  - !Sub ${ArchiveBucket.Arn}/ticks/*
               # without ListBucket a missing object answers 403 instead of 404
               - Effect: Allow
                 Action: s3:ListBucket

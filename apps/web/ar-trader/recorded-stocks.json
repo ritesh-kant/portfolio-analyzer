@@ -1,0 +1,15 @@
+{
+  "about": "NSE cash stocks the AR trader records ticks for (stock-recorder.ts). A FIXED list: a stock's tick history is only continuous if it is recorded every day, so names are added rarely and never swapped out on a whim. To retire one, keep it beside its replacement for a few weeks first. Tier 1 = the cash leg of every stock future the trader trades, so cash and futures ticks exist for the same moments (testing 'signal on futures, execute in cash').",
+  "stocks": [
+    { "symbol": "RELIANCE", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the RELIANCE future the trader trades" },
+    { "symbol": "HDFCBANK", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the HDFCBANK future the trader trades" },
+    { "symbol": "ICICIBANK", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the ICICIBANK future the trader trades" },
+    { "symbol": "INFY", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the INFY future the trader trades" },
+    { "symbol": "TCS", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the TCS future the trader trades" },
+    { "symbol": "SBIN", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the SBIN future the trader trades" },
+    { "symbol": "AXISBANK", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the AXISBANK future the trader trades" },
+    { "symbol": "HINDALCO", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the HINDALCO future the trader trades" },
+    { "symbol": "DIVISLAB", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the DIVISLAB future the trader trades" },
+    { "symbol": "BHARTIARTL", "tier": 1, "added": "2026-12-18", "reason": "cash leg of the BHARTIARTL future the trader trades" }
+  ]
+}

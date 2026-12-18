@@ -4,14 +4,15 @@ import { type GammaSnap, parseSnapshots, snapFromResponse, snapshotFileName } fr
 import { nseLevels } from '../lib/tv/gex-nse.ts';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { futureBySymbol } from '../lib/broker/upstox-instruments.ts';
+import { futureBySymbol, instrumentKey } from '../lib/broker/upstox-instruments.ts';
 import { CLOSE_MIN, OPEN_MIN, QUIET_FROM_MIN, isNseTradingDay, previousTradingDay } from './calendar.ts';
 import { type Contract, istDay, istMinute, marketOf, sessionOpen } from './core.ts';
 import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
 import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
 import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
-import { sweepFromEnv } from './archive.ts';
+import { s3FromEnv, sweepFromEnv } from './archive.ts';
+import { stockRecorderFromEnv } from './stock-recorder.ts';
 import { ArStore, closeMongo } from './store.ts';
 import { daySummary, telegramFromEnv, telegramNotifier } from './telegram.ts';
 import { Trader } from './trader.ts';
@@ -217,8 +218,14 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   const all = [...traders.values()];
   log(`trading ${all.map((t) => t.market).join(', ')} on one feed connection`);
 
-  const feed = new UpstoxFeed(token, [...traders.keys()], {
-    onMarket: (key, m, recv) => traders.get(key)?.onMarket(m, recv),
+  // NSE cash stocks recorded on the same connection (stock-recorder.ts): ticks only, never traded, never throws
+  const stocks = await stockRecorderFromEnv(day, log, { resolve: instrumentKey, s3: s3FromEnv });
+  const feed = new UpstoxFeed(token, [...traders.keys(), ...(stocks?.keys ?? [])], {
+    onMarket: (key, m, recv) => {
+      const t = traders.get(key);
+      if (t) t.onMarket(m, recv);
+      else stocks?.onMarket(key, m, recv);
+    },
     onStatus: (st, detail) => {
       log(`feed ${st}${detail ? `: ${detail}` : ''}`);
       for (const t of all) t.setFeed(detail ? `${st} (${detail})` : st, feed.connects);
@@ -246,6 +253,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
     const now = Date.now();
     // every future steps on its own: one slow step (a gamma read, a save) does not hold up the others
     await Promise.all(all.map((t) => t.step(now)));
+    stocks?.step(now);
     const minute = istMinute(now / 1000);
     const anyTick = all.some((t) => t.lastTickMs != null);
     if (feed.status === 'auth-failed') stop = { code: 3, status: 'error', detail: 'Upstox refused the market-data token: it needs refreshing' };
@@ -264,6 +272,8 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   log(`stopping: ${s.detail}`);
   feed.stop();
   await Promise.all(all.map((t) => t.finish(Date.now(), s.status, s.detail)));
+  // the stocks' last ticks to S3, also after a signal (ECS waits 30 s; a few MB take a second or two)
+  await stocks?.finish();
   // copy the sessions to S3 and trim old ones in Mongo (archive.ts); not after a signal: ECS kills the task 30 s later
   if (store && s.status === 'stopped' && s.detail === 'session over') await sweepFromEnv(store.sessions, day, log);
   // the session's result, once (not on a holiday, a token failure or a stop by a signal mid-session)
