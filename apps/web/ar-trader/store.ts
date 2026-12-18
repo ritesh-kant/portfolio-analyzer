@@ -152,6 +152,10 @@ export class ArStore {
   get control(): Collection<Control> {
     return this.db.collection<Control>('ar_auto_control');
   }
+  /** Replayed Compare results per session and settings (lib/tv/recorded-futures.server.ts); a TTL index expires them. */
+  get compareCache(): Collection<{ _id: string; at: Date; result?: unknown; skipped?: string }> {
+    return this.db.collection('ar_compare_cache');
+  }
   get presets(): Collection<PresetDoc> {
     return this.db.collection<PresetDoc>('ar_presets');
   }

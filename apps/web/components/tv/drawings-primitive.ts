@@ -12,7 +12,7 @@ import type {
 import { logicalX } from './coords';
 import type { Bar } from '../../lib/tv/types';
 import { DEFAULT_ROWS, type VolumeProfile, profileOver } from '../../lib/tv/volume-profile';
-import { type Drawing, FREEHAND, type Pt, fibOf, vpOf, withAlpha, lineDash, type TimeAxis, formatDuration } from '../../lib/tv/drawings';
+import { type Drawing, DEFAULT_LINE_LABEL, LINE_KINDS, FREEHAND, type Pt, fibOf, vpOf, withAlpha, lineDash, type TimeAxis, formatDuration } from '../../lib/tv/drawings';
 import {
   POSITION_PROFIT,
   POSITION_STOP,
@@ -471,7 +471,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     ctx.lineWidth = d.width + (hovered && !selected ? 0.5 : 0);
     ctx.strokeStyle = d.color;
     ctx.fillStyle = d.color;
-    ctx.setLineDash([]);
+    ctx.setLineDash(d.lineStyle && LINE_KINDS.has(d.kind) ? lineDash(d.lineStyle, d.width) : []);
     ctx.lineCap = 'round';
     const line = (p: Px, q: Px) => {
       ctx.beginPath();
@@ -627,6 +627,71 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
         break;
       }
     }
+    if (d.text && LINE_KINDS.has(d.kind)) this.paintLineLabel(ctx, d, g);
+  }
+
+  /** Text on a line, placed by the label's horizontal / vertical alignment (TradingView's Text tab). */
+  private paintLineLabel(ctx: CanvasRenderingContext2D, d: Drawing, g: Geometry) {
+    const [a, b] = g.pts as [Px, Px | undefined];
+    let p: Px;
+    let q: Px;
+    switch (d.kind) {
+      case 'hline':
+        p = { x: 0, y: a.y };
+        q = { x: g.w, y: a.y };
+        break;
+      case 'hray':
+        p = a;
+        q = { x: g.w, y: a.y };
+        break;
+      case 'vline':
+        p = { x: a.x, y: 0 };
+        q = { x: a.x, y: g.h };
+        break;
+      case 'ray':
+        p = a;
+        q = rayEnd(a, b!, g.w);
+        break;
+      default:
+        p = a;
+        q = b!;
+    }
+    const L = { ...DEFAULT_LINE_LABEL, ...d.label };
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = `${L.italic ? 'italic ' : ''}${L.bold ? '700' : '400'} ${L.size}px ${FONT}`;
+    ctx.fillStyle = L.color ?? d.color;
+    const tw = ctx.measureText(d.text!).width;
+    const pad = 6;
+    const vertical = d.kind === 'vline';
+    // Clamp the anchor to the visible part so text on a long line stays readable.
+    const x0 = Math.max(0, Math.min(p.x, q.x));
+    const x1 = Math.min(g.w, Math.max(p.x, q.x));
+    const y0 = Math.max(0, Math.min(p.y, q.y));
+    const y1 = Math.min(g.h, Math.max(p.y, q.y));
+    if (vertical) {
+      ctx.translate(a.x, 0);
+      ctx.rotate(-Math.PI / 2);
+      const len = y1 - y0;
+      const tx = L.hAlign === 'left' ? g.h - y1 + pad : L.hAlign === 'right' ? g.h - y0 - tw - pad : g.h - y1 + (len - tw) / 2;
+      const off = L.vAlign === 'top' ? -4 : L.vAlign === 'bottom' ? L.size + 2 : L.size / 2 - 1;
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(d.text!, tx, off);
+      ctx.restore();
+      return;
+    }
+    const tx = L.hAlign === 'left' ? x0 + pad : L.hAlign === 'right' ? x1 - tw - pad : (x0 + x1) / 2 - tw / 2;
+    const frac = x1 > x0 ? Math.min(1, Math.max(0, (tx + tw / 2 - p.x) / (q.x - p.x || 1))) : 0;
+    const ly = p.y + (q.y - p.y) * frac;
+    ctx.textBaseline = L.vAlign === 'top' ? 'bottom' : L.vAlign === 'bottom' ? 'top' : 'middle';
+    const dy = L.vAlign === 'top' ? -4 : L.vAlign === 'bottom' ? 4 : 0;
+    if (L.vAlign === 'middle') {
+      ctx.fillStyle = '#131722';
+      ctx.fillRect(tx - 3, ly - L.size / 2 - 2, tw + 6, L.size + 4);
+      ctx.fillStyle = L.color ?? d.color;
+    }
+    ctx.fillText(d.text!, tx, ly + dy);
+    ctx.restore();
   }
 
   /** TradingView's long / short position: profit and stop zones either side of the entry, three labels. */

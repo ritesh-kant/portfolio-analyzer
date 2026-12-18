@@ -40,6 +40,7 @@ import {
   translate,
   vpOf,
   withAlpha,
+  LINE_KINDS,
 } from '../../lib/tv/drawings';
 import { dragPositionHandle, isPosition, positionPts } from '../../lib/tv/position';
 import { autoStep, buildFootprints, footprintSweeps, stepLadder } from '../../lib/tv/footprint';
@@ -325,6 +326,7 @@ import {
   type HotkeySettings,
 } from '../../lib/tv/hotkeys';
 import { FibSettingsDialog } from './fib-settings';
+import { LineSettingsDialog } from './line-settings';
 import { VpSettingsDialog } from './vp-settings';
 import { PositionSettings } from './position-settings';
 import { SymbolSearch } from './symbol-search';
@@ -691,6 +693,7 @@ export function TvChart({
   const textValueRef = useRef('');
   const [posEditId, setPosEditId] = useState<string | null>(null);
   const [fibEditId, setFibEditId] = useState<string | null>(null);
+  const [lineEditId, setLineEditId] = useState<string | null>(null);
   const [vpEditId, setVpEditId] = useState<string | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [histTick, setHistTick] = useState(0);
@@ -719,6 +722,13 @@ export function TvChart({
   const pocJumpedFirst = useRef(0);
   const pocOpenedAt = useRef(0);
   // POC retest indicator: on the chart (legend row) with its own eye, settings and dialog.
+  /** Auto-hide the top bar to give the chart the room; it slides back in when the pointer touches the top edge. */
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  /** Right after hiding, the pointer is still over the bar; it must leave once before hovering can bring the bar back. */
+  const [topBarPeek, setTopBarPeek] = useState(true);
+  useEffect(() => {
+    setTopBarHidden(load<boolean>('tv:topBarHidden', false));
+  }, []);
   const [pocOn, setPocOn] = useState(false);
   const [pocMarks, setPocMarks] = useState(true);
   const [pocCfg, setPocCfg] = useState<PocConfig>(POC_DEFAULTS);
@@ -4338,6 +4348,11 @@ export function TvChart({
         setFibEditId(d.id);
         return;
       }
+      if (d && LINE_KINDS.has(d.kind)) {
+        setSelectedId(d.id);
+        setLineEditId(d.id);
+        return;
+      }
       if (d?.kind !== 'text') return;
       textCommitRef.current = (value) => {
         const next = value.trim();
@@ -5546,8 +5561,21 @@ export function TvChart({
       <style>{`.tv-over-drawing, .tv-over-drawing * { cursor: pointer !important; } .tv-tool, .tv-tool * { cursor: crosshair !important; }`}</style>
       {chrome(
         embed?.topSlot,
+        <div className="group/tb relative z-50 shrink-0 bg-[#131722]" onMouseLeave={() => setTopBarPeek(true)}>
+          <div
+            className={
+              topBarHidden
+                ? `pointer-events-none invisible absolute inset-x-0 top-full z-50 shadow-lg ${
+                    topBarPeek
+                      ? 'group-focus-within/tb:pointer-events-auto group-focus-within/tb:visible group-hover/tb:pointer-events-auto group-hover/tb:visible'
+                      : ''
+                  }`
+                : undefined
+            }
+          >
         <TopBar
           layoutControl={layoutSlot}
+          autoHide={{ onHide: () => { save('tv:topBarHidden', true); setTopBarPeek(false); setTopBarHidden(true); } }}
           bigTrades={{
             ui: btUi,
             onChange: (patch) => setBtUi((ui) => {
@@ -5611,7 +5639,20 @@ export function TvChart({
           onTrade={() => setTradeOpen(true)}
           watchlistOpen={compactWatchOpen}
           onWatchlist={() => setCompactWatchOpen((open) => !open)}
-        />,
+        />
+          </div>
+          {topBarHidden ? (
+            <button
+              type="button"
+              aria-label="Pin top bar"
+              title="Top bar is auto-hidden: hover to show, click to pin"
+              onClick={() => { save('tv:topBarHidden', false); setTopBarHidden(false); }}
+              className="flex h-4 w-full items-center justify-center border-b border-[#2a2e39] text-[#787b86] hover:text-white"
+            >
+              <Icons.chevron size={12} />
+            </button>
+          ) : null}
+        </div>,
       )}
       <div className="flex min-h-0 flex-1">
         {chrome(
@@ -6160,6 +6201,28 @@ export function TvChart({
                   >
                     <Icons.gear size={16} />
                   </button>
+                ) : LINE_KINDS.has(selected.kind) ? (
+                  <>
+                    {[1, 2, 3, 4].map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => patchSelected({ width: w })}
+                        title={`${w}px`}
+                        className={`flex h-6 w-6 items-center justify-center rounded hover:bg-[#2a2e39] ${selected.width === w ? 'bg-[#2a2e39]' : ''}`}
+                      >
+                        <span className="block w-3.5 bg-[#d1d4dc]" style={{ height: w }} />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      title="Settings (text, style, coordinates)"
+                      className="rounded p-1 text-[#b2b5be] hover:bg-[#2a2e39]"
+                      onClick={() => setLineEditId(selected.id)}
+                    >
+                      <Icons.gear size={16} />
+                    </button>
+                  </>
                 ) : isPosition(selected.kind) ? (
                   <button
                     type="button"
@@ -6667,6 +6730,14 @@ export function TvChart({
             setDrawings(drawings.map((d) => (d.id === vpEditId ? { ...d, vp, rows } : d)))
           }
           onClose={() => setVpEditId(null)}
+        />
+      ) : null}
+      {lineEditId && drawings.find((d) => d.id === lineEditId) ? (
+        <LineSettingsDialog
+          drawing={drawings.find((d) => d.id === lineEditId)!}
+          decimals={decimals}
+          onChange={(next) => setDrawings(drawings.map((d) => (d.id === next.id ? next : d)))}
+          onClose={() => setLineEditId(null)}
         />
       ) : null}
       {fibEditId && drawings.find((d) => d.id === fibEditId) ? (

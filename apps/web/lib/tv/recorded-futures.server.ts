@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { NSE_TZ, type Contract, type SessionData, prepareRun, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
@@ -16,6 +19,7 @@ import { DAY_DIR, TICKS_DIR, tickFileName } from './ticks.server';
 
 const DAY = 86_400;
 const SESSION_SECONDS = 375 * 60;
+const SETTLE_SECONDS = 10 * 60;
 const recording = /^NSE_FO_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const nseKey = /^NSE_FO\|[A-Za-z0-9-]{1,32}$/;
 const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as const;
@@ -25,7 +29,8 @@ const costs = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
 const sessionClose = (day: string) => sessionOpen(day) + SESSION_SECONDS;
 /** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). */
 const started = (day: string, now = Date.now() / 1000) => sessionOpen(day) <= now;
-const inProgress = (day: string, now = Date.now() / 1000) => started(day, now) && sessionClose(day) > now;
+/** Not settled yet: running, or closed less than 10 minutes ago (the trader's last save lands just after the close). */
+const inProgress = (day: string, now = Date.now() / 1000) => started(day, now) && sessionClose(day) + SETTLE_SECONDS > now;
 const sessionKey = ({ key, day }: Pick<RecordedSession, 'key' | 'day'>) => `${key}:${day}`;
 
 export function validRecordedSession(value: unknown): value is RecordedSession {
@@ -146,17 +151,66 @@ const shared = globalThis as typeof globalThis & { __recordedFuturesData?: Map<s
 const loadedSessions = (shared.__recordedFuturesData ??= new Map());
 const preparedSessions = new Map<string, Prepared>();
 const tradeCache = new Map<string, { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] }>();
-const DATA_LIMIT = 160;
+// Sized above one 60-day window of 12 futures (about 170 sessions): a limit below the run's size makes a first-in
+// first-out cache evict each session just before the next run needs it, so nothing is ever a hit.
+const DATA_LIMIT = 260;
 const TRADE_LIMIT = 20_000;
+
+/** A Map read that also marks the entry as recently used, so the oldest unused one is the one evicted. */
+function recent<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const value = map.get(key);
+  if (value !== undefined) {
+    map.delete(key);
+    map.set(key, value);
+  }
+  return value;
+}
 
 const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:${session.market}`;
 
+/**
+ * A settled session's data never changes, and fetching it (a Mongo read of ~300 KB plus the candle API) is the slow part
+ * of a cold run, so it is also kept as a gzipped file in the OS temp folder: a restarted dev server, or another
+ * request on the same instance, skips the fetch. Raw data only, no code, so nothing here can go stale with a code
+ * change. A missing or unreadable file just means a normal load.
+ */
+const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures');
+
+async function loadSettledSession(session: RecordedSession): Promise<Loaded> {
+  const file = path.join(DISK_CACHE, `${sessionId(session).replace(/[^A-Za-z0-9_.-]/g, '_')}.json.gz`);
+  try {
+    return { data: JSON.parse(gunzipSync(await fs.readFile(file)).toString('utf8')) as SessionData };
+  } catch {
+    /* not cached yet */
+  }
+  const loaded = await loadSession(session);
+  if ('data' in loaded) {
+    void fs.mkdir(DISK_CACHE, { recursive: true })
+      .then(() => fs.writeFile(`${file}.${process.pid}`, gzipSync(JSON.stringify(loaded.data))))
+      .then(() => fs.rename(`${file}.${process.pid}`, file))
+      .catch(() => undefined);
+  }
+  return loaded;
+}
+
+// A running session's data grows, so it is not kept for long: a short reuse covers settings changed in quick succession.
+const runningLoads = new Map<string, { at: number; loading: Promise<Loaded> }>();
+const RUNNING_REUSE_MS = 20_000;
+
 function loadedSession(session: RecordedSession): Promise<Loaded> {
-  if (inProgress(session.day)) return loadSession(session);
+  if (inProgress(session.day)) {
+    const id = sessionId(session);
+    const kept = runningLoads.get(id);
+    if (kept && Date.now() - kept.at < RUNNING_REUSE_MS) return kept.loading;
+    const loading = loadSession(session);
+    runningLoads.set(id, { at: Date.now(), loading });
+    loading.catch(() => runningLoads.delete(id));
+    return loading;
+  }
   const id = sessionId(session);
-  const cached = loadedSessions.get(id);
+  const cached = recent(loadedSessions, id);
   if (cached) return cached;
-  const loading = loadSession(session).catch((error) => {
+  const loading = loadSettledSession(session).catch((error) => {
     loadedSessions.delete(id);
     throw error;
   });
@@ -168,7 +222,7 @@ function loadedSession(session: RecordedSession): Promise<Loaded> {
 async function preparedSession(session: RecordedSession): Promise<Prepared> {
   const id = sessionId(session);
   const live = inProgress(session.day);
-  const cached = live ? undefined : preparedSessions.get(id);
+  const cached = live ? undefined : recent(preparedSessions, id);
   if (cached) return cached;
   const loaded = await loadedSession(session);
   if ('skipped' in loaded) return loaded;
@@ -207,24 +261,152 @@ async function loadSession(session: RecordedSession): Promise<Loaded> {
   return { data: { ...data, gamma } };
 }
 
+type Replayed = { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] };
+
+const resolveSettings = (settings: Partial<ArStrategyCfg>): ArStrategyCfg => ({ ...arStrategyDefaults(NSE_TZ), ...dropGamma(settings), footprint: 'ticks' });
+const tradeId = (session: RecordedSession, cfg: ArStrategyCfg) => `${sessionId(session)}|${JSON.stringify(cfg)}`;
+
+/**
+ * Results that survive a refresh, a dev reload, a new server instance and a deploy of other code: a settled session's
+ * replay for one exact set of settings is stored in Mongo (`ar_compare_cache`, expiring after 30 days) under a key that
+ * includes a version of the code that produced it. On Vercel that is the commit; elsewhere a hash of the strategy and
+ * trader sources, so an edit to either starts from an empty cache and a stale result is never served. A session that is
+ * still running (or closed under ten minutes ago) is never stored. Where no version can be worked out, nothing is stored.
+ */
+const CACHE_SCHEMA = 1;
+const CACHE_DAYS = 30;
+let versionMemo: { at: number; version: Promise<string | null> } | null = null;
+
+function codeVersion(): Promise<string | null> {
+  if (versionMemo && Date.now() - versionMemo.at < 10_000) return versionMemo.version;
+  const version = (async () => {
+    if (process.env.VERCEL_GIT_COMMIT_SHA) return `vercel:${process.env.VERCEL_GIT_COMMIT_SHA}`;
+    try {
+      const hash = createHash('sha1');
+      for (const dir of ['lib/tv', 'ar-trader']) {
+        const root = path.join(process.cwd(), dir);
+        for (const name of (await fs.readdir(root)).sort()) {
+          if (!/\.(ts|tsx|mjs)$/.test(name) || /\.test\./.test(name)) continue;
+          hash.update(name).update(await fs.readFile(path.join(root, name)));
+        }
+      }
+      return hash.digest('hex');
+    } catch {
+      return null;
+    }
+  })();
+  versionMemo = { at: Date.now(), version };
+  return version;
+}
+
+const persistKey = (version: string, id: string) => createHash('sha1').update(`${CACHE_SCHEMA}|${version}|${id}`).digest('hex');
+const skipId = (session: RecordedSession) => `${sessionId(session)}|skip`;
+/** Skips that do not change later (a session without ticks); "candle history unavailable" may be a failed fetch. */
+const lasting = (reason: string) => reason === 'No recorded ticks' || reason === 'No full 5-minute candles covered by ticks';
+const skipCache = new Map<string, string>();
+const pendingWrites = new Map<string, { _id: string; at: Date; result?: Replayed; skipped?: string }>();
+let indexed = false;
+
+/** One query for everything a run will need: fills the in-memory caches, so the replays below find their results. */
+async function prefetchResults(sessions: RecordedSession[], cfgs: ArStrategyCfg[]) {
+  const version = await codeVersion();
+  if (!version) return;
+  const byKey = new Map<string, string>();
+  for (const session of sessions) {
+    if (inProgress(session.day) || skipCache.has(skipId(session))) continue;
+    byKey.set(persistKey(version, skipId(session)), skipId(session));
+    for (const cfg of cfgs) {
+      const id = tradeId(session, cfg);
+      if (!tradeCache.has(id)) byKey.set(persistKey(version, id), id);
+    }
+  }
+  if (!byKey.size) return;
+  try {
+    const store = await ArStore.open();
+    const keys = [...byKey.keys()];
+    for (let i = 0; i < keys.length; i += 500) {
+      const rows = await store.compareCache.find({ _id: { $in: keys.slice(i, i + 500) } }).toArray();
+      for (const row of rows) {
+        const id = byKey.get(row._id);
+        if (!id) continue;
+        if (row.skipped) skipCache.set(id, row.skipped);
+        else if (row.result) tradeCache.set(id, row.result as Replayed);
+      }
+    }
+  } catch {
+    /* the cache is an optimisation: a Mongo error just means a normal replay */
+  }
+}
+
+async function flushResults() {
+  if (!pendingWrites.size) return;
+  const version = await codeVersion();
+  const rows = [...pendingWrites.entries()];
+  pendingWrites.clear();
+  if (!version) return;
+  try {
+    const store = await ArStore.open();
+    if (!indexed) {
+      indexed = true;
+      await store.compareCache.createIndex({ at: 1 }, { expireAfterSeconds: CACHE_DAYS * 86_400 }).catch(() => undefined);
+    }
+    await store.compareCache.bulkWrite(
+      rows.map(([id, doc]) => ({
+        replaceOne: {
+          filter: { _id: persistKey(version, id) },
+          replacement: doc.skipped ? { at: doc.at, skipped: doc.skipped } : { at: doc.at, result: doc.result },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+  } catch {
+    /* as above */
+  }
+}
+
+const remember = (id: string, doc: { result?: Replayed; skipped?: string }) => {
+  pendingWrites.set(id, { _id: id, at: new Date(), ...doc });
+  if (pendingWrites.size >= 200) void flushResults();
+};
+
+let streaming = 0;
+
 export async function compareRecordedSession(
   session: RecordedSession,
   chart: Partial<ArStrategyCfg>,
   variant: Partial<ArStrategyCfg>,
 ): Promise<RecordedComparison> {
+  const cfgA = resolveSettings(chart);
+  const cfgB = resolveSettings(variant);
+  const settled = !inProgress(session.day);
+  if (settled) {
+    // everything for this session already known: no need to load its ticks and candles at all
+    const skip = recent(skipCache, skipId(session));
+    if (skip) return { session, skipped: skip };
+    const a = recent(tradeCache, tradeId(session, cfgA));
+    const b = recent(tradeCache, tradeId(session, cfgB));
+    if (a && b) return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations };
+  }
   const loaded = await preparedSession(session);
-  if ('skipped' in loaded) return { session, skipped: loaded.skipped };
+  if ('skipped' in loaded) {
+    if (settled && lasting(loaded.skipped)) {
+      skipCache.set(skipId(session), loaded.skipped);
+      remember(skipId(session), { skipped: loaded.skipped });
+    }
+    return { session, skipped: loaded.skipped };
+  }
   const { contract, prepared: { bars, firstToday, run } } = loaded;
 
-  const runSettings = (settings: Partial<ArStrategyCfg>) => {
-    const cfg: ArStrategyCfg = { ...arStrategyDefaults(NSE_TZ), ...dropGamma(settings), footprint: 'ticks' };
-    const id = `${sessionId(session)}|${JSON.stringify(cfg)}`;
+  const runSettings = (cfg: ArStrategyCfg) => {
+    const id = tradeId(session, cfg);
     const running = inProgress(session.day);
-    const cached = running ? undefined : tradeCache.get(id);
+    const cached = running ? undefined : recent(tradeCache, id);
     if (cached) return cached;
     const replayed = replay(cfg);
     if (running) return replayed;
     tradeCache.set(id, replayed);
+    remember(id, { result: replayed });
     if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
     return replayed;
   };
@@ -285,8 +467,9 @@ export async function compareRecordedSession(
     }));
     return { trades, funnel, locations };
   };
-  const a = runSettings(chart);
-  const b = runSettings(variant);
+  const a = runSettings(cfgA);
+  const b = runSettings(cfgB);
+  if (!inProgress(session.day) && pendingWrites.size && !streaming) void flushResults();
   return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations, inProgress: inProgress(session.day) || undefined };
 }
 
@@ -306,6 +489,9 @@ export function streamRecordedComparisons(
   return new ReadableStream({
     async start(controller) {
       const stopped = () => cancelled || signal.aborted;
+      streaming += 1;
+      try {
+      await prefetchResults(sessions, [resolveSettings(chart), resolveSettings(variant)]);
       let cursor = 0;
       const worker = async () => {
         while (cursor < sessions.length && !stopped()) {
@@ -323,6 +509,10 @@ export function streamRecordedComparisons(
         }
       };
       await Promise.all(Array.from({ length: Math.min(6, sessions.length) }, worker));
+      } finally {
+        streaming -= 1;
+        await flushResults();
+      }
       if (!cancelled) controller.close();
     },
     cancel() {

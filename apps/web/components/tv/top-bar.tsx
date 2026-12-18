@@ -149,6 +149,8 @@ interface Props {
   replay: boolean;
   onReplay: () => void;
   layoutControl?: ReactNode;
+  /** Auto-hide the whole bar (the chart gets the room); the bar returns on hover. */
+  autoHide?: { onHide: () => void };
   bigTrades: BigTradesSettingsProps;
   gammaAxisLabels?: { all: boolean; onToggle: () => void };
   gammaHistogram?: { mode: GexHistogramMode; onChange: (mode: GexHistogramMode) => void };
@@ -656,6 +658,18 @@ export function TopBar(p: Props) {
           <Icons.camera size={20} />
           <span className="xl:hidden">Screenshot</span>
         </button>
+        {p.autoHide ? (
+          <button
+            type="button"
+            className={tbtn()}
+            onClick={p.autoHide.onHide}
+            aria-label="Auto-hide top bar"
+            title="Auto-hide this bar for more chart area (hover the top edge to bring it back)"
+          >
+            <span className="rotate-180"><Icons.chevron size={20} /></span>
+            <span className="xl:hidden">Auto-hide bar</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

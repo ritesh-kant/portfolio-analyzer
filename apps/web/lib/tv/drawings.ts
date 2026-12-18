@@ -48,6 +48,10 @@ export interface Drawing {
   locked?: boolean;
   /** Fib retracement settings; absent = TradingView defaults. */
   fib?: FibSettings;
+  /** Line kinds: dash pattern; absent = solid. */
+  lineStyle?: LineStyle;
+  /** Line kinds: text drawn on the line (TradingView's Text tab). */
+  label?: LineLabel;
   /** Id of the indicator pane the drawing lives in (its `p` values are on that pane's scale); absent = price pane. */
   pane?: string;
 }
@@ -168,6 +172,22 @@ export const FIB_LEVELS: { v: number; color: string }[] = [
 ];
 
 export type LineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface LineLabel {
+  color?: string;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  /** Where the text sits against the line. */
+  vAlign: 'top' | 'middle' | 'bottom';
+  /** Where along the line the text sits. */
+  hAlign: 'left' | 'center' | 'right';
+}
+
+export const DEFAULT_LINE_LABEL: LineLabel = { size: 12, bold: false, italic: false, vAlign: 'middle', hAlign: 'center' };
+
+/** Kinds that are plain lines and take the line settings dialog. */
+export const LINE_KINDS: ReadonlySet<DrawingKind> = new Set<DrawingKind>(['trend', 'ray', 'hline', 'hray', 'vline']);
 
 export interface FibLevel {
   v: number;
