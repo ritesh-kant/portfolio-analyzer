@@ -5618,7 +5618,7 @@ export function TvChart({
       <style>{`.tv-over-drawing, .tv-over-drawing * { cursor: pointer !important; } .tv-tool, .tv-tool * { cursor: crosshair !important; } @keyframes tv-pulse-ping { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(2.2); opacity: 0; } } .tv-pulse-ring { animation: tv-pulse-ping 1.8s ease-out infinite; }`}</style>
       {chrome(
         embed?.topSlot,
-        <div className="group/tb relative z-50 shrink-0 bg-[#131722]" onMouseLeave={() => setTopBarPeek(true)}>
+        <div className="group/tb relative z-40 shrink-0 bg-[#131722]" onMouseLeave={() => setTopBarPeek(true)}>
           <div
             className={
               topBarHidden

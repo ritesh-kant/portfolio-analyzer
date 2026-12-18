@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
-import { LocationCounts, LocationTag, sourceCounts } from './location-tag';
+import { CounterTag, LocationCounts, LocationTag, sourceCounts } from './location-tag';
 import { LocationFunnel } from './location-funnel';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import {
@@ -321,7 +321,7 @@ function Results({ comparisons, open, setOpen, links }: {
         >
           {shortDay(day)} {clock.format(trade.entry * 1000)} · {trade.side}
         </button>
-        <span className="ml-1.5"><LocationTag source={(variant ?? chart)?.source} location={(variant ?? chart)?.location} /></span>
+        <span className="ml-1.5 whitespace-nowrap"><LocationTag source={(variant ?? chart)?.source} location={(variant ?? chart)?.location} /><CounterTag against={(variant ?? chart)?.against} /></span>
       </td>
       <td />
       <td className="px-1 py-1 text-right">{cellButton('Chart', chart)}</td>

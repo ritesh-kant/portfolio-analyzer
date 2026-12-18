@@ -695,7 +695,35 @@ test('course rule (2026-11-30): a gamma-level trade against the trend is blocked
   assert.ok(course.skips.some((k) => k.step === 'environment' && /against the trend, no trade \(the course: never against the bias/.test(k.reason)), JSON.stringify(course.skips));
   const old = runL(bars, snaps);
   assert.equal(old.trades.length, 1);
+  assert.equal(old.trades[0].against, '1h down · any level', 'marked counter-trend, against the 1h read of this older mode');
   assert.equal(old.reads[old.trades[0].confirmIndex].checks.environment.state, 'warn');
+});
+
+test('first-hour range (ibLevels, 2026-12-18): failed auctions at its edges, continuation at its middle', () => {
+  assert.deepEqual([AR_STRATEGY_DEFAULTS.ibLevels, AR_STRATEGY_DEFAULTS.ibMinutes, AR_STRATEGY_DEFAULTS.ibVwap], [false, 60, false]);
+  // a day of chop for the ATR, then a session whose first 3 hours range 99.5–110.5 and close near the top (up)
+  const prev = Array.from({ length: 20 }, (_, k) => {
+    const [o, c] = k % 2 ? [102, 98] : [98, 102];
+    return bar(T0 - 86400 + (k - 20) * H, o, Math.max(o, c) + 0.5, Math.min(o, c) - 0.5, c);
+  });
+  const path = [[100, 104], [104, 110], [110, 109], [109, 103], [103, 99], [99, 96], [96, 101], [101, 106], [106, 112], [112, 108], [108, 105], [105, 104.5], [104.5, 108], [108, 113], [113, 118]];
+  const bars = [...prev, ...path.map(([o, c], k) => bar(T0 + k * H, o, Math.max(o, c) + 0.5, Math.min(o, c) - 0.5, c))];
+  const cfg = { ...ALL_DAY, envWindow: 3, envWindow4h: 2, fibZones: false, ibMinutes: 180, gammaCounter: 'warn', minRR: 0, entry: 'close', breakeven: 0, trail: 'off' };
+  assert.equal(runAr(bars, { timeZone: TZ, chartSecs: H, cfg }).trades.length, 0, 'off by default');
+  const r = runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...cfg, ibLevels: true } });
+  const today = r.trades.filter((t) => t.confirmIndex >= 20);
+  assert.deepEqual(
+    today.map((t) => [t.source, t.dir, t.location.match(/IB[LHM]/)[0], t.target]),
+    [
+      ['ib', 'long', 'IBL', 105], // broke below 99.5 to 95.5, closed back inside at 101: back to the middle
+      ['ib', 'short', 'IBH', 105], // broke above 110.5 to 112.5, closed back inside at 108
+      ['ib', 'long', 'IBM', 110.5], // the first hour went up: a pull-back to the middle, on to the IB high
+    ],
+  );
+  // still outside the range: no trade yet, the read says why
+  assert.match(r.reads[25].checks.location.text, /broke below the IB low 99\.50: a failed auction needs a close back inside/);
+  // the VWAP option refuses the middle when VWAP is not near it (here it is: 0.33 away on a 11-point range)
+  assert.equal(runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...cfg, ibLevels: true, ibVwap: true } }).trades.filter((t) => t.confirmIndex >= 20).length, 3);
 });
 
 test('against the trend at extremes (2026-12-18): the HVL is traded (18 May); a wall needs an extended move first', () => {
@@ -710,6 +738,7 @@ test('against the trend at extremes (2026-12-18): the HVL is traded (18 May); a 
   const env = atHvl.reads[atHvl.trades[0].confirmIndex].checks.environment;
   assert.equal(env.state, 'pass');
   assert.match(env.text, /against the trend at the HVL, the day's decision level/);
+  assert.equal(atHvl.trades[0].against, '1h up · at the HVL', 'the trade list marks it as counter-trend (1h: the older trend read in this test)');
   // the level at 200 is the call wall: one long session here, so no earlier days to call the rally extended
   // (the HVL at 120, reached after the drop, is still a counter-trend long: the decision-level rule)
   const wall = runL(bars, [tanuki(T0 + 8 * H, { flip: 120, calls: [200], puts: [120] })], { gammaCounter: 'extremes' });

@@ -643,7 +643,7 @@ const GROUP_KEYS = {
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
-    'sessionLevels', 'sessionProfile',
+    'sessionLevels', 'sessionProfile', 'ibLevels', 'ibMinutes', 'ibVwap',
     'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
@@ -799,15 +799,16 @@ export function ArStrategyFields({
     v.range === 'swing' ? (v.trendRule === 'swings' ? 'swing trend: up / down / unclear' : 'swing trend: break of structure') : null,
   ].filter(Boolean).join(' · ');
   const rangeName = v.range === 'both' ? 'week range + intraday swing' : v.range === 'week' ? 'week range' : 'latest swing';
-  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on';
+  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels;
   /** Location sources switched on: side by side only matters with two or more. */
-  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on'].filter(Boolean).length;
+  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on', v.ibLevels].filter(Boolean).length;
   const locationPlan = noLocation
     ? 'Every location is off: no trades'
     : [
         v.fibZones ? `${v.zone === 'fib' ? 'Fib 0.705–0.886' : 'Decoder 0.62–0.81'} of the ${rangeName}` : null,
         v.gammaLocations ? `gamma levels (${v.gammaScope === 'nearest' ? 'nearest expiry' : 'every expiry'})` : null,
         v.sessionLevels === 'on' ? 'previous-session levels' : null,
+        v.ibLevels ? `first-hour range (${v.ibMinutes} min${v.ibVwap ? ', VWAP at the middle' : ''})` : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
         v.fibZones && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
         v.fibZones && v.requireStack ? `Fib fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
@@ -1285,6 +1286,32 @@ export function ArStrategyFields({
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),
           offNote: "Off (default): the previous session's high, low and value area (PDH / PDL, VAH / POC / VAL) are not locations.",
+        })}
+        {sub('First-hour range (test)', ['ibLevels', 'ibMinutes', 'ibVwap'], <>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          The first hour&apos;s high, low and middle (&quot;initial balance&quot;), from the levels-trading video. Failed
+          auction: price breaks outside the range, the footprint shows it failing and a candle closes back inside; trade
+          back to the middle. Continuation: the first hour trended (closed in its top or bottom third, ours) and price pulls
+          back to the middle; trade on to the far edge. The footprint confirms both, and the 4h rules above apply.
+        </div>
+        <NumberField
+          label="First hour (minutes from the open)"
+          changed={changed('ibMinutes')}
+          value={v.ibMinutes}
+          min={15}
+          step={15}
+          onChange={(n) => set({ ibMinutes: Math.min(180, Math.max(15, Math.round(n))) })}
+        />
+        <Check
+          label="Middle: session VWAP must be near it (her confluence)"
+          changed={changed('ibVwap')}
+          checked={v.ibVwap}
+          onChange={(on) => set({ ibVwap: on })}
+        />
+        </>, {
+          on: !!v.ibLevels,
+          onChange: (on) => set({ ibLevels: on }),
+          offNote: 'Off (default): the first hour\u2019s high, low and middle are not locations.',
         })}
       </Group>
       <Group title="Confirmation (footprint)" {...group('confirmation')} summary={confirmationPlan}>

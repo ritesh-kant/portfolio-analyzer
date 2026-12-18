@@ -46,12 +46,21 @@ export function validRecordedSession(value: unknown): value is RecordedSession {
     typeof key === 'string' && (nseKey.test(key) || stockKey.test(key)) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
 
-export function validRecordedSettings(value: unknown): value is Partial<ArStrategyCfg> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key, setting]) =>
-    Object.hasOwn(AR_STRATEGY_DEFAULTS, key) &&
-    typeof setting === typeof AR_STRATEGY_DEFAULTS[key as keyof ArStrategyCfg] &&
-    (typeof setting !== 'number' || Number.isFinite(setting)),
-  );
+/**
+ * A posted settings object with only the settings this strategy knows, each with its default's type; null if it is
+ * not an object. Unknown keys are dropped, not refused: a setting removed from the strategy (2026-12-18: the range
+ * edges) stays in saved presets and chart settings, and must not make every replay fail.
+ */
+export function recordedSettings(value: unknown): Partial<ArStrategyCfg> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, setting] of Object.entries(value)) {
+    if (!Object.hasOwn(AR_STRATEGY_DEFAULTS, key)) continue;
+    if (typeof setting !== typeof AR_STRATEGY_DEFAULTS[key as keyof ArStrategyCfg]) continue;
+    if (typeof setting === 'number' && !Number.isFinite(setting)) continue;
+    out[key] = setting;
+  }
+  return out as Partial<ArStrategyCfg>;
 }
 
 async function diskSessions(now: number, stocks = false) {
@@ -544,6 +553,7 @@ export async function compareRecordedSession(
       target: trade.target ?? null,
       source: trade.source,
       location: trade.location,
+      ...(trade.against ? { against: trade.against } : {}),
     }));
     return { trades, funnel, locations };
   };

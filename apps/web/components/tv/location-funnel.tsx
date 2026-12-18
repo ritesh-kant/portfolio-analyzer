@@ -58,7 +58,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Lost', title: 'Taken trades that lost money (or broke even) after costs.' },
 ];
 
-const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level' };
+const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */
@@ -69,7 +69,7 @@ function WhyDialog({ location, when, onClose }: { location: ConfirmedLocation; w
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
   const traded = location.outcome === 'traded';
-  const where = location.where.replace(/^(gamma level|session level)\s*/, '');
+  const where = location.where.replace(/^(gamma level|session level|ib level)\s*/, '');
   return createPortal(
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/55 p-4" onMouseDown={onClose} data-tv-ui>
       <div
@@ -238,7 +238,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                     <td className="max-w-[240px] px-2 py-1" title={l.where}>
                       <div className="flex items-center gap-1 whitespace-nowrap">
                         <LocationTag source={l.source} />
-                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level)\s*/, '')}</span>
+                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level)\s*/, '')}</span>
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">

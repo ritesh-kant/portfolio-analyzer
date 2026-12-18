@@ -29,6 +29,8 @@ export interface RecordedTrade {
   /** Which location technique found the trade, and its words (absent in results from before they were sent). */
   source?: LocationSource;
   location?: string;
+  /** Taken against the 4h trend: the trend and why it was allowed (`ArTrade.against`). */
+  against?: string;
 }
 
 /** Per location technique: locations (a level or zone and its side, once per session) price reached, and how many the footprint confirmed at least once (traded ones count in both). */
@@ -73,7 +75,7 @@ export interface FunnelRow {
  */
 export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: SourceFunnel } }[]): FunnelRow[] {
   if (!items.length || items.some((item) => !item.funnel)) return [];
-  return (['fib', 'gamma', 'session'] as const)
+  return (['fib', 'gamma', 'session', 'ib'] as const)
     .map((source) => {
       let reached = 0;
       let confirmed = 0;

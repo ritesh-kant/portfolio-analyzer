@@ -400,6 +400,25 @@ export interface ArStrategyCfg {
    */
   sessionLevels: 'off' | 'on';
   /**
+   * The first hour's range ("initial balance", IB) as a location, OFF by default (2026-12-18, from the "boring
+   * strategy" video `LfSeAMzKjwM` 10:48–17:46: the IB high, low and middle, two setups). The footprint confirms both,
+   * as every trade here:
+   * - failed auction: price breaks outside the IB, cannot hold, and the confirming candle closes back inside; long at
+   *   the IB low / short at the IB high, the target is the IB middle. The zone is the area just outside the edge, as
+   *   deep as half the IB's range (OURS): a close past that is a real breakout and cancels the idea;
+   * - continuation: the first hour trended (closed in the top or bottom third of its range, OURS), price pulls back to
+   *   the IB middle; trade the way the hour went, the target is the far edge. The band is `gammaBand` × ATR.
+   * The 4h environment rules apply as for every level (`gammaCounter`, `sideways`).
+   */
+  ibLevels: boolean;
+  /** Minutes in the initial balance: 60 in the video (09:15–10:15 on NSE). */
+  ibMinutes: number;
+  /**
+   * IB continuation: the session VWAP (anchored at the open) must sit near the IB middle, within a quarter of the IB's
+   * range (OURS). Her "extra layer of confluence"; off by default, since she also takes the trade without it.
+   */
+  ibVwap: boolean;
+  /**
    * Where the previous session's value area (pVAH, pPOC, pVAL) comes from. 'candles' (default): its 5-minute candles,
    * each candle's volume spread evenly over its range (the same on the chart, the trader and the replay). 'ticks':
    * the volume that really traded at each price, from recorded ticks (`tickSessionProfile`); a session the ticks
@@ -574,6 +593,9 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   gammaPlan: 2,
   gammaPositiveTarget: 'first',
   sessionLevels: 'off',
+  ibLevels: false,
+  ibMinutes: 60,
+  ibVwap: false,
   sessionProfile: 'candles',
   sessionLegs: false,
   trendRule: 'swings',
@@ -623,6 +645,8 @@ export interface Check {
   kind?: EnvKind;
   /** The whole read in one line (logs, tooltips, tests). */
   text: string;
+  /** An environment check that let a trade go against the 4h trend (`gammaCounter`): why, in a few words. */
+  counter?: string;
   /** Optional split of `text` for the panel: one marked line per part, then an unmarked detail line. */
   lines?: { state: CheckState; text: string }[];
   detail?: string;
@@ -715,10 +739,12 @@ export interface ArTrade {
   location?: string;
   /** Which technique found that location: a Fib zone (swing or week range), a gamma level or a previous-session level. */
   source?: LocationSource;
+  /** Taken against the 4h trend (`gammaCounter`): the trend and why it was allowed, e.g. "4h up · at the HVL". */
+  against?: string;
 }
 
-/** The three ways the strategy finds a location. */
-export type LocationSource = 'fib' | 'gamma' | 'session';
+/** The four ways the strategy finds a location. */
+export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib';
 
 export interface StopMove {
   index: number;
@@ -818,7 +844,9 @@ interface Leg {
   /** Name of the far edge in the checklist: "0.886" or "the decoder's far edge". */
   farName: string;
   /** What the checklist calls it: a swing leg, the week range, a gamma level, or a previous-session level. */
-  noun: 'swing' | 'week range' | 'gamma level' | 'session level';
+  noun: 'swing' | 'week range' | 'gamma level' | 'session level' | 'ib level';
+  /** An IB zone (`ibLevels`): today's first-hour range and the session VWAP at the latest candle. */
+  ib?: { hi: number; lo: number; mid: number; vwap: number | null };
   /** The level this zone is built on (a gamma or previous-session level): its name, chart price, strike and labels. */
   level?: { name: string; price: number; strike: number; kind: LevelKind; labels: string[] };
   /** Trades taken on it (the week range allows `legTrades`). */
@@ -867,7 +895,7 @@ interface LegCtx {
 }
 
 /** A gamma level's kind, or 'session': a previous-session level (`sessionLevels`). */
-type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback';
+type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'ib';
 const KIND_WORD: Record<LevelKind, string> = {
   flip: 'gamma flip',
   wall: 'wall',
@@ -877,6 +905,7 @@ const KIND_WORD: Record<LevelKind, string> = {
   session: 'previous session',
   'session ticks': 'previous session, from ticks',
   'session fallback': 'previous session, from candles: ticks do not cover it',
+  ib: 'first-hour range',
 };
 /** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
 const levelName = (l: { name: string; price: number; kind: LevelKind; labels: string[] }) => {
@@ -924,7 +953,7 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
   k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
 
 /** Which location technique a leg comes from. */
-const sourceOf = (l: Pick<Leg, 'noun'>): LocationSource => (l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : 'fib');
+const sourceOf = (l: Pick<Leg, 'noun'>): LocationSource => (l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
 
 function makeLeg(bars: Bar[], from: Pivot, to: Pivot, rows: number, zone: ArStrategyCfg['zone'], noun: Leg['noun'] = 'swing'): Leg {
   const span = to.price - from.price;
@@ -1109,16 +1138,18 @@ type ArRunOpts = Parameters<typeof runArStrategyOne>[1];
 export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   const c = { ...arStrategyDefaults(opts.timeZone), ...opts.cfg };
   if (!c.parallelZones) return runArStrategyOne(bars, opts);
-  const only = (fib: boolean, gamma: boolean, sess: boolean): Partial<ArStrategyCfg> => ({
+  const only = (fib: boolean, gamma: boolean, sess: boolean, ib = false): Partial<ArStrategyCfg> => ({
     fibZones: fib,
     gammaLocations: gamma,
     sessionLevels: sess ? 'on' : 'off',
+    ibLevels: ib,
     parallelZones: false,
   });
   const sources: Partial<ArStrategyCfg>[] = [];
   if (c.fibZones) sources.push(only(true, false, false));
   if (c.gamma === 'levels' && c.gammaLocations) sources.push(only(false, true, false));
   if (c.sessionLevels === 'on') sources.push(only(false, false, true));
+  if (c.ibLevels) sources.push(only(false, false, false, true));
   if (sources.length < 2) return runArStrategyOne(bars, opts);
   return mergeZoneRuns(
     bars,
@@ -1300,6 +1331,8 @@ function runArStrategyOne(
   let active: Leg | null = null;
   let open: ArTrade | null = null;
   let pending: {
+    /** `ArTrade.against`, carried to the fill. */
+    against?: string;
     leg: Leg;
     dir: 'long' | 'short';
     limit: number;
@@ -1355,6 +1388,8 @@ function runArStrategyOne(
   /** `sessionLevels`: the previous session's levels, by the start of the session they apply to; their zones by level and side. */
   const sLevels = new Map<number, SessionLevel[]>();
   const sLegs = new Map<string, Leg>();
+  /** `ibLevels`: the zones on today's first-hour range, by session and setup. */
+  const ibLegMap = new Map<string, Leg>();
   /** `gammaPlan`: the strikes picked from the session's first fresh snapshot, by session start. */
   const gPlans = new Map<number, { strikes: Set<number>; names: string[]; at: number }>();
   /** Levels outside the plan that price already reached this session (one skip mark each, per side). */
@@ -1380,7 +1415,7 @@ function runArStrategyOne(
     return zoneAt(fillZones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null, leg: Leg) =>
-    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : cfg.requireStack)
+    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? false : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -1394,6 +1429,12 @@ function runArStrategyOne(
   let dayHi = -Infinity;
   let dayLo = Infinity;
   const dayMoves: { up: number; down: number }[] = [];
+  // `ibLevels`: today's first-hour range (null until it is complete) and the session VWAP sums
+  let ibRange: { hi: number; lo: number; open: number; close: number; doneAt: number } | null = null;
+  let ibHi = -Infinity;
+  let ibLo = Infinity;
+  let vwapPv = 0;
+  let vwapVol = 0;
   /** Every session's first candle, oldest first (`sessionLevels` looks back past short special sessions). */
   const sessionStarts: number[] = [0];
   const structMemo: { key: string; pair: [Pivot, Pivot] | null } = { key: '', pair: null };
@@ -1450,6 +1491,24 @@ function runArStrategyOne(
       sessionStart = i;
       dayHi = -Infinity;
       dayLo = Infinity;
+      ibRange = null;
+      ibHi = -Infinity;
+      ibLo = Infinity;
+      vwapPv = 0;
+      vwapVol = 0;
+    }
+    {
+      // the session VWAP (anchored at the open) and the first hour's range, both as known at this candle's close
+      const v = b.volume ?? 0;
+      vwapPv += ((b.high + b.low + b.close) / 3) * v;
+      vwapVol += v;
+      const ibEnd = bars[sessionStart]!.time + cfg.ibMinutes * 60;
+      if (!ibRange && b.time < ibEnd) {
+        ibHi = Math.max(ibHi, b.high);
+        ibLo = Math.min(ibLo, b.low);
+        if (b.time + chartSecs >= ibEnd && ibHi > ibLo)
+          ibRange = { hi: ibHi, lo: ibLo, open: bars[sessionStart]!.open, close: b.close, doneAt: i };
+      }
     }
     dayHi = Math.max(dayHi, b.high);
     dayLo = Math.min(dayLo, b.low);
@@ -1544,6 +1603,7 @@ function runArStrategyOne(
           pending = null;
         } else {
           open = openTrade(pending.leg, pending.touch, pending.dir, fill, pending.stop, pending.target, pending.confirmIndex, i, pending.warnings, flag, pending.rule, pending.flow, pending.gamma);
+          if (pending.against) open.against = pending.against;
           pending = null;
           // the fill candle can still stop out (conservatively, never reach the target on the same candle); a candle that
           // opened past the stop filled the order at its open, already beyond the stop, so it exits there, not at the stop
@@ -1761,7 +1821,53 @@ function runArStrategyOne(
         }
       }
     }
-    const levelLegs = [...gammaLegs, ...sessLegs];
+    // ── the first hour's range as locations (`ibLevels`): failed auction at its edges, continuation at its middle ──
+    const ibLegs: Leg[] = [];
+    if (cfg.ibLevels && ibRange && i > ibRange.doneAt && sBand > 0) {
+      const { hi, lo } = ibRange;
+      const mid = (hi + lo) / 2;
+      const span = hi - lo;
+      const vwap = vwapVol > 0 ? vwapPv / vwapVol : null;
+      const pos = (ibRange.close - lo) / span;
+      const trendDir: 'up' | 'down' | null = pos >= 2 / 3 ? 'up' : pos <= 1 / 3 ? 'down' : null;
+      const setups: { name: 'IBL' | 'IBH' | 'IBM'; price: number; dir: 'up' | 'down'; near: number; far: number; target: number; targetName: string }[] = [
+        // failed auction: the zone is just outside the edge (a trade there is a break); the target is the middle
+        { name: 'IBL', price: lo, dir: 'up', near: lo, far: lo - span / 2, target: mid, targetName: 'IB middle' },
+        { name: 'IBH', price: hi, dir: 'down', near: hi, far: hi + span / 2, target: mid, targetName: 'IB middle' },
+      ];
+      if (trendDir)
+        setups.push({
+          name: 'IBM',
+          price: mid,
+          dir: trendDir,
+          near: trendDir === 'up' ? mid + sBand : mid - sBand,
+          far: trendDir === 'up' ? mid - sBand : mid + sBand,
+          target: trendDir === 'up' ? hi : lo,
+          targetName: trendDir === 'up' ? 'IB high' : 'IB low',
+        });
+      for (const e of setups) {
+        const key = `ib${sessionStart}|${e.name}`;
+        let l = ibLegMap.get(key) ?? null;
+        const again = l?.dead && l.deadAt != null && l.deadAt < i && l.trades < cfg.legTrades;
+        // armed from the inner side: inside the range for the edges, the trend's side of the middle for the middle
+        const inner = e.dir === 'up' ? b.close > e.near : b.close < e.near;
+        if ((!l || again) && inner) {
+          const made = makeIbLeg(e.name, e.price, e.dir, e.near, e.far, i, e.target, e.targetName);
+          made.trades = l?.trades ?? 0;
+          l = made;
+          ibLegMap.set(key, l);
+        }
+        if (!l || l.dead) continue;
+        if (e.name === 'IBM' && l.touchIndex == null) {
+          // the middle's band follows ATR until price reaches it
+          l.zoneNear = e.near;
+          l.zoneFar = e.far;
+        }
+        l.ib = { hi, lo, mid, vwap };
+        ibLegs.push(l);
+      }
+    }
+    const levelLegs = [...gammaLegs, ...sessLegs, ...ibLegs];
     for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg, ...levelLegs])) if (l) bring(l);
     // the session break ended it (above, in `bring`): choose afresh on the session's first candle, so today's zones are
     // read from 09:15. (A zone cancelled during the session stays shown on the candle that cancelled it.)
@@ -1794,7 +1900,7 @@ function runArStrategyOne(
     // `gamma: 'levels'`, "the place to trade is the one price is in now": a location price reached and has since left,
     // while this candle trades in another live zone that price has reached, gives way to that one (26 Nov: the HVL
     // short stayed the location for an hour after price had dropped into the Fib zone and the put wall)
-    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on') && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
+    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || cfg.ibLevels) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
       const others = [...(cfg.fibZones ? [weekLeg, swingLeg] : []), ...levelLegs].filter(
         (l): l is Leg => l != null && l !== active && !l.dead && l.touchIndex != null && inZone(l, b),
       );
@@ -1922,7 +2028,10 @@ function runArStrategyOne(
         let target = leg.target;
         let gamma: TradeGamma | null = null;
         let lvl: string | null = null;
-        if (leg.noun === 'session level' && leg.level) {
+        if (leg.noun === 'ib level') {
+          // an IB zone: its target was set with it (the middle for a failed auction, the far edge for a continuation)
+          target = leg.target;
+        } else if (leg.noun === 'session level' && leg.level) {
           // a previous-session level: the next one past the entry, else today's high / low so far (OURS)
           const t = sessionTarget(sLevels.get(sessionStart) ?? [], dir, entryPx, bars, sessionStart, i, leg.level.price);
           target = t ? t.price : NaN;
@@ -1972,10 +2081,13 @@ function runArStrategyOne(
           const flag = stackAt(dir, b.close, i, i);
           const why = stackSkip(flag, leg);
           if (why) skips.push({ index: i, price: b.close, dir, step: 'entry', reason: why });
-          else open = openTrade(leg, touch, dir, b.close, stop, target, i, i, decision.warnings, flag, rule, flow, gamma);
+          else {
+            open = openTrade(leg, touch, dir, b.close, stop, target, i, i, decision.warnings, flag, rule, flow, gamma);
+            if (checks.environment.counter) open.against = checks.environment.counter;
+          }
         } else {
           if (cfg.targetR > 0) target = fixedTarget(dir, entryPx, stop, target);
-          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch };
+          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch, against: checks.environment.counter };
         }
         // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
         if (skips.length > skipsBefore) ends.push({ index: i, dir, source: sourceOf(leg), where: locName(leg), flipped: true, why: refusalOf(skips[skips.length - 1]!, checks.environment), note: skips[skips.length - 1]!.reason });
@@ -2626,9 +2738,19 @@ function gammaEnvCheck(
       ? { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, no trade` }
       : { state: 'warn', kind: 'sideways', text: `${t}; ${read}: sideways, so a fade of the level only` };
   if (dir !== legDir) {
+    // the trend it goes against, on the timeframe that read it: 4h swings, or the older 1h efficiency read
+    const trend = `${read.startsWith('1h') ? '1h' : '4h'} ${dir === 'bull' ? 'up' : 'down'}`;
     if (cfg.gammaCounter === 'warn')
-      return { state: 'warn', kind: 'trend', text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr` };
-    if (cfg.gammaCounter === 'extremes') return counterCheck(leg, t, read, ext, cfg);
+      return {
+        state: 'warn',
+        kind: 'trend',
+        text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr`,
+        counter: `${trend} · any level`,
+      };
+    if (cfg.gammaCounter === 'extremes') {
+      const c = counterCheck(leg, t, read, ext, cfg);
+      return c.counter ? { ...c, counter: `${trend} · ${c.counter}` } : c;
+    }
     return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, no trade (the course: never against the bias, at any level)` };
   }
   return { state: 'pass', text: `${t}; ${read}` };
@@ -2656,6 +2778,7 @@ function counterCheck(leg: Leg, t: string, read: string, ext: number | null, cfg
     return {
       state: 'pass',
       text: `${t}; ${read}: against the trend at the HVL, the day's decision level (18 May: higher time frame bullish, he shorted when buyers failed to reclaim the HVL)`,
+      counter: 'at the HVL',
     };
   if (name === 'pPOC')
     return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, and pPOC is the middle of value, not an extreme: no trade` };
@@ -2667,6 +2790,7 @@ function counterCheck(leg: Leg, t: string, read: string, ext: number | null, cfg
   return {
     state: 'pass',
     text: `${t}; ${read}: against the trend at an extreme after an extended move: ${x} (28 Apr: he bought the put wall after a 470-point drop)`,
+    counter: `after a ${ext.toFixed(2)}× ${fade}`,
   };
 }
 
@@ -2775,6 +2899,32 @@ function sessionTarget(
   return (long ? ext > from : ext < from) ? { name: long ? "today's high" : "today's low", price: ext } : null;
 }
 
+/** An IB zone (`ibLevels`): near and far edges as the setup sets them; the target comes with it. */
+function makeIbLeg(name: string, price: number, dir: 'up' | 'down', near: number, far: number, i: number, target: number, targetName: string): Leg {
+  const at: Pivot = { index: i, price, kind: dir === 'up' ? 'H' : 'L', confirmedAt: i };
+  return {
+    key: `ib${name}|${dir}|${i}`,
+    from: at,
+    to: at,
+    dir,
+    zoneNear: near,
+    zoneFar: far,
+    farName: name === 'IBM' ? 'the IB middle\'s band' : 'half the IB range past the edge',
+    noun: 'ib level',
+    level: { name, price, strike: price, kind: 'ib', labels: [] },
+    trades: 0,
+    seen: i,
+    target,
+    targetName,
+    insideValue: null,
+    touchIndex: null,
+    extremeIndex: null,
+    flowNoData: false,
+    dead: null,
+    deadAt: null,
+  };
+}
+
 /** A zone around a previous-session level: `band` either side, reached from above (a long idea) or from below. */
 function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: number): Leg {
   const kind: LevelKind = l.src === 'ticks' ? 'session ticks' : l.src === 'fallback' ? 'session fallback' : 'session';
@@ -2858,10 +3008,38 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
   };
 }
 
+/**
+ * An IB zone (`ibLevels`): the level check, then the setup's own rule. A failed auction needs the confirming candle
+ * to close back inside the first hour's range; a continuation at the middle can ask for the session VWAP there too.
+ */
+function ibLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Check {
+  const base = gammaLocationCheck(leg, b, cfg, c);
+  const ib = leg.ib;
+  if (base.state !== 'pass' || !ib || !leg.level) return base;
+  const long = leg.dir === 'up';
+  if (leg.level.name !== 'IBM') {
+    const inside = long ? b.close > ib.lo : b.close < ib.hi;
+    const edge = long ? `the IB low ${ib.lo.toFixed(2)}` : `the IB high ${ib.hi.toFixed(2)}`;
+    if (!inside) return { state: 'wait', text: `price broke ${long ? 'below' : 'above'} ${edge}: a failed auction needs a close back inside` };
+    return {
+      ...base,
+      text: `failed auction: price broke ${long ? 'below' : 'above'} ${edge} and closed back inside (${long ? 'long' : 'short'} to the IB middle ${ib.mid.toFixed(2)})`,
+    };
+  }
+  const near = ib.vwap != null && Math.abs(ib.vwap - ib.mid) <= (ib.hi - ib.lo) / 4;
+  const vw = ib.vwap == null ? 'no volume for a VWAP' : `session VWAP ${ib.vwap.toFixed(2)}, ${Math.abs(ib.vwap - ib.mid).toFixed(2)} from the middle`;
+  if (cfg.ibVwap && !near) return { state: 'fail', text: `pull-back to the IB middle ${ib.mid.toFixed(2)}, but ${vw}: no VWAP confluence` };
+  return {
+    ...base,
+    text: `continuation: the first hour went ${long ? 'up' : 'down'}, price pulled back to the IB middle ${ib.mid.toFixed(2)}; ${vw}${near ? ' (confluence)' : ''}`,
+  };
+}
+
 /** `gamma: 'levels'`: append the nearest gamma level being watched to a Fib zone's location line. */
 const withWatching = (check: Check, c: LegCtx): Check => (c.watching ? { ...check, text: `${check.text} · ${c.watching}` } : check);
 
 function locationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Check {
+  if (leg?.noun === 'ib level') return ibLocationCheck(leg, b, cfg, c);
   if (leg?.level) return gammaLocationCheck(leg, b, cfg, c);
   return withWatching(fibLocationCheck(leg, b, cfg, c), c);
 }

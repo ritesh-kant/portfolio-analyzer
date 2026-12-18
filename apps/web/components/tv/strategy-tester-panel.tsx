@@ -33,7 +33,7 @@ import {
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
-import { LocationTag } from './location-tag';
+import { CounterTag, LocationTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
 import { type RecordedFutures, RecordedFuturesBacktest, type RecordedKind, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -175,6 +175,9 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   gammaPlan: 'Key gamma levels per day',
   gammaPositiveTarget: 'Positive-gamma target',
   sessionLevels: 'Previous-session levels as locations',
+  ibLevels: 'First-hour range (IB) as a location',
+  ibMinutes: 'First-hour range: minutes',
+  ibVwap: 'IB middle: needs the session VWAP near it',
   sessionProfile: 'Previous-session value area from',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
@@ -811,7 +814,7 @@ function TradesTable({
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
-            <td className={td}><LocationTag source={t.source} location={t.location} /></td>
+            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /></td>
             <td className={td}>{OUT[t.outcome]}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}

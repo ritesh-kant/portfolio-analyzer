@@ -5,6 +5,7 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   fib: { text: 'Fib', name: 'Fib zone', color: '#ffb74d' },
   gamma: { text: 'Gamma', name: 'Gamma level', color: '#b388ff' },
   session: { text: 'Prev day', name: 'Previous-session level', color: '#7ea4ff' },
+  ib: { text: 'IB', name: 'First-hour range (initial balance)', color: '#4db6ac' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {
@@ -21,6 +22,24 @@ export function LocationTag({ source, location, count }: { source?: LocationSour
   );
 }
 
+/**
+ * A second pill for a trade taken against the 4h trend ("Against the 4h trend" in the variant settings): an arrow
+ * against the trend's direction, so the list shows at a glance which trades faded the trend. Nothing for the rest.
+ */
+export function CounterTag({ against }: { against?: string }) {
+  if (!against) return null;
+  const color = '#ff9800';
+  return (
+    <span
+      title={`Against the 4h trend: ${against}`}
+      className="ml-1 inline-block whitespace-nowrap rounded-full border px-1.5 text-[10px] leading-4 align-middle"
+      style={{ color, borderColor: `${color}55`, backgroundColor: `${color}1a` }}
+    >
+      ⇄ Counter
+    </span>
+  );
+}
+
 /** How many of these trades each technique found, as a row of pills (only the techniques that found any). */
 export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Record<LocationSource, number>> {
   const counts: Partial<Record<LocationSource, number>> = {};
@@ -29,7 +48,7 @@ export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Rec
 }
 
 export function LocationCounts({ counts }: { counts: Partial<Record<LocationSource, number>> }) {
-  const present = (['fib', 'gamma', 'session'] as const).filter((k) => counts[k]);
+  const present = (['fib', 'gamma', 'session', 'ib'] as const).filter((k) => counts[k]);
   if (!present.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">
