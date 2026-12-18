@@ -45,6 +45,7 @@ import {
 import { dragPositionHandle, isPosition, positionPts } from '../../lib/tv/position';
 import { autoStep, buildFootprints, footprintSweeps, stepLadder } from '../../lib/tv/footprint';
 import { buildTickFootprints, mergeFootprints, type TickFootprint } from '../../lib/tv/tick-footprint';
+import { loadTickDays } from '../../lib/tv/tick-days';
 import {
   CATALOG,
   DEFAULT_INDICATORS,
@@ -3637,19 +3638,14 @@ export function TvChart({
     let dead = false;
     const pull = async () => {
       try {
-        const res = await fetch(`/api/chart/ticks?symbol=${encodeURIComponent(symbol)}`, {
-          cache: 'no-store',
-        });
-        if (!res.ok || dead) return;
-        const j = (await res.json()) as {
-          trades?: TapeTrade[];
-          coverage?: number | null;
-          days?: string[];
-        };
+        // one request per day: past days come from the cache, only the list of days and today's are fetched again
+        const { parts } = await loadTickDays<{ trades?: TapeTrade[]; coverage?: number | null }>(symbol, 'trades');
         if (dead) return;
-        const trades = j.trades ?? [];
-        const coverage = j.coverage ?? null;
-        const days = j.days ?? [];
+        const withTrades = parts.filter((p) => p.body.trades?.length);
+        const trades = withTrades.flatMap((p) => p.body.trades ?? []).slice(-60_000);
+        const covs = withTrades.map((p) => p.body.coverage).filter((c): c is number => c != null);
+        const coverage = covs.length ? covs.reduce((a, b) => a + b, 0) / covs.length : null;
+        const days = withTrades.map((p) => p.day);
         // nothing new on the tape: keep the same object so the bubbles are not rebuilt every 5 s
         setBtTape((cur) =>
           cur.trades.length === trades.length &&

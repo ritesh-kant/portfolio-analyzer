@@ -4,9 +4,10 @@ import path from 'node:path';
 import { classify, coverage, parseTicks, type Trade } from '../../../../lib/tv/bigtrades';
 import { DAY_DIR, resolveTickKey, tickFileName, TICKS_DIR as DIR } from '../../../../lib/tv/ticks.server';
 import { packSteps, volumeSteps, type PackedStep } from '../../../../lib/tv/tick-footprint';
-import { traderTicks } from '../../../../lib/tv/trader-ticks.server';
-import { recentArchivedTicks } from '../../../../lib/tv/stock-ticks.server';
+import { traderTickDays, traderTicksOn } from '../../../../lib/tv/trader-ticks.server';
+import { archivedStockDays, archivedTicks } from '../../../../lib/tv/stock-ticks.server';
 import type { RawTick } from '../../../../lib/tv/bigtrades';
+import { TICKS_FORMAT } from '../../../../lib/tv/tick-days';
 
 /**
  * Sampled trade tape for the chart's "Big Trades" bubbles, read from the files that
@@ -19,6 +20,13 @@ import type { RawTick } from '../../../../lib/tv/bigtrades';
  * lib/tv/trader-ticks.server.ts): NIFTY, BANKNIFTY and the stock futures it watches. A day in both uses the recorder's
  * file. The disk files are local only (nothing on Vercel); the trader's ticks work anywhere Mongo does. NSE cash stocks
  * the trader records (stock-recorder.ts) come from the S3 archive, wherever AR_ARCHIVE_BUCKET is set.
+ *
+ * Three ways to ask (2026-12-18: the chart re-downloaded every day's ticks every 5 s, ~5 MB a pull):
+ *   ?index=1        which days exist (newest MAX_DAYS / STEPS_MAX_DAYS) and today's IST date: tiny, never cached
+ *   ?day=YYYY-MM-DD one day's steps or trades. A day before today never changes, so it is sent as cacheable for a
+ *                   year (`v` in the URL changes when the response format does): the browser fetches each past day
+ *                   once and keeps it; only today is fetched again while it records
+ *   neither         every day at once, as before
  * See research/big-trades-bubbles-plan.md.
  */
 export const dynamic = 'force-dynamic';
@@ -33,57 +41,91 @@ const MAX_TRADES = 60_000;
  */
 const STEPS_MAX_DAYS = 30;
 
+const istToday = () => new Date(Date.now() + 19_800_000).toISOString().slice(0, 10);
+
+/** The days with ticks for `key`, oldest first: the recorder's files, the trader's sessions, the stock archive. */
+async function tickDays(key: string, maxDays: number): Promise<string[]> {
+  const file = tickFileName(key);
+  const found = new Set<string>();
+  try {
+    const dirs = (await fs.readdir(DIR)).filter((d) => DAY_DIR.test(d)).sort().slice(-(maxDays + 30));
+    await Promise.all(dirs.map(async (day) => {
+      const size = await fs.stat(path.join(DIR, day, file)).then((st) => st.size).catch(() => 0);
+      if (size > 0) found.add(day);
+    }));
+  } catch {
+    /* no capture has ever run */
+  }
+  for (const day of await traderTickDays(key, maxDays)) found.add(day);
+  if (key.startsWith('NSE_EQ|')) {
+    for (const f of await archivedStockDays().catch(() => [])) if (f.key === key) found.add(f.day);
+  }
+  return [...found].sort().slice(-maxDays);
+}
+
+/** One day's ticks: the recorder's file, else the trader's session, else (NSE stocks) the S3 archive. */
+async function ticksOn(key: string, day: string): Promise<RawTick[]> {
+  try {
+    const ticks = parseTicks(await fs.readFile(path.join(DIR, day, tickFileName(key)), 'utf8'));
+    if (ticks.length) return ticks;
+  } catch {
+    /* this instrument was not captured that day */
+  }
+  const fromTrader = await traderTicksOn(key, day);
+  if (fromTrader.length) return fromTrader;
+  return key.startsWith('NSE_EQ|') ? archivedTicks(day, key).catch(() => []) : [];
+}
+
+function stepsOf(ticks: RawTick[]) {
+  // Each day on its own: the day-volume counter restarts every session.
+  const series = volumeSteps(ticks);
+  return { steps: packSteps(series.steps), segments: series.segments };
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const symbol = (searchParams.get('symbol') ?? '').trim();
   const key = await resolveTickKey(symbol, searchParams.get('key')).catch(() => undefined);
   if (!key) return NextResponse.json({ key: null, days: [], trades: [], coverage: null, steps: [], segments: [] });
-
-  const file = tickFileName(key);
-  // day → ticks: the recorder's files, then the trader's sessions for the days the recorder missed
-  const byDay = new Map<string, RawTick[]>();
-  let days: string[] = [];
-  try {
-    days = (await fs.readdir(DIR)).filter((d) => DAY_DIR.test(d)).sort();
-  } catch {
-    /* no capture has ever run */
-  }
-  for (const day of days) {
-    try {
-      const ticks = parseTicks(await fs.readFile(path.join(DIR, day, file), 'utf8'));
-      if (ticks.length) byDay.set(day, ticks);
-    } catch {
-      /* this instrument was not captured that day */
-    }
-  }
-  const fromTrader: string[] = [];
   const stepsView = searchParams.get('view') === 'steps';
   const maxDays = stepsView ? STEPS_MAX_DAYS : MAX_DAYS;
-  for (const [day, ticks] of await traderTicks(key, maxDays)) {
-    if (byDay.has(day)) continue;
-    byDay.set(day, ticks);
-    fromTrader.push(day);
+  const today = istToday();
+
+  if (searchParams.get('index')) {
+    return NextResponse.json({ key, days: await tickDays(key, maxDays), today, v: TICKS_FORMAT }, { headers: { 'Cache-Control': 'no-store' } });
   }
-  // NSE cash stocks: the ticks the AR trader records for them, kept in the S3 archive (stock-recorder.ts)
-  for (const [day, ticks] of await recentArchivedTicks(key, maxDays)) {
-    if (byDay.has(day)) continue;
-    byDay.set(day, ticks);
-    fromTrader.push(day);
+
+  const day = searchParams.get('day');
+  if (day) {
+    if (!DAY_DIR.test(day)) return NextResponse.json({ error: 'bad day' }, { status: 400 });
+    const ticks = day <= today ? await ticksOn(key, day) : [];
+    // A finished day never changes. Today's grows while it records, so the browser revalidates it every pull: the tag
+    // names how many ticks there are and the last one, and an unchanged day (after the close, a quiet minute) answers
+    // 304 with no body.
+    const etag = `W/"${TICKS_FORMAT}-${stepsView ? 's' : 't'}-${ticks.length}-${ticks.at(-1)?.t ?? 0}"`;
+    const headers = {
+      'Cache-Control': day < today && ticks.length ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+      ETag: etag,
+    };
+    if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+    if (stepsView) return NextResponse.json({ key, day, ...stepsOf(ticks) }, { headers });
+    return NextResponse.json({ key, day, trades: classify(ticks), coverage: coverage(ticks) }, { headers });
   }
+
   const trades: Trade[] = [];
   const steps: PackedStep[] = [];
   const segments: [number, number][] = [];
   const have: string[] = [];
   const cov: number[] = [];
-  for (const day of [...byDay.keys()].sort().slice(-maxDays)) {
+  for (const d of await tickDays(key, maxDays)) {
     try {
-      const ticks = byDay.get(day)!;
-      have.push(day);
+      const ticks = await ticksOn(key, d);
+      if (!ticks.length) continue;
+      have.push(d);
       if (stepsView) {
-        // Each day file on its own: the day-volume counter restarts every session.
-        const series = volumeSteps(ticks);
-        steps.push(...packSteps(series.steps));
-        segments.push(...series.segments);
+        const one = stepsOf(ticks);
+        steps.push(...one.steps);
+        segments.push(...one.segments);
         continue;
       }
       const c = coverage(ticks);
@@ -93,13 +135,10 @@ export async function GET(req: Request) {
       /* a malformed day: skip it */
     }
   }
-  /** Days whose ticks came from the AR trader's feed rather than the recorder. */
-  const trader = have.filter((d) => fromTrader.includes(d));
-  if (stepsView) return NextResponse.json({ key, days: have, trader, steps, segments });
+  if (stepsView) return NextResponse.json({ key, days: have, steps, segments });
   return NextResponse.json({
     key,
     days: have,
-    trader,
     trades: trades.slice(-MAX_TRADES),
     /** Mean share of each day's volume the sampled ticks account for; null when unknown. */
     coverage: cov.length ? cov.reduce((a, b) => a + b, 0) / cov.length : null,

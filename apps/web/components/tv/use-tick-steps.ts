@@ -6,10 +6,24 @@ import {
   volumeSteps,
   type PackedStep,
   type TickSeries,
+  type VolumeStep,
 } from '../../lib/tv/tick-footprint';
+import { loadTickDays } from '../../lib/tv/tick-days';
 import { hasTickFiles } from '../../lib/tv/tick-recorder';
 
 const EMPTY: TickSeries = volumeSteps([]);
+
+type DaySteps = { steps?: PackedStep[]; segments?: [number, number][] };
+/** A settled day's response is the same object every pull, so it is unpacked once. */
+const unpacked = new WeakMap<DaySteps, VolumeStep[]>();
+const stepsOf = (body: DaySteps) => {
+  let hit = unpacked.get(body);
+  if (!hit) {
+    hit = unpackSteps(body.steps ?? []);
+    unpacked.set(body, hit);
+  }
+  return hit;
+};
 
 /**
  * Volume per feed update recorded by capture_ticks.py for an NSE future or stock, or by capture_yahoo_futures_ticks.py
@@ -28,19 +42,13 @@ export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
     let dead = false;
     const pull = async () => {
       try {
-        const res = await fetch(`/api/chart/ticks?symbol=${encodeURIComponent(symbol)}&view=steps`, {
-          cache: 'no-store',
-        });
-        if (!res.ok || dead) return;
-        const j = (await res.json()) as {
-          steps?: PackedStep[];
-          segments?: [number, number][];
-          days?: string[];
-        };
+        // one request per day: past days come from the cache, only the list of days and today's are fetched again
+        const { parts } = await loadTickDays<DaySteps>(symbol, 'steps');
         if (dead) return;
-        const steps = unpackSteps(j.steps ?? []);
-        const segments = j.segments ?? [];
-        const days = j.days ?? [];
+        const withTicks = parts.filter((p) => p.body.steps?.length);
+        const steps = withTicks.flatMap((p) => stepsOf(p.body));
+        const segments = withTicks.flatMap((p) => p.body.segments ?? []);
+        const days = withTicks.map((p) => p.day);
         // Nothing recorded since the last pull: keep the same series, or the footprints and every reader of them
         // (stacked imbalances, the AR strategy) would rebuild every 5 s for nothing.
         setState((cur) =>

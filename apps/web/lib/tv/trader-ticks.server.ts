@@ -45,3 +45,43 @@ export async function traderTicks(key: string, maxDays: number): Promise<Map<str
   }
   return out;
 }
+
+/** The days the trader recorded instrument `key` (newest `maxDays`), without loading any ticks. Empty on any error. */
+export async function traderTickDays(key: string, maxDays: number): Promise<string[]> {
+  if (!process.env.MONGODB_URI) return [];
+  try {
+    const { ArStore } = await import('../../ar-trader/store');
+    const store = await ArStore.open();
+    const metas = await store.sessions
+      .find({ account: 'live', 'contract.key': key }, { projection: { day: 1 } })
+      .sort({ day: -1 })
+      .limit(maxDays)
+      .toArray();
+    return metas.map((m) => m.day).reverse();
+  } catch {
+    return [];
+  }
+}
+
+/** One recorded day of instrument `key` from the trader's session; [] when there is none. */
+export async function traderTicksOn(key: string, day: string): Promise<RawTick[]> {
+  if (!process.env.MONGODB_URI) return [];
+  try {
+    const { ArStore } = await import('../../ar-trader/store');
+    const store = await ArStore.open();
+    const m = await store.sessions.findOne({ account: 'live', 'contract.key': key, day }, { projection: { day: 1, updatedAt: 1 } });
+    if (!m) return [];
+    const id = String(m._id);
+    let hit = cache.get(id);
+    if (!hit || hit.updatedAt !== m.updatedAt) {
+      const s = await store.loadSession('live', day, id.split(':')[1]!);
+      if (!s) return [];
+      hit = { updatedAt: m.updatedAt, ticks: s.data.ticks ?? [] };
+      if (cache.size > 250) cache.delete(cache.keys().next().value!);
+      cache.set(id, hit);
+    }
+    return hit.ticks;
+  } catch {
+    return [];
+  }
+}
