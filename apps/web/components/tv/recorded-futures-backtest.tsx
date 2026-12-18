@@ -32,13 +32,23 @@ interface Backtest {
   previous?: RecordedComparison[];
 }
 
+/** Days replayed by default. */
+export const DEFAULT_DAYS = 60;
+
+/** Today (IST) and `DEFAULT_DAYS` days before it, as YYYY-MM-DD. */
+export function defaultRange(now = Date.now()): { from: string; to: string } {
+  const ist = (ms: number) => new Date(ms + 19_800_000).toISOString().slice(0, 10);
+  return { from: ist(now - DEFAULT_DAYS * 86_400_000), to: ist(now) };
+}
+
 export function useRecordedFuturesBacktest() {
   const [backtest, setBacktest] = useState<Backtest | null>(null);
   const active = useRef<AbortController | null>(null);
   const last = useRef<RecordedComparison[] | undefined>(undefined);
   const inventoryRef = useRef<RecordedInventory | undefined>(undefined);
   // The days to replay (YYYY-MM-DD, inclusive; '' leaves that end open) and the span of everything recorded.
-  const [range, setRangeState] = useState({ from: '', to: '' });
+  // Default: the last 60 days up to today (IST), so a new session is included without touching the dates.
+  const [range, setRangeState] = useState(defaultRange);
   const rangeRef = useRef(range);
   const [bounds, setBounds] = useState<{ first: string; last: string } | null>(null);
   const setRange = (next: { from: string; to: string }) => {
@@ -313,6 +323,12 @@ function Results({ comparisons, open, setOpen, links }: {
     <>
       <p className="text-[#787b86]">
         {groups.size} symbols · {covered.length} sessions · {shortDay(days[0]!)} – {shortDay(days[days.length - 1]!)}
+        {covered.some((item) => item.inProgress) && (
+          <span className="ml-2 rounded border border-[#f5a623]/40 px-1.5 py-px text-[11px] text-[#f5a623]"
+            title="Today's session is still running: it is replayed as of now and a trade that is still open is not counted until it closes. Run again to refresh it.">
+            today in progress
+          </span>
+        )}
       </p>
       <p className={`mt-2 rounded border-l-2 bg-[#161a25] px-3 py-2 ${
         summary.tone === 'good' ? 'border-[#26a69a]' : summary.tone === 'bad' ? 'border-[#f23645]' : 'border-[#363a45]'
@@ -499,18 +515,22 @@ export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
 export function SessionRange({ recorded, bounds: own }: { recorded: RecordedFutures; bounds?: { first: string; last: string } | null }) {
   const { range, setRange } = recorded;
   const bounds = own ?? recorded.bounds;
+  const today = defaultRange().to;
   const input = 'w-[116px] rounded border border-[#2a2e39] bg-[#1e222d] px-1.5 py-0.5 text-[12px] text-[#d1d4dc] outline-none [color-scheme:dark] focus:border-[#2962ff]';
   return (
     <div className="flex items-center gap-1.5 text-[12px] text-[#787b86]"
-      title="Only days the tick recorder or the AR trader captured can be replayed. Leave both empty for all of them.">
+      title={`Only days the tick recorder or the AR trader captured can be replayed. Starts as the last ${DEFAULT_DAYS} days up to today; All replays every recorded day.`}>
       <span>Days</span>
-      <input type="date" aria-label="From date" value={range.from || bounds?.first || ''} min={bounds?.first} max={range.to || bounds?.last}
+      <input type="date" aria-label="From date" value={range.from || bounds?.first || ''} max={range.to || today}
         onChange={(e) => setRange({ ...range, from: e.target.value })} className={input} />
       <span>→</span>
-      <input type="date" aria-label="To date" value={range.to || bounds?.last || ''} min={range.from || bounds?.first} max={bounds?.last}
+      <input type="date" aria-label="To date" value={range.to || bounds?.last || ''} min={range.from || undefined} max={today}
         onChange={(e) => setRange({ ...range, to: e.target.value })} className={input} />
       {(range.from || range.to) && (
         <button type="button" onClick={() => setRange({ from: '', to: '' })} className="text-[#7ea4ff] hover:underline">All</button>
+      )}
+      {!range.from && !range.to && (
+        <button type="button" onClick={() => setRange(defaultRange())} className="text-[#7ea4ff] hover:underline">Last {DEFAULT_DAYS} days</button>
       )}
     </div>
   );

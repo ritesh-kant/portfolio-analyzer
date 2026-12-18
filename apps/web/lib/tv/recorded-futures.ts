@@ -51,7 +51,9 @@ export interface FunnelLocation {
 }
 
 export type RecordedComparison =
-  | { session: RecordedSession; a: RecordedTrade[]; b: RecordedTrade[]; funnel?: { a: SourceFunnel; b: SourceFunnel }; locations?: FunnelLocation[] }
+  | { session: RecordedSession; a: RecordedTrade[]; b: RecordedTrade[]; funnel?: { a: SourceFunnel; b: SourceFunnel }; locations?: FunnelLocation[];
+      /** Today's session, still running: replayed as of now, never cached; a trade still open is not counted yet. */
+      inProgress?: boolean }
   | { session: RecordedSession; skipped: string };
 
 export interface FunnelRow {

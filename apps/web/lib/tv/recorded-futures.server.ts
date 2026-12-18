@@ -23,12 +23,15 @@ const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
 const costs = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
 
 const sessionClose = (day: string) => sessionOpen(day) + SESSION_SECONDS;
+/** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). */
+const started = (day: string, now = Date.now() / 1000) => sessionOpen(day) <= now;
+const inProgress = (day: string, now = Date.now() / 1000) => started(day, now) && sessionClose(day) > now;
 const sessionKey = ({ key, day }: Pick<RecordedSession, 'key' | 'day'>) => `${key}:${day}`;
 
 export function validRecordedSession(value: unknown): value is RecordedSession {
   if (!value || typeof value !== 'object') return false;
   const { day, key, market } = value as Partial<RecordedSession>;
-  return typeof day === 'string' && DAY_DIR.test(day) && sessionClose(day) <= Date.now() / 1000 &&
+  return typeof day === 'string' && DAY_DIR.test(day) && started(day) &&
     typeof key === 'string' && nseKey.test(key) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
 
@@ -41,7 +44,7 @@ export function validRecordedSettings(value: unknown): value is Partial<ArStrate
 }
 
 async function diskSessions(now: number) {
-  const days = (await fs.readdir(TICKS_DIR)).filter((day) => DAY_DIR.test(day) && sessionClose(day) <= now);
+  const days = (await fs.readdir(TICKS_DIR)).filter((day) => DAY_DIR.test(day) && started(day, now));
   const sessions = await Promise.all(days.map(async (day) => {
     const files = await fs.readdir(path.join(TICKS_DIR, day), { withFileTypes: true });
     return files.flatMap((file) => {
@@ -65,7 +68,7 @@ export async function listRecordedFutures(): Promise<RecordedInventory> {
   for (const row of trader.status === 'fulfilled' ? trader.value : []) {
     const session = { day: row.day, key: row.contract.key, market: row.market };
     markets.set(session.key, session.market);
-    if (liveTape.$in.includes(row.tickSource) && sessionClose(row.day) <= now) sessions.set(sessionKey(session), session);
+    if (liveTape.$in.includes(row.tickSource) && started(row.day, now)) sessions.set(sessionKey(session), session);
   }
   const files = disk.status === 'fulfilled' ? disk.value : [];
   if (files.some((file) => !markets.has(file.key))) {
@@ -149,6 +152,7 @@ const TRADE_LIMIT = 20_000;
 const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:${session.market}`;
 
 function loadedSession(session: RecordedSession): Promise<Loaded> {
+  if (inProgress(session.day)) return loadSession(session);
   const id = sessionId(session);
   const cached = loadedSessions.get(id);
   if (cached) return cached;
@@ -163,15 +167,18 @@ function loadedSession(session: RecordedSession): Promise<Loaded> {
 
 async function preparedSession(session: RecordedSession): Promise<Prepared> {
   const id = sessionId(session);
-  const cached = preparedSessions.get(id);
+  const live = inProgress(session.day);
+  const cached = live ? undefined : preparedSessions.get(id);
   if (cached) return cached;
   const loaded = await loadedSession(session);
   if ('skipped' in loaded) return loaded;
   const { data } = loaded;
-  const prepared = prepareRun(data, sessionClose(session.day), { recordedOnly: true });
+  // a running session is replayed as of now (its last candle is still forming); a finished one as of its close
+  const prepared = prepareRun(data, live ? Math.floor(Date.now() / 1000) : sessionClose(session.day), { recordedOnly: true });
   const result: Prepared = prepared.tickCandles
     ? { contract: data.contract, prepared }
     : { skipped: 'No full 5-minute candles covered by ticks' };
+  if (live) return result;
   preparedSessions.set(id, result);
   if (preparedSessions.size > DATA_LIMIT) preparedSessions.delete(preparedSessions.keys().next().value!);
   return result;
@@ -212,9 +219,11 @@ export async function compareRecordedSession(
   const runSettings = (settings: Partial<ArStrategyCfg>) => {
     const cfg: ArStrategyCfg = { ...arStrategyDefaults(NSE_TZ), ...dropGamma(settings), footprint: 'ticks' };
     const id = `${sessionId(session)}|${JSON.stringify(cfg)}`;
-    const cached = tradeCache.get(id);
+    const running = inProgress(session.day);
+    const cached = running ? undefined : tradeCache.get(id);
     if (cached) return cached;
     const replayed = replay(cfg);
+    if (running) return replayed;
     tradeCache.set(id, replayed);
     if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
     return replayed;
@@ -278,7 +287,7 @@ export async function compareRecordedSession(
   };
   const a = runSettings(chart);
   const b = runSettings(variant);
-  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations };
+  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations, inProgress: inProgress(session.day) || undefined };
 }
 
 /**
