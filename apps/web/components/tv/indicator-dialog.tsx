@@ -638,7 +638,7 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
-  market: ['envRule', 'sideways', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
+  market: ['envRule', 'sideways', 'gammaCounter', 'counterMove', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
   location: [
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
@@ -785,6 +785,11 @@ export function ArStrategyFields({
   const marketPlan = [
     structure ? 'Trend from 4h swings' : 'Trend from efficiency (older)',
     `sideways (${v.sidewaysWhen === 'both' ? '1h and 4h' : '1h or 4h'}) = ${v.sideways === 'block' ? 'no trade' : 'warn only'}`,
+    v.gammaCounter === 'extremes'
+      ? `against the trend: HVL, or an extreme after ${r1(v.counterMove)}× a normal day's move`
+      : v.gammaCounter === 'warn'
+        ? 'against the trend: any level'
+        : null,
     structure
       ? v.chopRule === 'hour'
         ? `choppy under ${r1(v.compress)}× the hour's usual range${v.chopVolume > 0 ? ` and ${r1(v.chopVolume)}× volume` : ''}`
@@ -936,7 +941,7 @@ export function ArStrategyFields({
         </button>
       </div>
       <Group title="Market (environment)" {...group('market')} summary={marketPlan}>
-        {sub('Market read', ['envRule', 'sideways', 'minVolume'], <>
+        {sub('Market read', ['envRule', 'sideways', 'gammaCounter', 'counterMove', 'minVolume'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Market read
           <select
@@ -959,6 +964,37 @@ export function ArStrategyFields({
             <option value="warn">Warn only</option>
           </select>
         </label>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Against the 4h trend
+          <select
+            value={v.gammaCounter}
+            onChange={(e) => set({ gammaCounter: e.target.value as ArStrategyCfg['gammaCounter'] })}
+            {...controlStyle('gammaCounter', 'w-40')}
+          >
+            <option value="block">No trade</option>
+            <option value="extremes">At extremes (course)</option>
+            <option value="warn">Any level</option>
+          </select>
+        </label>
+        {v.gammaCounter === 'extremes' && (
+          <>
+            <NumberField
+              label="Extended move (× a normal day’s, ours)"
+              changed={changed('counterMove')}
+              value={v.counterMove}
+              min={0.1}
+              step={0.1}
+              onChange={(n) => set({ counterMove: Math.min(5, Math.max(0.1, n)) })}
+            />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              His reversal in a trend: only at a higher-timeframe extreme, after an extended move, with a clear failure
+              (the footprint confirmation). Taken at the HVL (18 May: he shorted it against a bullish higher timeframe when
+              buyers failed to reclaim it), or at a wall or previous-session high, low or value edge once the day has moved
+              this much that way, from the previous close (28 Apr: he bought the put wall after a 470-point drop). Never at
+              pPOC. Applies to gamma and previous-session levels; Fib zones always follow the trend.
+            </div>
+          </>
+        )}
         <NumberField
           label="Low volume below (× usual, 0 = off)"
           changed={changed('minVolume')}

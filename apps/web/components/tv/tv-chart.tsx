@@ -6379,9 +6379,11 @@ export function TvChart({
                       list.some((i) => i.type === 'arstrat') ? list : [...list, makeIndicator('arstrat', list)],
                     )
                   }
-                  onShow={() =>
-                    setIndicators((list) => list.map((i) => (i.type === 'arstrat' ? { ...i, hidden: false } : i)))
-                  }
+                  onShow={() => {
+                    // hidden on its own (the eye) and/or by the rail's "hide all indicators": bring back just this one
+                    if (stratInd) setRevealed((list) => (list.includes(stratInd.id) ? list : [...list, stratInd.id]));
+                    setIndicators((list) => list.map((i) => (i.type === 'arstrat' ? { ...i, hidden: false } : i)));
+                  }}
                   tab={testerTab}
                   onTab={(tab) => {
                     setTesterTab(tab);

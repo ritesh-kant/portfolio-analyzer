@@ -360,10 +360,25 @@ export interface ArStrategyCfg {
   /** A strike is "stacked" (a location and a major target) with this many TanukiTrade labels; his examples have 4 and 5. */
   gammaStack: number;
   /**
-   * A gamma-level trade against the 4h trend: 'block' (default since 2026-11-30, the course rule "never against the
-   * bias at any level" [S 1:21, 1:57, 2:04]) or 'warn' (before: his 18 May / 28 Apr live trades went against it).
+   * A trade at a level (gamma or previous-session) against the 4h trend:
+   * - 'block' (default since 2026-11-30): the course rule "never against the bias at any level" [S 1:21, 1:57, 2:04].
+   * - 'extremes' (2026-12-18, the course's reversal-in-a-trend rule [S 1:05:06–1:05:47]: "only valid at higher time
+   *   frame extremes, after an extended move relative to the session, with clear acceptance failure"), as in his two
+   *   live days: on 28 Apr he bought the put wall after a 470-point drop [S 3:40–3:44]; on 18 May, with the higher
+   *   time frame "still bullish", he shorted the HVL when buyers failed to reclaim it [S 3:30–3:40]. So a counter-trend
+   *   trade is taken at the HVL (the day's decision level), or at a wall / previous-session high, low or value edge once
+   *   the day has moved at least `counterMove` × a normal day's move that way. Never at pPOC (the middle of value).
+   *   The footprint confirmation is the acceptance failure, as for every trade.
+   * - 'warn': any level (the engine before 2026-11-30).
    */
-  gammaCounter: 'block' | 'warn';
+  gammaCounter: 'block' | 'extremes' | 'warn';
+  /**
+   * `gammaCounter: 'extremes'`: "an extended move" = the move from the previous session's close to today's low (for a
+   * long) or high (for a short) is at least this × the average of that move over the last 14 sessions. OURS, by
+   * analogy with his AVR ("the average expansion"; past it he watches for exhaustion [S 1:54:37–1:55:07]), which needs
+   * an overnight session NSE does not have.
+   */
+  counterMove: number;
   /**
    * His "one or two key levels" planned before the open: each session, the first fresh snapshot picks this many major
    * levels (most labels first, then nearest to price) and only those are gamma locations that day. 0 = every major
@@ -555,6 +570,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   gammaFresh: 60,
   gammaStack: 4,
   gammaCounter: 'block',
+  counterMove: 1,
   gammaPlan: 2,
   gammaPositiveTarget: 'first',
   sessionLevels: 'off',
@@ -1374,6 +1390,10 @@ function runArStrategyOne(
 
   let sessionStart = 0;
   let prevSessionStart = 0;
+  // `gammaCounter: 'extremes'`: today's move from the previous close, and the same move on earlier sessions
+  let dayHi = -Infinity;
+  let dayLo = Infinity;
+  const dayMoves: { up: number; down: number }[] = [];
   /** Every session's first candle, oldest first (`sessionLevels` looks back past short special sessions). */
   const sessionStarts: number[] = [0];
   const structMemo: { key: string; pair: [Pivot, Pivot] | null } = { key: '', pair: null };
@@ -1422,10 +1442,17 @@ function runArStrategyOne(
     const b = bars[i]!;
     const newSession = i > 0 && b.time - bars[i - 1]!.time > sessionGap;
     if (newSession) {
+      // the finished session's move away from the close before it (gap included), for `counterMove`
+      const pc = sessionStart > 0 ? bars[sessionStart - 1]!.close : null;
+      if (pc != null && Number.isFinite(dayHi)) dayMoves.push({ up: Math.max(0, dayHi - pc), down: Math.max(0, pc - dayLo) });
       prevSessionStart = sessionStart;
       sessionStarts.push(i);
       sessionStart = i;
+      dayHi = -Infinity;
+      dayLo = Infinity;
     }
+    dayHi = Math.max(dayHi, b.high);
+    dayLo = Math.min(dayLo, b.low);
     const minute = minuteOf(b.time, tz);
     const closesAt = minute + chartSecs / 60;
     while (known < pivots.length && pivots[known]!.confirmedAt <= i) known++;
@@ -1806,14 +1833,15 @@ function runArStrategyOne(
         watching = `${g.noun} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
     }
     const gammaEnv = (l: Leg): Check => {
+      const ext = extendedMove(l, sessionStart > 0 ? bars[sessionStart - 1]!.close : null, dayHi, dayLo, dayMoves);
       if (structural) {
         const s4 = struct4h![i];
         const choppy = chopNote(i);
-        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `4h ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg);
+        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `4h ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg, ext);
       }
       const [e1, e4] = [envs1h![i], envs4h![i]];
       const choppy = e1?.env === 'compression' || e4?.env === 'compression' ? 'choppy on the 1h/4h, no trade' : null;
-      return gammaEnvCheck(l, e1 && e4 ? trend : null, `1h trend ${trendWord[trend]}`, choppy, cfg);
+      return gammaEnvCheck(l, e1 && e4 ? trend : null, `1h trend ${trendWord[trend]}`, choppy, cfg, ext);
     };
     const checks: Record<StepKey, Check> = {
       environment: leg?.level
@@ -2580,7 +2608,14 @@ function structureCheck(
  * the other way: on 18 May he shorted under the HVL three times with "higher time frame in general still bullish",
  * and on 28 Apr bought the put wall after a 470-point drop. (For Fib zones the trend still decides.)
  */
-function gammaEnvCheck(leg: Leg, dir: Bias | null, read: string, choppy: string | null, cfg: ArStrategyCfg): Check {
+function gammaEnvCheck(
+  leg: Leg,
+  dir: Bias | null,
+  read: string,
+  choppy: string | null,
+  cfg: ArStrategyCfg,
+  ext: number | null = null,
+): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
   const t = `${leg.noun} ${idea}`;
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
@@ -2590,11 +2625,49 @@ function gammaEnvCheck(leg: Leg, dir: Bias | null, read: string, choppy: string 
     return cfg.sideways === 'block'
       ? { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, no trade` }
       : { state: 'warn', kind: 'sideways', text: `${t}; ${read}: sideways, so a fade of the level only` };
-  if (dir !== legDir)
-    return cfg.gammaCounter === 'warn'
-      ? { state: 'warn', kind: 'trend', text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr` }
-      : { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, no trade (the course: never against the bias, at any level)` };
+  if (dir !== legDir) {
+    if (cfg.gammaCounter === 'warn')
+      return { state: 'warn', kind: 'trend', text: `${t}; ${read}: against the trend, which he took at a gamma level on 18 May / 28 Apr` };
+    if (cfg.gammaCounter === 'extremes') return counterCheck(leg, t, read, ext, cfg);
+    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, no trade (the course: never against the bias, at any level)` };
+  }
   return { state: 'pass', text: `${t}; ${read}` };
+}
+
+/**
+ * `gammaCounter: 'extremes'`: how far the day has already moved the way the counter-trend trade fades, as a multiple
+ * of a normal day's move that way (the previous close to the day's low for a long, to its high for a short, averaged
+ * over up to 14 earlier sessions). Null with fewer than 5 earlier sessions or no previous close.
+ */
+function extendedMove(leg: Leg, prevClose: number | null, hi: number, lo: number, moves: { up: number; down: number }[]): number | null {
+  if (prevClose == null || moves.length < 5 || !Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+  const recent = moves.slice(-14);
+  const long = leg.dir === 'up';
+  const usual = recent.reduce((s, m) => s + (long ? m.down : m.up), 0) / recent.length;
+  if (!(usual > 0)) return null;
+  return (long ? prevClose - lo : hi - prevClose) / usual;
+}
+
+/** The course's reversal in a trend [S 1:05:06–1:05:47], at a level against the 4h trend (`gammaCounter: 'extremes'`). */
+function counterCheck(leg: Leg, t: string, read: string, ext: number | null, cfg: ArStrategyCfg): Check {
+  const name = leg.level?.name ?? '';
+  const fade = leg.dir === 'up' ? 'drop' : 'rally';
+  if (leg.level?.kind === 'flip')
+    return {
+      state: 'pass',
+      text: `${t}; ${read}: against the trend at the HVL, the day's decision level (18 May: higher time frame bullish, he shorted when buyers failed to reclaim the HVL)`,
+    };
+  if (name === 'pPOC')
+    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, and pPOC is the middle of value, not an extreme: no trade` };
+  if (ext == null)
+    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, and too few earlier sessions to tell an extended move: no trade` };
+  const x = `the day's ${fade} is ${ext.toFixed(2)}× a normal day's`;
+  if (ext < cfg.counterMove)
+    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, ${x} (needs ${cfg.counterMove}×): not extended, no trade` };
+  return {
+    state: 'pass',
+    text: `${t}; ${read}: against the trend at an extreme after an extended move: ${x} (28 Apr: he bought the put wall after a 470-point drop)`,
+  };
 }
 
 /** A zone around a gamma level: `band` either side, reached from above (a long idea) or from below (a short one). */

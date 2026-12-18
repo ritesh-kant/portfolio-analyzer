@@ -698,6 +698,25 @@ test('course rule (2026-11-30): a gamma-level trade against the trend is blocked
   assert.equal(old.reads[old.trades[0].confirmIndex].checks.environment.state, 'warn');
 });
 
+test('against the trend at extremes (2026-12-18): the HVL is traded (18 May); a wall needs an extended move first', () => {
+  // up in higher highs and higher lows into 199, then down: a short at 200 is against the trend
+  const bars = segments(100, [[150, 10], [120, 10], [170, 10], [140, 10], [199, 8], [150, 10]]);
+  assert.equal(AR_STRATEGY_DEFAULTS.counterMove, 1);
+  // the level at 200 is the HVL: his 18 May short, buyers failing to reclaim the day's decision level
+  const hvl = [tanuki(T0 + 8 * H, { flip: 200, calls: [230], puts: [120] })];
+  assert.equal(runL(bars, hvl, { gammaCounter: 'block' }).trades.length, 0);
+  const atHvl = runL(bars, hvl, { gammaCounter: 'extremes' });
+  assert.equal(atHvl.trades.length, 1, JSON.stringify(atHvl.skips));
+  const env = atHvl.reads[atHvl.trades[0].confirmIndex].checks.environment;
+  assert.equal(env.state, 'pass');
+  assert.match(env.text, /against the trend at the HVL, the day's decision level/);
+  // the level at 200 is the call wall: one long session here, so no earlier days to call the rally extended
+  // (the HVL at 120, reached after the drop, is still a counter-trend long: the decision-level rule)
+  const wall = runL(bars, [tanuki(T0 + 8 * H, { flip: 120, calls: [200], puts: [120] })], { gammaCounter: 'extremes' });
+  assert.deepEqual(wall.trades.map((t) => [t.dir, t.gamma.at]), [['long', 'HVL']], 'no short at the wall; the HVL at 120 after the drop is');
+  assert.ok(wall.reads.some((r) => /too few earlier sessions to tell an extended move/.test(r?.checks?.environment?.text ?? '')));
+});
+
 test('course rule (2026-11-30): only the day\'s key levels (gammaPlan) are locations, picked from the first fresh snapshot', () => {
   const bars = segments(200, HVL_FAIL);
   // a 5-label strike at 230 outranks the HVL at 180 (one label) and P1 at 120
@@ -1558,3 +1577,5 @@ test('parallelZones off, or one location source on: the same run as before', () 
   const one = runArStrategy(bars, { timeZone: TZ, chartSecs: H, cfg: { parallelZones: true, gammaLocations: false } });
   assert.deepEqual(one, base);
 });
+
+// ── range edges as a location (`rangeEdges`, off by default) ──
