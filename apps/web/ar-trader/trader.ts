@@ -129,6 +129,8 @@ export class Trader {
     day: string;
     nowMs: number;
     resume?: Pick<SessionData, 'minutes' | 'ticks' | 'gamma'> | null;
+    /** The previous recorded session's ticks, for the previous-session value area (`sessionProfile: 'ticks'`). */
+    priorTicks?: SessionData['ticks'];
     /** Gamma snapshots already recorded (the last few days). */
     gamma?: GammaSnap[];
   }) {
@@ -149,6 +151,7 @@ export class Trader {
       minutes: [],
       ticks: [...(a.resume?.ticks ?? [])],
       gamma: mergeSnaps(a.gamma ?? [], a.resume?.gamma ?? []),
+      priorTicks: a.priorTicks,
     };
     for (const m of [...a.history.bars1.filter((b) => b.time >= open && istDay(b.time) === a.day), ...(a.resume?.minutes ?? [])]) this.minuteMap.set(m.time, m);
     this.lastLtt = this.data.ticks.at(-1)?.t ?? 0;

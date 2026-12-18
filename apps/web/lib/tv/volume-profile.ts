@@ -30,6 +30,35 @@ export const DEFAULT_ROWS = 24;
 export const VALUE_AREA = 0.7;
 
 /**
+ * The point of control and the value area of volumes by row (bottom to top): the value area grows out from the busiest
+ * row, one row at a time toward the busier neighbour, until it holds `valueArea` of the total.
+ */
+export function valueAreaOf(volumes: ArrayLike<number>, valueArea = VALUE_AREA): { poc: number; vaLo: number; vaHi: number; total: number } {
+  const count = volumes.length;
+  let total = 0;
+  let poc = 0;
+  for (let i = 0; i < count; i += 1) {
+    total += volumes[i]!;
+    if (volumes[i]! > volumes[poc]!) poc = i;
+  }
+  let vaLo = poc;
+  let vaHi = poc;
+  let held = count ? volumes[poc]! : 0;
+  while (held < valueArea * total && (vaLo > 0 || vaHi < count - 1)) {
+    const below = vaLo > 0 ? volumes[vaLo - 1]! : -1;
+    const above = vaHi < count - 1 ? volumes[vaHi + 1]! : -1;
+    if (above >= below) {
+      vaHi += 1;
+      held += above;
+    } else {
+      vaLo -= 1;
+      held += below;
+    }
+  }
+  return { poc, vaLo, vaHi, total };
+}
+
+/**
  * Volume by price over candles `from..to` (inclusive indices, any order, clamped).
  *
  * Each candle's volume is spread over the rows its high–low range overlaps, in
@@ -84,27 +113,7 @@ export function buildProfile(
   }
 
   const sum = (r: ProfileRow) => r.up + r.down;
-  let total = 0;
-  let poc = 0;
-  out.forEach((r, i) => {
-    total += sum(r);
-    if (sum(r) > sum(out[poc]!)) poc = i;
-  });
-
-  let vaLo = poc;
-  let vaHi = poc;
-  let held = sum(out[poc]!);
-  while (held < valueArea * total && (vaLo > 0 || vaHi < count - 1)) {
-    const below = vaLo > 0 ? sum(out[vaLo - 1]!) : -1;
-    const above = vaHi < count - 1 ? sum(out[vaHi + 1]!) : -1;
-    if (above >= below) {
-      vaHi += 1;
-      held += above;
-    } else {
-      vaLo -= 1;
-      held += below;
-    }
-  }
+  const { poc, vaLo, vaHi, total } = valueAreaOf(out.map(sum), valueArea);
 
   return {
     rows: out,

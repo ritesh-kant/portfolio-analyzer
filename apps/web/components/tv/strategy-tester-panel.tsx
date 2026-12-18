@@ -174,6 +174,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   gammaPlan: 'Key gamma levels per day',
   gammaPositiveTarget: 'Positive-gamma target',
   sessionLevels: 'Previous-session levels as locations',
+  sessionProfile: 'Previous-session value area from',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',

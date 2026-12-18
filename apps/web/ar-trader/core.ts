@@ -17,7 +17,7 @@ import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { bucketStart } from '../lib/tv/futures-live.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
-import { buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
+import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
 
 /**
@@ -75,6 +75,11 @@ export interface SessionData {
    * with the Mac's recorded snapshots.
    */
   gamma?: GammaSnap[];
+  /**
+   * The previous recorded session's ticks (the trader's own tape of the day before), for the previous-session value
+   * area with `sessionProfile: 'ticks'`. Never saved with the session; empty or absent = the candles are used.
+   */
+  priorTicks?: RawTick[];
 }
 
 /** 09:15 IST on `day`, unix seconds. */
@@ -143,6 +148,18 @@ export function buildRun(data: SessionData, cfg: ArStrategyCfg, nowS: number, sy
   return { ...inputs, result: run(cfg) };
 }
 
+/** The volume steps of a session's prior-day ticks, built once per array (a trader re-prepares every second). */
+const priorStepsMemo = new WeakMap<RawTick[], TickSeries['steps']>();
+export function priorSteps(ticks: RawTick[] | undefined): TickSeries['steps'] | undefined {
+  if (!ticks?.length) return undefined;
+  let steps = priorStepsMemo.get(ticks);
+  if (!steps) {
+    steps = volumeSteps(ticks).steps;
+    priorStepsMemo.set(ticks, steps);
+  }
+  return steps;
+}
+
 /** Prepare the same candle and footprint inputs once when comparing multiple settings on a session. */
 export function prepareRun(
   data: SessionData,
@@ -196,7 +213,8 @@ export function prepareRun(
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
   const nse = data.contract.currency == null || data.contract.currency === '₹';
   const costCfg = { instrument: nse ? 'NSEFUT' : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
-  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price)) => runArStrategy(bars, {
+  /** `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`). */
+  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps']) => runArStrategy(bars, {
     costPoints: priceCost,
     timeZone: NSE_TZ,
     displayTimeZone: NSE_TZ,
@@ -208,6 +226,7 @@ export function prepareRun(
     volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
     gamma: data.gamma?.length ? data.gamma : undefined,
     tape: series?.steps,
+    priorTape: cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined,
     cfg,
   });
   return {

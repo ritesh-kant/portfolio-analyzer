@@ -643,7 +643,7 @@ const GROUP_KEYS = {
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
-    'sessionLevels',
+    'sessionLevels', 'sessionProfile',
     'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
@@ -1227,11 +1227,23 @@ export function ArStrategyFields({
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
+        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionProfile', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
         </div>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]"
+          title="Candles: each 5-minute candle's volume spread evenly over its range (the default, as before). Recorded ticks: the volume that really traded at each price, in 200 price rows; a session the ticks do not cover (under 70% of its candles) falls back to candles, and the level's name says which was used. PDH and PDL are the same either way.">
+          <span>Value area (VAH / POC / VAL) from</span>
+          <select
+            value={v.sessionProfile ?? 'candles'}
+            onChange={(e) => set({ sessionProfile: e.target.value as ArStrategyCfg['sessionProfile'] })}
+            {...controlStyle('sessionProfile', 'w-40')}
+          >
+            <option value="candles">5-minute candles</option>
+            <option value="ticks">Recorded ticks (exact)</option>
+          </select>
+        </label>
         {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area')}
         </>, {
           on: v.sessionLevels === 'on',

@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { NSE_TZ, type Contract, type SessionData, prepareRun, sessionOpen } from '../../ar-trader/core';
+import { NSE_TZ, type Contract, type SessionData, istDay, prepareRun, priorSteps, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { futureContracts, type FutureContract } from '../broker/upstox-instruments';
@@ -219,6 +219,20 @@ function loadedSession(session: RecordedSession): Promise<Loaded> {
   return loading;
 }
 
+/**
+ * The volume steps of the same future's last recorded session before this one (up to a week back, so a weekend or a
+ * holiday is crossed), for `sessionProfile: 'ticks'`. Undefined when there is none: the strategy then builds that
+ * session's value area from the candles, and says so in the level's name.
+ */
+async function priorTape(session: RecordedSession) {
+  for (let back = 1; back <= 7; back += 1) {
+    const day = istDay(sessionOpen(session.day) - back * DAY);
+    const loaded = await loadedSession({ day, key: session.key, market: session.market }).catch(() => null);
+    if (loaded && 'data' in loaded && loaded.data.ticks.length) return priorSteps(loaded.data.ticks);
+  }
+  return undefined;
+}
+
 async function preparedSession(session: RecordedSession): Promise<Prepared> {
   const id = sessionId(session);
   const live = inProgress(session.day);
@@ -397,6 +411,8 @@ export async function compareRecordedSession(
     return { session, skipped: loaded.skipped };
   }
   const { contract, prepared: { bars, firstToday, run } } = loaded;
+  // the previous session's ticks, loaded only when a variant builds its value area from them
+  const prior = cfgA.sessionProfile === 'ticks' || cfgB.sessionProfile === 'ticks' ? await priorTape(session) : undefined;
 
   const runSettings = (cfg: ArStrategyCfg) => {
     const id = tradeId(session, cfg);
@@ -411,7 +427,7 @@ export async function compareRecordedSession(
     return replayed;
   };
   const replay = (cfg: ArStrategyCfg) => {
-    const result = run(cfg, (price) => costPoints(costs, price, contract));
+    const result = run(cfg, (price) => costPoints(costs, price, contract), prior);
     const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
     // one location counts once however often price tested it that session: reached, and confirmed if any test was
     const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; why?: RefusalKey; note?: string; whyAt: number }>();

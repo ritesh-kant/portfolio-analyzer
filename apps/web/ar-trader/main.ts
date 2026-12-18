@@ -196,7 +196,15 @@ async function live(account: string, store: ArStore | null, localDir: string | n
       notify: notifier ?? undefined,
     });
     const recentGamma = store ? await store.gammaSince(symbol, Math.floor(nowMs / 1000) - 4 * 86_400).catch(() => []) : [];
-    await trader.init({ contract, history, day, nowMs, resume: resumed?.data ?? null, gamma: recentGamma });
+    // yesterday's ticks (the last session recorded in the past week), for the value area from ticks
+    let priorTicks: RawTick[] | undefined;
+    if (store) {
+      for (let back = 1; back <= 7 && !priorTicks?.length; back += 1) {
+        const earlier = await store.loadSession(account, istDay(sessionOpen(day) - back * 86_400), market).catch(() => null);
+        if (earlier?.data.ticks.length) priorTicks = earlier.data.ticks;
+      }
+    }
+    await trader.init({ contract, history, day, nowMs, resume: resumed?.data ?? null, gamma: recentGamma, priorTicks });
     if (resumed) tlog(`resumed today's session: ${resumed.data.minutes.length} minutes, ${resumed.data.ticks.length} ticks`);
     traders.set(contract.key, trader);
   }

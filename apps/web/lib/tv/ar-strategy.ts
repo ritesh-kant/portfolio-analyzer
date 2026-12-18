@@ -44,6 +44,7 @@ import { atr } from './indicators.ts';
 import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
 import type { Bar, FootprintCandle } from './types';
+import { tickSessionProfile } from './tick-profile.ts';
 import { VALUE_AREA, buildProfile, profileOver } from './volume-profile.ts';
 
 /**
@@ -384,6 +385,14 @@ export interface ArStrategyCfg {
    */
   sessionLevels: 'off' | 'on';
   /**
+   * Where the previous session's value area (pVAH, pPOC, pVAL) comes from. 'candles' (default): its 5-minute candles,
+   * each candle's volume spread evenly over its range (the same on the chart, the trader and the replay). 'ticks':
+   * the volume that really traded at each price, from recorded ticks (`tickSessionProfile`); a session the ticks
+   * do not cover (under 70 % of its candles) falls back to the candles, and the level's name says which was used.
+   * PDH and PDL are the same either way.
+   */
+  sessionProfile: 'candles' | 'ticks';
+  /**
    * Legs may not cross an overnight gap: a leg starts at the extreme of its end swing's own session
    * (`sessionAnchoredFrom`). OUR adaptation, on by default where the market closes overnight (NSE).
    */
@@ -549,6 +558,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   gammaPlan: 2,
   gammaPositiveTarget: 'first',
   sessionLevels: 'off',
+  sessionProfile: 'candles',
   sessionLegs: false,
   trendRule: 'swings',
   envRule: 'structure',
@@ -841,8 +851,17 @@ interface LegCtx {
 }
 
 /** A gamma level's kind, or 'session': a previous-session level (`sessionLevels`). */
-type LevelKind = GammaLevelInfo['kind'] | 'session';
-const KIND_WORD: Record<LevelKind, string> = { flip: 'gamma flip', wall: 'wall', wall2: 'wall', stack: 'stacked strike', 'gamma wall': 'gamma wall', session: 'previous session' };
+type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback';
+const KIND_WORD: Record<LevelKind, string> = {
+  flip: 'gamma flip',
+  wall: 'wall',
+  wall2: 'wall',
+  stack: 'stacked strike',
+  'gamma wall': 'gamma wall',
+  session: 'previous session',
+  'session ticks': 'previous session, from ticks',
+  'session fallback': 'previous session, from candles: ticks do not cover it',
+};
 /** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
 const levelName = (l: { name: string; price: number; kind: LevelKind; labels: string[] }) => {
   const what = l.kind === 'wall' ? (l.name.startsWith('C') ? 'call wall' : 'put wall') : KIND_WORD[l.kind];
@@ -1209,6 +1228,12 @@ function runArStrategyOne(
      * the 1-minute one (NIFTY 19 Nov: VAL 190 points lower).
      */
     fineBars?: Bar[];
+    /**
+     * Volume per update of the day(s) before the first candle's session, for `sessionProfile: 'ticks'` when `tape`
+     * starts at today (the trader and the recorded replay hold only today's ticks). The chart's `tape` already
+     * spans days and needs none.
+     */
+    priorTape?: TapeStep[];
     cfg?: Partial<ArStrategyCfg>;
   },
 ): ArStrategyResult {
@@ -1355,6 +1380,16 @@ function runArStrategyOne(
   // a gap longer than this between candles starts a new session: an hour, or one candle on a chart coarser than that
   // (on 4-hour candles consecutive candles are 4 hours apart without any break)
   const sessionGap = Math.max(3600, chartSecs);
+  /** `sessionProfile: 'ticks'`: the tape of the days before today then today's, oldest first (built once). */
+  let mergedTape: TapeStep[] | null = null;
+  const profileTape = (): TapeStep[] => {
+    if (!mergedTape) {
+      const today = opts.tape ?? [];
+      const prior = opts.priorTape ?? [];
+      mergedTape = prior.length && today.length && prior[prior.length - 1]!.t > today[0]!.t ? [...prior, ...today].sort((a, b) => a.t - b.t) : [...prior, ...today];
+    }
+    return mergedTape;
+  };
   /** The previous session's levels as seen from the session starting at `ss` (memoised). */
   const levelsAt = (ss: number): SessionLevel[] => {
     let lv = sLevels.get(ss);
@@ -1371,7 +1406,7 @@ function runArStrategyOne(
           break;
         }
       }
-      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows) : [];
+      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows, cfg.sessionProfile === 'ticks' ? profileTape() : undefined) : [];
       sLevels.set(ss, lv);
     }
     return lv;
@@ -2597,6 +2632,8 @@ const MIN_LEVEL_SESSION_SECS = 3 * 3600;
 interface SessionLevel {
   name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL';
   price: number;
+  /** Where a value-area level came from when `sessionProfile` is 'ticks': the ticks, or the candles (not covered). */
+  src?: 'ticks' | 'fallback';
 }
 
 /**
@@ -2604,7 +2641,16 @@ interface SessionLevel {
  * 1-minute candles when `fine` covers the whole session, else from the chart's candles. All of them are finished
  * before the session these levels apply to, so there is no look-ahead.
  */
-function previousSessionLevels(bars: Bar[], fine: Bar[] | null, secs: number, from: number, to: number, rows: number): SessionLevel[] {
+function previousSessionLevels(
+  bars: Bar[],
+  fine: Bar[] | null,
+  secs: number,
+  from: number,
+  to: number,
+  rows: number,
+  /** `sessionProfile: 'ticks'`: the tape to build the value area from; undefined = from the candles. */
+  tape?: readonly TapeStep[],
+): SessionLevel[] {
   if (to < from) return [];
   let hi = -Infinity;
   let lo = Infinity;
@@ -2616,9 +2662,16 @@ function previousSessionLevels(bars: Bar[], fine: Bar[] | null, secs: number, fr
     { name: 'PDH', price: hi },
     { name: 'PDL', price: lo },
   ];
+  // from the recorded ticks when asked and they cover the session
+  const t = tape ? tickSessionProfile(bars, from, to, secs, tape, VALUE_AREA) : null;
+  if (t) {
+    out.push({ name: 'pVAH', price: t.vah, src: 'ticks' }, { name: 'pPOC', price: t.pocPrice, src: 'ticks' }, { name: 'pVAL', price: t.val, src: 'ticks' });
+    return out.filter((l) => Number.isFinite(l.price));
+  }
   // from the 1-minute candles when they cover the whole session (`profileOver`), else the chart's candles
   const p = profileOver(bars, fine, secs, from, to, rows, VALUE_AREA);
-  if (p) out.push({ name: 'pVAH', price: p.vah }, { name: 'pPOC', price: p.pocPrice }, { name: 'pVAL', price: p.val });
+  const src = tape ? 'fallback' : undefined;
+  if (p) out.push({ name: 'pVAH', price: p.vah, src }, { name: 'pPOC', price: p.pocPrice, src }, { name: 'pVAL', price: p.val, src });
   return out.filter((l) => Number.isFinite(l.price));
 }
 
@@ -2651,6 +2704,7 @@ function sessionTarget(
 
 /** A zone around a previous-session level: `band` either side, reached from above (a long idea) or from below. */
 function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: number): Leg {
+  const kind: LevelKind = l.src === 'ticks' ? 'session ticks' : l.src === 'fallback' ? 'session fallback' : 'session';
   const at: Pivot = { index: i, price: l.price, kind: dir === 'up' ? 'H' : 'L', confirmedAt: i };
   return {
     key: `s${l.name}|${dir}|${i}`,
@@ -2661,7 +2715,7 @@ function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: nu
     zoneFar: dir === 'up' ? l.price - band : l.price + band,
     farName: `${l.name}'s band`,
     noun: 'session level',
-    level: { name: l.name, price: l.price, strike: l.price, kind: 'session', labels: [] },
+    level: { name: l.name, price: l.price, strike: l.price, kind, labels: [] },
     trades: 0,
     seen: i,
     target: NaN,
@@ -2719,7 +2773,7 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
       ? 'zone overlaps the previous session’s value area: a busy price'
       : null;
   if (insideFail) return { state: 'fail', text: `price reached ${name}; ${insideFail}` };
-  const stack = lv.kind !== 'session' && lv.labels.length >= 2 ? `${lv.labels.length} labels on this strike (${lv.labels.join('·')}): a stacked level` : null;
+  const stack = !lv.kind.startsWith('session') && lv.labels.length >= 2 ? `${lv.labels.length} labels on this strike (${lv.labels.join('·')}): a stacked level` : null;
   return {
     state: 'pass',
     text: `price reached ${name} from ${long ? 'above' : 'below'} (${idea} if ${who} fail there)${stack ? `; ${stack}` : ''}`,
