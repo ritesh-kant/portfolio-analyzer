@@ -5,6 +5,7 @@ import { classify, coverage, parseTicks, type Trade } from '../../../../lib/tv/b
 import { DAY_DIR, resolveTickKey, tickFileName, TICKS_DIR as DIR } from '../../../../lib/tv/ticks.server';
 import { packSteps, volumeSteps, type PackedStep } from '../../../../lib/tv/tick-footprint';
 import { traderTicks } from '../../../../lib/tv/trader-ticks.server';
+import { recentArchivedTicks } from '../../../../lib/tv/stock-ticks.server';
 import type { RawTick } from '../../../../lib/tv/bigtrades';
 
 /**
@@ -16,7 +17,8 @@ import type { RawTick } from '../../../../lib/tv/bigtrades';
  *
  * Days the recorder did not capture fall back to the ticks the AR auto trader recorded from its own feed (Mongo,
  * lib/tv/trader-ticks.server.ts): NIFTY, BANKNIFTY and the stock futures it watches. A day in both uses the recorder's
- * file. The disk files are local only (nothing on Vercel); the trader's ticks work anywhere Mongo does.
+ * file. The disk files are local only (nothing on Vercel); the trader's ticks work anywhere Mongo does. NSE cash stocks
+ * the trader records (stock-recorder.ts) come from the S3 archive, wherever AR_ARCHIVE_BUCKET is set.
  * See research/big-trades-bubbles-plan.md.
  */
 export const dynamic = 'force-dynamic';
@@ -58,6 +60,12 @@ export async function GET(req: Request) {
   const stepsView = searchParams.get('view') === 'steps';
   const maxDays = stepsView ? STEPS_MAX_DAYS : MAX_DAYS;
   for (const [day, ticks] of await traderTicks(key, maxDays)) {
+    if (byDay.has(day)) continue;
+    byDay.set(day, ticks);
+    fromTrader.push(day);
+  }
+  // NSE cash stocks: the ticks the AR trader records for them, kept in the S3 archive (stock-recorder.ts)
+  for (const [day, ticks] of await recentArchivedTicks(key, maxDays)) {
     if (byDay.has(day)) continue;
     byDay.set(day, ticks);
     fromTrader.push(day);

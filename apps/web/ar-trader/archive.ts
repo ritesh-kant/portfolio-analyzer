@@ -49,6 +49,8 @@ export interface ArchiveStore {
   head(key: string): Promise<{ bytes: number; meta: Record<string, string> } | null>;
   /** null when the object does not exist. */
   get(key: string): Promise<Buffer | null>;
+  /** Every object key under `prefix` (the stock tick files; the sweep does not need it). */
+  list?(prefix: string): Promise<string[]>;
 }
 
 export interface ArchivedPayload {
@@ -243,6 +245,16 @@ async function makeS3(): Promise<ArchiveStore | null> {
         if (missing(e)) return null;
         throw e;
       }
+    },
+    async list(prefix) {
+      const keys: string[] = [];
+      let token: string | undefined;
+      do {
+        const r = await client.send(new sdk.ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+        for (const o of r.Contents ?? []) if (o.Key) keys.push(o.Key);
+        token = r.IsTruncated ? r.NextContinuationToken : undefined;
+      } while (token);
+      return keys;
     },
   };
 }

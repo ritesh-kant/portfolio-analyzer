@@ -35,7 +35,7 @@ import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
 import { LocationTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
-import { type RecordedFutures, RecordedFuturesBacktest, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
+import { type RecordedFutures, RecordedFuturesBacktest, type RecordedKind, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 
 /**
@@ -333,7 +333,9 @@ export function StrategyTesterPanel(p: Props) {
     ? `${units} unit${units === 1 ? '' : 's'}`
     : ins.id === 'NSEFUT'
       ? `${costs.contracts} lot${costs.contracts === 1 ? '' : 's'} of ${unitsPerContract}`
-      : `${ins.id} × ${costs.contracts}`;
+      : ins.id === 'NSEEQ'
+        ? `${units} share${units === 1 ? '' : 's'}`
+        : `${ins.id} × ${costs.contracts}`;
   const price = p.price ?? 0;
 
   const tabBtn = (t: StrategyTesterTab, label: string, n?: number) => (
@@ -891,7 +893,8 @@ function CostsForm({
 }) {
   const spec = contractSpec(costs, contract);
   const { ins } = spec;
-  const nse = ins.id === 'NSEFUT';
+  // NSE futures and NSE stocks: lots of a size, a flat brokerage per order and the exchange's levies
+  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ';
   const c = roundTripCost(costs, 'long', price, price, contract);
   const pct = (x: number) => `${+(x * 100).toFixed(5)}%`;
   const parts: [string, number][] = nse
@@ -1546,10 +1549,12 @@ function Compare({
   };
   const variantKey = JSON.stringify(variantSettings);
   const stale = !!backtest && !backtest.error && backtest.settingsKey !== variantKey;
-  // "Recorded futures" stays chosen across a page refresh (`tv:testerRecorded`): its results are not stored (they are
-  // large and the recordings grow), so the run starts again when Compare opens.
-  const showFutures = () => {
-    save('tv:testerRecorded', true);
+  // "Recorded futures" / "Recorded stocks" stays chosen across a page refresh (`tv:testerRecorded`: false, or the kind;
+  // `true` from before stocks = futures): results are not stored (they are large and the recordings grow), so the run
+  // starts again when Compare opens.
+  const showRecorded = (kind: RecordedKind) => {
+    save('tv:testerRecorded', kind);
+    recorded.setKind(kind);
     runFutures(true);
   };
   const showChart = () => {
@@ -1557,7 +1562,10 @@ function Compare({
     close();
   };
   useEffect(() => {
-    if (!backtest && load<boolean>('tv:testerRecorded', false)) runFutures(true);
+    const saved = load<boolean | RecordedKind>('tv:testerRecorded', false);
+    if (backtest || !saved) return;
+    recorded.setKind(saved === 'stocks' ? 'stocks' : 'futures');
+    runFutures(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when Compare opens
   }, []);
   // Live update: while the recorded-futures view is open, a settings change re-runs it once edits pause.
@@ -1600,14 +1608,15 @@ function Compare({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#1e222d] px-3 py-1.5">
         <div role="group" aria-label="Compare on" className="flex overflow-hidden rounded border border-[#363a45] text-[12px]">
-          {([['chart', 'This chart'], ['futures', 'Recorded futures']] as const).map(([key, text]) => {
-            const on = key === 'futures' ? !!backtest : !backtest;
+          {([['chart', 'This chart'], ['futures', 'Recorded futures'], ['stocks', 'Recorded stocks']] as const).map(([key, text]) => {
+            const on = key === 'chart' ? !backtest : !!backtest && recorded.kind === key;
             return (
               <button
                 key={key}
                 type="button"
                 aria-pressed={on}
-                onClick={() => (key === 'futures' ? (backtest ? undefined : showFutures()) : showChart())}
+                title={key === 'stocks' ? 'NSE cash stocks the AR trader records ticks for, sized at their future’s lot, NSE intraday costs' : undefined}
+                onClick={() => (key === 'chart' ? showChart() : on ? undefined : showRecorded(key))}
                 className={`px-2.5 py-1 ${on ? 'bg-[#2a2e39] text-[#d1d4dc]' : 'text-[#787b86] hover:text-[#d1d4dc]'}`}
               >
                 {text}

@@ -160,3 +160,16 @@ test('NSE futures: lot and tick from the contract, ₹20 a order, STT on the sel
   close(r.net, 100 * 65 - c.total);
   close(r.netPts, 100 - c.total / 65);
 });
+
+test('NSE stocks (intraday): shares and tick from the contract, ₹20 per order, equity levies', () => {
+  const cfg = { ...COST_DEFAULTS, instrument: 'NSEEQ' };
+  // RELIANCE at ₹1,000 sized at its future's lot of 500 shares: ₹5 lakh each side
+  const c = roundTripCost(cfg, 'long', 1000, 1000, { lotSize: 500, tickSize: 0.1 });
+  assert.equal(c.slippage, 100); // one ₹0.10 tick each side on 500 shares
+  assert.equal(c.commission, 40);
+  assert.ok(Math.abs(c.stt - 125) < 1e-9); // 0.025% of the sell
+  assert.ok(Math.abs(c.exchange - 29.7) < 1e-9);
+  assert.ok(Math.abs(c.stamp - 15) < 1e-9); // 0.003% of the buy
+  assert.ok(Math.abs(c.total - 323.426) < 1e-6);
+  assert.equal(instrumentFor('RELIANCE.NS').id, 'custom', 'the chart itself still sizes a stock by hand');
+});

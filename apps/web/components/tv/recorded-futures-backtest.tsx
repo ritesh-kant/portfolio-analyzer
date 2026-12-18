@@ -19,6 +19,9 @@ import {
 
 const endpoint = '/api/chart/backtest/recorded-futures';
 type Settings = Partial<ArStrategyCfg>;
+/** What Compare replays besides "This chart": the recorded NSE futures, or the recorded NSE cash stocks. */
+export type RecordedKind = 'futures' | 'stocks';
+const inventoryUrl = (kind: RecordedKind) => (kind === 'stocks' ? `${endpoint}?kind=stocks` : endpoint);
 
 interface Backtest {
   inventory?: RecordedInventory;
@@ -45,7 +48,15 @@ export function useRecordedFuturesBacktest() {
   const [backtest, setBacktest] = useState<Backtest | null>(null);
   const active = useRef<AbortController | null>(null);
   const last = useRef<RecordedComparison[] | undefined>(undefined);
-  const inventoryRef = useRef<RecordedInventory | undefined>(undefined);
+  const inventoryRef = useRef<Partial<Record<RecordedKind, RecordedInventory>>>({});
+  const [kind, setKindState] = useState<RecordedKind>('futures');
+  const kindRef = useRef(kind);
+  const setKind = (next: RecordedKind) => {
+    // the other kind's results are not "the previous run" of this one
+    if (next !== kindRef.current) last.current = undefined;
+    kindRef.current = next;
+    setKindState(next);
+  };
   // The days to replay (YYYY-MM-DD, inclusive; '' leaves that end open) and the span of everything recorded.
   // Default: the last 60 days up to today (IST), so a new session is included without touching the dates.
   const [range, setRangeState] = useState(defaultRange);
@@ -73,8 +84,9 @@ export function useRecordedFuturesBacktest() {
     setBacktest({ completed: 0, settings, settingsKey, previous });
     try {
       // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
-      if (refresh || !inventoryRef.current) inventoryRef.current = await fetch(endpoint, { signal }).then(json);
-      const everything = inventoryRef.current!;
+      const which = kindRef.current;
+      if (refresh || !inventoryRef.current[which]) inventoryRef.current[which] = await fetch(inventoryUrl(which), { signal }).then(json);
+      const everything = inventoryRef.current[which]!;
       const days = everything.sessions.map((session) => session.day);
       setBounds(days.length ? { first: days.reduce((a, b) => (a < b ? a : b)), last: days.reduce((a, b) => (a > b ? a : b)) } : null);
       const { from, to } = rangeRef.current;
@@ -122,14 +134,14 @@ export function useRecordedFuturesBacktest() {
       last.current = comparisons;
       setBacktest({ inventory, completed: sessions.length, comparisons, settings, settingsKey });
     } catch {
-      if (!signal.aborted) setBacktest({ completed: 0, error: 'Could not open the recorded futures backtest.', settings, settingsKey });
+      if (!signal.aborted) setBacktest({ completed: 0, error: `Could not open the recorded ${kindRef.current} backtest.`, settings, settingsKey });
     }
   }
 
   // Kept here, with the results, so they survive the tester re-mounting while the chart loads another symbol.
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  return { backtest, start, close, expanded, setExpanded, selected, setSelected, range, setRange, bounds };
+  return { backtest, start, close, expanded, setExpanded, selected, setSelected, range, setRange, bounds, kind, setKind };
 }
 
 function json(response: Response) {
@@ -194,8 +206,9 @@ function verdict(a: Stats, b: Stats) {
 
 export type RecordedFutures = ReturnType<typeof useRecordedFuturesBacktest>;
 
-/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it. */
-const chartSymbol = (session: Pick<RecordedSession, 'market'>) => `${session.market}1!.NFO`;
+/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it, or the NSE stock. */
+const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key'>) =>
+  session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : `${session.market}1!.NFO`;
 
 function focusFor(session: RecordedSession, trade: RecordedTrade, side: 'Chart' | 'Variant'): TradeFocus {
   return {
@@ -467,8 +480,9 @@ export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
   const { inventory, completed, comparisons, error } = backtest;
   const skipped = useMemo(() => comparisons?.filter((item) => 'skipped' in item) ?? [], [comparisons]);
   const total = inventory?.sessions.length ?? 0;
+  const stocks = recorded.kind === 'stocks';
   return (
-    <section aria-label="Recorded NSE futures backtest" className="text-[12px] text-[#d1d4dc]">
+    <section aria-label={stocks ? 'Recorded NSE stocks backtest' : 'Recorded NSE futures backtest'} className="text-[12px] text-[#d1d4dc]">
       {error ? <p role="alert" className="py-2 text-[#f23645]">{error}</p> : comparisons ? (
         <Results comparisons={comparisons} {...resultsProps} />
       ) : backtest.previous ? (
@@ -491,20 +505,29 @@ export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
       )}
       <details className="mt-3 text-[11px] text-[#787b86]">
         <summary className="cursor-pointer hover:text-[#b2b5be]">How this is measured</summary>
-        <p className="mt-1">
-          Exploratory. Completed NSE futures sessions from the recorder and the AR trader, replayed on 5-minute candles with
-          recorded tick confirmations, one lot per trade, after costs.
-        </p>
+        {stocks ? (
+          <p className="mt-1">
+            Exploratory. NSE cash stock sessions the AR trader recorded (kept in S3, and the Mac recorder&apos;s files where
+            it recorded a stock), replayed on 5-minute candles with recorded tick confirmations. Each trade is sized at the
+            stock future&apos;s lot, so a result here and the same trade in Recorded futures move the same shares; NSE intraday
+            equity costs (₹20 per order, STT 0.025% on the sell, exchange, SEBI, stamp and GST), one tick of slippage each side.
+          </p>
+        ) : (
+          <p className="mt-1">
+            Exploratory. Completed NSE futures sessions from the recorder and the AR trader, replayed on 5-minute candles with
+            recorded tick confirmations, one lot per trade, after costs.
+          </p>
+        )}
         {(skipped.length > 0 || !!inventory?.unidentified) && (
           <>
             <p className="mt-1">Excluded recordings: {skipped.length + (inventory?.unidentified ?? 0)}</p>
-            {inventory?.unidentified ? <p>{inventory.unidentified} recorder files have no matching futures contract metadata.</p> : null}
+            {inventory?.unidentified ? <p>{inventory.unidentified} recorder files have no matching {stocks ? 'NSE stock' : 'futures contract'} metadata.</p> : null}
             <ul className="pl-2">
               {skipped.map(({ session, skipped }) => <li key={`${session.key}:${session.day}`}>{session.market} · {session.day} · {skipped}</li>)}
             </ul>
           </>
         )}
-        {inventory?.traderUnavailable && <p className="mt-1">AR trader recordings were unavailable.</p>}
+        {inventory?.traderUnavailable && <p className="mt-1">{stocks ? 'The S3 archive of stock ticks was unavailable.' : 'AR trader recordings were unavailable.'}</p>}
         {inventory?.recorderUnavailable && <p className="mt-1">Local recorder files were unavailable.</p>}
       </details>
     </section>

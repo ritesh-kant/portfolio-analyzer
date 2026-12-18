@@ -3,14 +3,17 @@ import {
   compareRecordedSession,
   streamRecordedComparisons,
   listRecordedFutures,
+  listRecordedStocks,
   validRecordedSession,
   validRecordedSettings,
 } from '../../../../../lib/tv/recorded-futures.server';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  return NextResponse.json(await listRecordedFutures());
+/** The recorded sessions: futures (default), or `?kind=stocks` for the NSE cash stocks. POST replays either kind. */
+export async function GET(req: Request) {
+  const stocks = new URL(req.url).searchParams.get('kind') === 'stocks';
+  return NextResponse.json(await (stocks ? listRecordedStocks() : listRecordedFutures()));
 }
 
 export async function POST(req: Request) {

@@ -20,6 +20,8 @@ interface Master {
   at: number;
   rows: MasterRow[];
   bySymbol: Map<string, string>;
+  /** NSE_EQ instrument key → trading symbol and price step (rupees). */
+  equities: Map<string, { symbol: string; tickSize: number }>;
 }
 let master: Master | null = null;
 let inflight: Promise<Master> | null = null;
@@ -34,10 +36,14 @@ async function loadMaster(): Promise<Master> {
       (r) => (r.segment === 'NSE_EQ' && r.instrument_type === 'EQ') || (r.segment === 'NSE_FO' && r.instrument_type === 'FUT'),
     );
     const bySymbol = new Map<string, string>();
+    const equities = new Map<string, { symbol: string; tickSize: number }>();
     for (const r of rows) {
-      if (r.segment === 'NSE_EQ' && r.trading_symbol && r.instrument_key) bySymbol.set(r.trading_symbol, r.instrument_key);
+      if (r.segment === 'NSE_EQ' && r.trading_symbol && r.instrument_key) {
+        bySymbol.set(r.trading_symbol, r.instrument_key);
+        equities.set(r.instrument_key, { symbol: r.trading_symbol, tickSize: (r.tick_size ?? 5) / 100 });
+      }
     }
-    const fresh: Master = { at: Date.now(), rows, bySymbol };
+    const fresh: Master = { at: Date.now(), rows, bySymbol, equities };
     master = fresh;
     return fresh;
   })().finally(() => {
@@ -49,6 +55,11 @@ async function loadMaster(): Promise<Master> {
 /** Upstox addresses a stock by instrument key, not symbol; this is the NSE equity master, refreshed daily. */
 export async function instrumentKey(symbol: string): Promise<string | undefined> {
   return (await loadMaster()).bySymbol.get(symbol);
+}
+
+/** An NSE stock by its instrument key (NSE_EQ|<ISIN>): trading symbol and price step in rupees. */
+export async function equityByKey(key: string): Promise<{ symbol: string; tickSize: number } | undefined> {
+  return (await loadMaster()).equities.get(key);
 }
 
 export interface FutureContract {

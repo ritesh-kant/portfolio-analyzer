@@ -27,6 +27,8 @@ export interface Levies {
  * NSE transaction charge ~0.00183 % a side, SEBI ₹10 a crore, stamp duty 0.002 % of the buy value, GST 18 %.
  */
 export const NSE_FUT_LEVIES: Levies = { sttSell: 0.0005, exchange: 0.0000183, sebi: 0.000001, stampBuy: 0.00002, gst: 0.18 };
+/** NSE cash stocks bought and sold the same day (MIS): STT 0.025% on the sell, NSE transaction charge 0.00297%, stamp 0.003% on the buy. */
+export const NSE_EQ_INTRADAY_LEVIES: Levies = { sttSell: 0.00025, exchange: 0.0000297, sebi: 0.000001, stampBuy: 0.00003, gst: 0.18 };
 
 export interface Instrument {
   id: string;
@@ -59,6 +61,16 @@ export const INSTRUMENTS: Instrument[] = [
     currency: 'INR',
     perOrder: true,
     levies: NSE_FUT_LEVIES,
+  },
+  {
+    id: 'NSEEQ',
+    label: 'NSE stocks, intraday (shares and tick from the contract)',
+    pointValue: 1,
+    tick: 0.05,
+    commission: 20,
+    currency: 'INR',
+    perOrder: true,
+    levies: NSE_EQ_INTRADAY_LEVIES,
   },
   { id: 'custom', label: 'Other (1 unit = 1 point)', pointValue: 1, tick: 0.01, commission: 0, currency: '' },
 ];
@@ -99,9 +111,10 @@ export function instrumentOf(cfg: CostCfg): Instrument {
 /** The instrument with the contract's own lot and tick filled in, and the settings' overrides applied. */
 export function contractSpec(cfg: CostCfg, contract?: ContractInfo) {
   const ins = instrumentOf(cfg);
-  const sized = ins.id === 'NSEFUT' || ins.id === 'custom';
-  const pointValue = sized ? (cfg.lot ?? (ins.id === 'NSEFUT' ? contract?.lotSize : undefined) ?? ins.pointValue) : ins.pointValue;
-  const tick = ins.id === 'NSEFUT' ? (contract?.tickSize ?? ins.tick) : ins.tick;
+  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ';
+  const sized = nse || ins.id === 'custom';
+  const pointValue = sized ? (cfg.lot ?? (nse ? contract?.lotSize : undefined) ?? ins.pointValue) : ins.pointValue;
+  const tick = nse ? (contract?.tickSize ?? ins.tick) : ins.tick;
   return { ins, pointValue, tick, commission: cfg.commission ?? ins.commission };
 }
 

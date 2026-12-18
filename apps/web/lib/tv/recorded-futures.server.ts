@@ -6,7 +6,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { NSE_TZ, type Contract, type SessionData, istDay, prepareRun, priorSteps, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
-import { futureContracts, type FutureContract } from '../broker/upstox-instruments';
+import { equityByKey, futureContracts, type FutureContract } from '../broker/upstox-instruments';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, type LocationSource, type RefusalKey } from './ar-strategy';
 import { dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
@@ -14,17 +14,23 @@ import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { mergeSnapshots, parseSnapshots, snapshotFileName } from './gamma-history';
 import type { RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade, SourceFunnel, FunnelLocation } from './recorded-futures';
-import { COST_DEFAULTS, costPoints, tradeResults } from './strategy-tester';
+import { archivedStockDays, archivedTicks } from './stock-ticks.server';
+import { COST_DEFAULTS, type CostCfg, costPoints, tradeResults } from './strategy-tester';
 import { DAY_DIR, TICKS_DIR, tickFileName } from './ticks.server';
 
 const DAY = 86_400;
 const SESSION_SECONDS = 375 * 60;
 const SETTLE_SECONDS = 10 * 60;
 const recording = /^NSE_FO_([A-Za-z0-9-]{1,32})\.jsonl$/;
+const stockRecording = /^NSE_EQ_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const nseKey = /^NSE_FO\|[A-Za-z0-9-]{1,32}$/;
+const stockKey = /^NSE_EQ\|[A-Za-z0-9-]{1,32}$/;
 const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as const;
 const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
-const costs = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
+/** A recorded session is an NSE future (NSE_FO) or an NSE cash stock (NSE_EQ, "Recorded stocks"). */
+const isStock = (session: Pick<RecordedSession, 'key'>) => session.key.startsWith('NSE_EQ|');
+const futureCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
+const stockCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEEQ' };
 
 const sessionClose = (day: string) => sessionOpen(day) + SESSION_SECONDS;
 /** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). */
@@ -37,7 +43,7 @@ export function validRecordedSession(value: unknown): value is RecordedSession {
   if (!value || typeof value !== 'object') return false;
   const { day, key, market } = value as Partial<RecordedSession>;
   return typeof day === 'string' && DAY_DIR.test(day) && started(day) &&
-    typeof key === 'string' && nseKey.test(key) && typeof market === 'string' && market.length > 0 && market.length <= 40;
+    typeof key === 'string' && (nseKey.test(key) || stockKey.test(key)) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
 
 export function validRecordedSettings(value: unknown): value is Partial<ArStrategyCfg> {
@@ -48,16 +54,43 @@ export function validRecordedSettings(value: unknown): value is Partial<ArStrate
   );
 }
 
-async function diskSessions(now: number) {
+async function diskSessions(now: number, stocks = false) {
   const days = (await fs.readdir(TICKS_DIR)).filter((day) => DAY_DIR.test(day) && started(day, now));
   const sessions = await Promise.all(days.map(async (day) => {
     const files = await fs.readdir(path.join(TICKS_DIR, day), { withFileTypes: true });
     return files.flatMap((file) => {
-      const match = file.isFile() && recording.exec(file.name);
-      return match ? [{ day, key: `NSE_FO|${match[1]}` }] : [];
+      const match = file.isFile() && (stocks ? stockRecording : recording).exec(file.name);
+      return match ? [{ day, key: `${stocks ? 'NSE_EQ' : 'NSE_FO'}|${match[1]}` }] : [];
     });
   }));
   return sessions.flat();
+}
+
+/**
+ * The NSE cash stocks' recorded days: the AR trader's tick files in S3 (stock-recorder.ts), and the Mac recorder's
+ * NSE_EQ files where it recorded a stock too. `market` is the trading symbol (RELIANCE), as the futures' underlying.
+ */
+export async function listRecordedStocks(): Promise<RecordedInventory> {
+  const now = Date.now() / 1000;
+  const [archived, disk] = await Promise.allSettled([archivedStockDays(), diskSessions(now, true)]);
+  const files = [
+    ...(archived.status === 'fulfilled' ? archived.value.filter((f) => started(f.day, now)) : []),
+    ...(disk.status === 'fulfilled' ? disk.value : []),
+  ];
+  const sessions = new Map<string, RecordedSession>();
+  let unidentified = 0;
+  for (const file of files) {
+    if (sessions.has(sessionKey(file))) continue;
+    const market = (await equityByKey(file.key).catch(() => undefined))?.symbol;
+    if (market) sessions.set(sessionKey(file), { ...file, market });
+    else unidentified += 1;
+  }
+  return {
+    sessions: [...sessions.values()].sort((a, b) => a.day.localeCompare(b.day) || a.market.localeCompare(b.market)),
+    unidentified,
+    traderUnavailable: archived.status === 'rejected',
+    recorderUnavailable: disk.status === 'rejected',
+  };
 }
 
 export async function listRecordedFutures(): Promise<RecordedInventory> {
@@ -252,7 +285,37 @@ async function preparedSession(session: RecordedSession): Promise<Prepared> {
   return result;
 }
 
+/**
+ * A stock is replayed with the size of its own future's lot (the same shares a "Recorded futures" trade of that
+ * underlying moves), so the two are comparable trade for trade; NSE intraday equity costs. A stock without a future:
+ * about ₹5 lakh of shares at the day's first price.
+ */
+async function stockContract(session: RecordedSession, firstPrice: number): Promise<Contract | null> {
+  const equity = await equityByKey(session.key).catch(() => undefined);
+  if (!equity || equity.symbol !== session.market) return null;
+  const close = sessionClose(session.day) * 1000;
+  const future = (await futureContracts().catch(() => [])).find((f) => f.underlying === session.market && f.expiry >= close);
+  const lotSize = future?.lotSize || Math.max(1, Math.round(500_000 / firstPrice));
+  return { symbol: `${session.market}.NS`, key: session.key, lotSize, tickSize: equity.tickSize, expiry: '' };
+}
+
+async function loadStockSession(session: RecordedSession): Promise<Loaded> {
+  const disk = await fs.readFile(path.join(TICKS_DIR, session.day, tickFileName(session.key)), 'utf8').then(parseTicks).catch(() => []);
+  const ticks = disk.length ? disk : await archivedTicks(session.day, session.key).catch(() => []);
+  if (!ticks.length) return { skipped: 'No recorded ticks' };
+  const contract = await stockContract(session, ticks[0]!.p);
+  if (!contract) return { skipped: 'Contract metadata unavailable' };
+  const data = await diskHistory(session.day, contract, ticks);
+  if (!data.bars5.length || !data.minutes.length || !data.daily.length) return { skipped: 'Candle history unavailable' };
+  // the gamma of the stock's options: the AR trader's snapshots of that day, saved with its future's session
+  const store = await ArStore.open().catch(() => null);
+  const future = await store?.loadSession('live', session.day, session.market).catch(() => null);
+  const gamma = mergeSnapshots(await localGamma(session, contract), future?.data.gamma ?? []);
+  return { data: { ...data, gamma } };
+}
+
 async function loadSession(session: RecordedSession): Promise<Loaded> {
+  if (isStock(session)) return loadStockSession(session);
   const store = await ArStore.open().catch(() => null);
   const [saved, disk] = await Promise.all([
     store?.loadSession('live', session.day, session.market).catch(() => null),
@@ -411,6 +474,7 @@ export async function compareRecordedSession(
     return { session, skipped: loaded.skipped };
   }
   const { contract, prepared: { bars, firstToday, run } } = loaded;
+  const costs = isStock(session) ? stockCosts : futureCosts;
   // the previous session's ticks, loaded only when a variant builds its value area from them
   const prior = cfgA.sessionProfile === 'ticks' || cfgB.sessionProfile === 'ticks' ? await priorTape(session) : undefined;
 
