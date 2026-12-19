@@ -277,7 +277,7 @@ export interface VpSettings {
   priorHvn?: boolean;
   /**
    * The box around the last three full sessions' value-area highs (and lows) when they cluster: the strategy's
-   * `valueStack` ceiling / floor (`stackedEdges`), drawn across the next session. Off when missing.
+   * `valueStack` ceiling (`stackedCeiling`), drawn across the next session. Off when missing.
    */
   priorStack?: boolean;
 }

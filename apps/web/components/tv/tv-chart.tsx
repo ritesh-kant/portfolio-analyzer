@@ -1834,6 +1834,7 @@ export function TvChart({
         avr: avrAll,
         formingLast,
         stacks: stacksFor(cfg?.stackRatio ?? AR_STRATEGY_DEFAULTS.stackRatio),
+        stacksFor,
         footprints: covered.length ? footprints : undefined,
         gamma: gammaSnaps,
         volumeSince: volumeSince ?? undefined,

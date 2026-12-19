@@ -947,6 +947,11 @@ modes were removed.
   Context only, as he uses the composite.
 - His multi-session ceiling (VAHs of ~3 sessions clustering) was built the same day as `valueStack` (section below).
   Still not built: the intraday "acceptance back into prior value" flipping the read during the session.
+- Stacked-imbalance ratio per location (2026-12-19): `fibFillRatio`, `gammaFillRatio`, `sessionFillRatio`,
+  `valueMigrationFillRatio`, `valueStackFillRatio`, `ibFillRatio`. 0 (default) = follow `stackRatio`, which is now the
+  continuation's ratio and what the others inherit, so a preset with only the old `stackRatio` (3 or 4) is unchanged.
+  Callers pass `stacksFor(ratio)` beside `stacks`. Replay of every recorded live session with the live settings,
+  before (HEAD) and after: the same 22 trades, net −₹12,730, none added or removed.
 - Backward compatible: default false; `resolveCfg` and `runArStrategy` spread the defaults under the saved config, so
   a preset or the trader's control doc without the key gets false. Chart-only (`CHART_ONLY_KEYS`): the chart's own
   edits never carry it to the live trader. Test: `lib/tv/ar-value-migration.test.mjs`.
@@ -970,7 +975,7 @@ modes were removed.
   on 73 of them and the footprint confirmed on 2.
 - The earlier bias gate (removed) refused 4 of the 22 trades, +₹4,392; also too few to believe.
 
-## Stacked value-area highs / lows as a location (built 2026-12-19, off by default, not adopted)
+## Stacked value-area highs as a location (built 2026-12-19, off by default, not adopted)
 
 **What existed before:** one previous session's VAH as a location (`sessionLevels`, `valueMigration`). Nothing compared
 the VAHs of several sessions, drew them as one level, or asked for a breakout before the retest.
@@ -986,55 +991,71 @@ the VAHs of several sessions, drew them as one level, or asked for a breakout be
   built for value area".
 - 12:04–12:29: "we created a ceiling here over multiple sessions that are clustering around the same area … over the
   past three sessions before last night's overnight session, we were having trouble breaking above it."
-- **Frame 12:18** (MNQ): he draws a box around the clustered highs, 30,795.00–30,822.25 (27 points). The three value
-  areas are about 140–235 points tall. The box, not a line, is the location.
+- **Frame 12:18** (MNQ): he draws a box around the clustered highs, 30,795.00–30,822.25 (27 points), from one
+  session's VAH (30,795) to another's (30,822). The value areas behind it are about 140–245 points tall. The session
+  after them (his overnight breakout) has value far higher (VAH ≈ 30,926). The box, not a line, is the location.
 - 12:44–13:07: hold above prior value to keep searching higher; "in the event that we actually accept below prior value
   and we build value down here … we may consolidate or we may even move lower".
 - `XEQGkLfirgo` 9:36–11:52 (13 Aug 2026): "price had been struggling to get past that level for weeks. Value area highs
   kept stacking in the same area and past that we did have a monthly ceiling target … if buyers are able to push above
   this level and we can actually hold outside of it and if we see sellers try and reclaim it … and they fail", it opens
-  the way to the monthly ceiling. His area was 29,900–29,950, the target about 30,100, the trade about 100 points.
-- He gives no number for "clustering", no definition of the monthly ceiling, and shows only the ceiling, not a floor.
+  the way to the monthly ceiling. **Frame 10:00:** the level is a red box ≈ 29,898–29,952; price rose into it from
+  29,820 overnight and "opened up right at this level"; the open candle pushed down to ≈ 29,880, buyers took over, long
+  ≈ 29,902, stop ≈ 29,861, about 100 points to ≈ 30,000, the bottom of the monthly-ceiling zone (≈ 30,000–30,110).
+  "After the entry … we start pushing above this area": **no breakout before the entry** in this trade.
+- He gives no number for "clustering", does not say how the monthly ceiling is built, and shows only the ceiling and
+  longs: no floor, no short.
 
-**What was built** (`valueStack: boolean`, a Location source, `valueStackAt` / `stackedEdges` in `lib/tv/ar-strategy.ts`;
-chart: Location → "Stacked value-area highs / lows (test)").
-- Read once per session from the last 3 full sessions (`VS_SESSIONS`), finished candles only (no look-ahead). Value
-  areas as everywhere else: 70 %, `valueRows` rows, 1-minute candles when they cover the session.
-- **Ceiling:** the three VAHs cluster → the box from the lowest to the highest of them, as he draws it.
-- **Breakout first:** nothing is a location until a candle closes above the box (a gap open above it counts: his
-  breakout came overnight).
-- **Retest:** price coming back into the box is the touch. Confirmation, entry and stop are the model's own footprint
-  rules, unchanged (sellers aggressive, no result, dominance shifts).
-- **Cancel:** a candle closing below the box (accepted back into prior value).
+**What was built** (`valueStack: boolean`, a Location source, `valueStackAt` / `stackedCeiling` in
+`lib/tv/ar-strategy.ts`; chart: Location → "Stacked value-area highs (test)"). Reviewed against both videos' frames the
+same day and corrected (see "Review" below).
+- Read once per session from finished candles only (no look-ahead). Value areas as everywhere else: 70 %, `valueRows`
+  rows, 1-minute candles when they cover the session.
+- **Ceiling:** the value-area highs of 3 full sessions (`VS_SESSIONS`) cluster → the box from the lowest to the
+  highest of them, exactly his box (not widened).
+- **Which three sessions:** his are the three "before last night's overnight session", the one that broke out. So the
+  last three are read; when they do not cluster, the three before the previous session are read, and used when that
+  session closed at or above their box (it moved up into or through the ceiling, his overnight session). **Ours:** NSE
+  has no overnight session, so his three profiles (RTH, ETH, prior RTH) are three regular sessions.
+- **Long location:** once a candle closes at or above the box's bottom (price up at the ceiling, as on 13 Aug, or
+  through it, as in `eFWFD`). Price trading in the box is the touch.
+- **Confirmation, entry, stop:** the model's own footprint rules, unchanged (sellers aggressive, no result, dominance
+  shifts; "the candle closes above").
+- **Cancel:** a candle closing below the box ("back below that ceiling", accepted back into prior value).
 - **Target:** the monthly ceiling past the entry. **Ours:** read as the high of the last 30 days' full sessions; when
   price is already past it, the next previous-session level, else today's high.
-- **Ours:** NSE has no overnight session, so his three profiles (RTH, ETH, prior RTH) are the last three regular days.
 - **Ours:** "clustering" = the highs lie within 0.25 (`VS_SPREAD`) of those sessions' average value-area height. His
-  box is 0.12–0.19 of one.
-- **Ours:** a box thinner than a previous-session level's band (`gammaBand` × ATR either side) is widened to it.
-- **Ours:** the floor. Three clustered VALs, short below the box after a close below it, target the 30-day low.
-- Filters: `sessionRequireStack`, and `sessionRequireOutside` reading the 30-day composite's value area (as
-  `valueMigration`). The 4h trend rules apply as to every level.
+  box is 0.11–0.19 of one.
+- Filters: its own `valueStackRequireStack` / `valueStackRequireOutside` (the latter reads the 30-day composite's value
+  area, as `valueMigration`). The 4h trend rules apply as to every level.
 - Its own location source ('stack', tag "Stacked VA"), named "stacked value stacked VAH lo–hi (3 sessions' value-area
   highs …)" on trades and in the funnel. The read is written on the Location line every day, cluster or not.
-- Chart drawing: session volume profile settings → "Previous session, carried forward" → "Stacked value-area highs /
-  lows": the box across the next session. It uses that indicator's own rows and value-area %, so it can differ from the
-  strategy's by a few points.
+- Chart drawing: session volume profile settings → "Previous session, carried forward" → "Stacked value-area highs":
+  the box across the next session, same session choice. It uses that indicator's own rows and value-area %, so it can
+  differ from the strategy's by a few points.
 - Backward compatible: default false; a preset or the trader's control doc without the key gets false. Chart-only
-  (`CHART_ONLY_KEYS`). Test: `lib/tv/ar-value-stack.test.mjs` (10 tests, including "no key = false: same trades, skips
-  and reads").
+  (`CHART_ONLY_KEYS`). Test: `lib/tv/ar-value-stack.test.mjs` (13 tests, including "no key = false: same trades, skips
+  and reads", his frame's numbers, his two trades' shapes).
+
+**Review against the videos (2026-12-19), three corrections to the first version:**
+1. It required a candle to close ABOVE the box first. His 13 Aug trade had no breakout before the entry (price rose
+   into the box and opened at it). Now: a close at or above the box's bottom.
+2. It widened a thin box to 0.5 × ATR either side (ours). Removed: the box is his, lowest to highest VAH.
+3. It also traded a floor of clustered value-area lows, short (our mirror). Removed: he shows only the ceiling and
+   longs.
+Added: the three sessions before a breakout session (his structure: stack → overnight breakout → retest), which the
+first version lost the day after a breakout.
 
 **Replay** (2026-12-19, every recorded session, 155 session × future, 30 Nov–18 Dec, the chart's default settings,
-ticks, charges included), off vs on:
+ticks, charges included), off vs on, corrected version:
 
 | Variant | Trades | Winners | Net ₹ | Median net ₹ |
 | --- | ---: | ---: | ---: | ---: |
 | Off | 48 | 11 | −32,026 | −563 |
 | On | 48 | 11 | −32,026 | −563 |
 
-- The same 48 trades, trade for trade. The setting added none and displaced none.
-- A stacked box was reached twice: RELIANCE 1 Dec (floor 1387.48–1390.63, the footprint confirmed the short, refused:
-  against the 4h up-trend) and RELIANCE 15 Dec (not confirmed).
+- The same 48 trades, trade for trade; no stacked box became the active location in any session. (The first version
+  reached a box twice, one of them a floor short, now removed.)
 - **No trades: no evidence either way. Not adopted.** Three weeks of data cannot judge a pattern he describes as
   forming over days to weeks.
 

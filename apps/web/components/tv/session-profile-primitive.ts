@@ -11,7 +11,7 @@ import type {
 import type { Bar } from '../../lib/tv/types';
 import { type VpSettings, VP_DEFAULTS, withAlpha } from '../../lib/tv/drawings';
 import { type VolumeProfile, profileOver } from '../../lib/tv/volume-profile';
-import { hvnPrices, lvnLevels, stackedEdges, VS_SESSIONS, type ValueArea } from '../../lib/tv/ar-strategy';
+import { hvnPrices, lvnLevels, stackedCeiling, VS_SESSIONS, type ValueArea } from '../../lib/tv/ar-strategy';
 import { logicalX } from './coords';
 
 export interface SvpOptions {
@@ -123,22 +123,25 @@ export class SessionProfilePrimitive implements ISeriesPrimitive<Time> {
     let x1 = logicalX(chart, b + 0.5);
     if (si === this.sessions.length - 1) x1 = w;
     if (x0 == null || x1 == null || x1 < 0 || x0 > w) return;
-    // the strategy's `valueStack`: the last three full sessions' value-area highs (lows) clustering, as a box
+    // the strategy's `valueStack`: three full sessions' value-area highs clustering, as his box (the last three, or
+    // the three before the previous session when that one closed at or above their box)
     if (vp.priorStack) {
       const areas: ValueArea[] = [];
-      for (let k = si - 1; k >= 0 && areas.length < VS_SESSIONS; k--) {
+      let lastClose: number | null = null;
+      for (let k = si - 1; k >= 0 && areas.length < VS_SESSIONS + 1; k--) {
         const [x, z] = this.sessions[k]!;
         if (this.bars[z]!.time + secs - this.bars[x]!.time < 3 * 3600) continue;
         const p = this.profileOf(x, z, rows, valueArea);
         if (!p || p.maxRow <= 0) break;
+        if (lastClose == null) lastClose = this.bars[z]!.close;
         areas.unshift({ vah: p.vah, val: p.val, poc: p.pocPrice });
       }
-      const read = stackedEdges(areas);
+      const read = stackedCeiling(areas, lastClose);
       ctx.save();
       ctx.font = '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      for (const [name, edge] of [['Stacked VAH', read?.ceiling], ['Stacked VAL', read?.floor]] as const) {
+      for (const [name, edge] of [['Stacked VAH', read?.ceiling]] as const) {
         if (!edge) continue;
         const yTop = series.priceToCoordinate(edge.hi);
         const yBottom = series.priceToCoordinate(edge.lo);

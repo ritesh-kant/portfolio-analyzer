@@ -636,6 +636,8 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
   );
 }
 
+type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio';
+
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
   market: ['envRule', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead', 'chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
@@ -644,7 +646,7 @@ const GROUP_KEYS = {
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
     'sessionLevels', 'sessionProfile', 'sessionLvn', 'valueMigration', 'valueStack', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack',
-    'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'stackRatio', 'parallelZones',
+    'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
@@ -807,6 +809,8 @@ export function ArStrategyFields({
     v.range === 'swing' ? (v.trendRule === 'swings' ? 'swing trend: up / down / unclear' : 'swing trend: break of structure') : null,
   ].filter(Boolean).join(' · ');
   const rangeName = v.range === 'both' ? 'week range + intraday swing' : v.range === 'week' ? 'week range' : 'latest swing';
+  /** The ratio a location's fill reads: its own, or the continuation's `stackRatio` while its own is 0 (a preset saved before). */
+  const fillRatio = (k: FillRatioKey) => ((v[k] ?? 0) > 0 ? v[k] : v.stackRatio ?? 3);
   const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true;
   /** Location sources switched on: side by side only matters with two or more. */
   const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true, v.ibLevels].filter(Boolean).length;
@@ -817,20 +821,20 @@ export function ArStrategyFields({
         v.gammaLocations ? `gamma levels (${v.gammaScope === 'nearest' ? 'nearest expiry' : 'every expiry'})` : null,
         v.sessionLevels === 'on' ? 'previous-session levels' : null,
         v.valueMigration === true ? 'value migration (edge of prior value)' : null,
-        v.valueStack === true ? 'stacked value-area highs / lows' : null,
+        v.valueStack === true ? 'stacked value-area highs' : null,
         v.ibLevels ? `first-hour range (${v.ibMinutes} min${v.ibVwap ? ', VWAP at the middle' : ''})` : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
         v.fibZones && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
-        v.fibZones && v.requireStack ? `Fib fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.fibZones && v.requireStack ? `Fib fill in a ${fillRatio('fibFillRatio')}× stacked imbalance` : null,
         v.gammaLocations && v.gammaRequireOutside ? 'gamma zone outside the previous value area' : null,
-        v.gammaLocations && v.gammaRequireStack ? `gamma fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.gammaLocations && v.gammaRequireStack ? `gamma fill in a ${fillRatio('gammaFillRatio')}× stacked imbalance` : null,
         v.sessionLevels === 'on' && v.sessionRequireOutside ? 'session-level zone outside the previous value area' : null,
         v.valueMigration === true && v.valueMigrationRequireOutside ? 'value-migration zone outside the 30-day composite value area' : null,
         v.valueStack === true && v.valueStackRequireOutside ? 'stacked-value zone outside the 30-day composite value area' : null,
-        v.sessionLevels === 'on' && v.sessionRequireStack ? `session-level fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
-        v.valueMigration === true && v.valueMigrationRequireStack ? `value-migration fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
-        v.valueStack === true && v.valueStackRequireStack ? `stacked-value fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
-        v.ibLevels && v.ibRequireStack ? `first-hour fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.sessionLevels === 'on' && v.sessionRequireStack ? `session-level fill in a ${fillRatio('sessionFillRatio')}× stacked imbalance` : null,
+        v.valueMigration === true && v.valueMigrationRequireStack ? `value-migration fill in a ${fillRatio('valueMigrationFillRatio')}× stacked imbalance` : null,
+        v.valueStack === true && v.valueStackRequireStack ? `stacked-value fill in a ${fillRatio('valueStackFillRatio')}× stacked imbalance` : null,
+        v.ibLevels && v.ibRequireStack ? `first-hour fill in a ${fillRatio('ibFillRatio')}× stacked imbalance` : null,
       ].filter(Boolean).join(' · ');
   const flowName = {
     tree: 'His decision tree (aggression fails, delta flips)',
@@ -889,6 +893,7 @@ export function ArStrategyFields({
     outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside' | 'valueMigrationRequireOutside' | 'valueStackRequireOutside' | null,
     stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack' | 'ibRequireStack' | 'valueMigrationRequireStack' | 'valueStackRequireStack',
     valueLabel: string,
+    ratioKey: FillRatioKey,
   ) => (
     <>
         {outsideKey && (
@@ -910,9 +915,9 @@ export function ArStrategyFields({
             <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
               Stacked imbalance ratio
               <select
-                value={v.stackRatio ?? 3}
-                onChange={(e) => set({ stackRatio: Number(e.target.value) })}
-                {...controlStyle('stackRatio', 'w-40')}
+                value={fillRatio(ratioKey)}
+                onChange={(e) => set({ [ratioKey]: Number(e.target.value) })}
+                {...controlStyle(ratioKey, 'w-40')}
               >
                 <option value={3}>3× (ours, the AR trader&apos;s)</option>
                 <option value={4}>4× (his 400 % filter)</option>
@@ -920,8 +925,9 @@ export function ArStrategyFields({
             </label>
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               A row is imbalanced when one side is at least this × the other on the diagonal; 3 such rows in a row are a
-              stack. One ratio serves the stack-zone fill and the continuation stacks. Chart only: the AR auto trader
-              always uses 3×. On the 35 recorded sessions (30 Nov–4 Dec) 4× found 24% fewer stacks and the same trades.
+              stack. This location&apos;s own ratio: the others keep theirs. A preset saved before this follows the
+              continuation&apos;s ratio until you pick one here. Chart only: the AR auto trader always uses 3×. On the 35
+              recorded sessions (30 Nov–4 Dec) 4× found 24% fewer stacks and the same trades.
             </div>
           </>
         )}
@@ -1254,7 +1260,7 @@ export function ArStrategyFields({
             </div>
           </div>
         )}
-        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'requireStack', 'stackRatio'], <>
+        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'requireStack', 'fibFillRatio'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Range (where the Fib is drawn)
           <select
@@ -1319,13 +1325,13 @@ export function ArStrategyFields({
           checked={v.sessionLegs}
           onChange={(on) => set({ sessionLegs: on })}
         />
-        {zoneFilters('requireOutsideValue', 'requireStack', 'Zone must sit outside the value area')}
+        {zoneFilters('requireOutsideValue', 'requireStack', 'Zone must sit outside the value area', 'fibFillRatio')}
         </>, {
           on: v.fibZones,
           onChange: (on) => set({ fibZones: on }),
           offNote: 'Off: Fib zones are not traded. The week range and swings are still followed, so the week range still sets the trend.',
         })}
-        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaRequireOutside', 'gammaRequireStack', 'stackRatio'], <>
+        {sub('Gamma levels', ['gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaRequireOutside', 'gammaRequireStack', 'gammaFillRatio'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Gamma read from
           <select
@@ -1378,13 +1384,13 @@ export function ArStrategyFields({
           target the next major level. The band, the snapshot age and which levels count in which regime are ours.
           Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
         </div>
-        {zoneFilters('gammaRequireOutside', 'gammaRequireStack', 'Zone must sit outside the previous session’s value area')}
+        {zoneFilters('gammaRequireOutside', 'gammaRequireStack', 'Zone must sit outside the previous session’s value area', 'gammaFillRatio')}
         </>, {
           on: v.gammaLocations,
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionProfile', 'sessionLvn', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
+        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionProfile', 'sessionLvn', 'sessionRequireOutside', 'sessionRequireStack', 'sessionFillRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
@@ -1407,13 +1413,13 @@ export function ArStrategyFields({
           checked={v.sessionLvn === true}
           onChange={(on) => set({ sessionLvn: on })}
         />
-        {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area')}
+        {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area', 'sessionFillRatio')}
         </>, {
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),
           offNote: "Off (default): the previous session's high, low and value area (PDH / PDL, VAH / POC / VAL) are not locations.",
         })}
-        {sub('Value migration (test)', ['valueMigration', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'stackRatio'], <>
+        {sub('Value migration (test)', ['valueMigration', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueMigrationFillRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           His first look of the day: is value stepping up, stepping down or moving sideways? Read before each session
           from the weekly value areas (the last four weeks and the week in progress) and the last two sessions&apos;.
@@ -1424,7 +1430,7 @@ export function ArStrategyFields({
           the direction, the weeks when the sessions overlap (ours). The read and the 30-day composite profile are
           written on the Location line.
         </div>
-        {zoneFilters('valueMigrationRequireOutside', 'valueMigrationRequireStack', 'Zone must sit outside the 30-day composite’s value area')}
+        {zoneFilters('valueMigrationRequireOutside', 'valueMigrationRequireStack', 'Zone must sit outside the 30-day composite’s value area', 'valueMigrationFillRatio')}
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           These two switches are this location&apos;s own. &quot;Outside value&quot; reads the 30-day composite&apos;s
           value area (ours): the zone is the edge of the previous session&apos;s value area, so it always touches that one.
@@ -1434,29 +1440,30 @@ export function ArStrategyFields({
           onChange: (on) => set({ valueMigration: on }),
           offNote: 'Off (default): value migration is not read and adds no location.',
         })}
-        {sub('Stacked value-area highs / lows (test)', ['valueStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'stackRatio'], <>
+        {sub('Stacked value-area highs (test)', ['valueStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'valueStackFillRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          His multi-session ceiling: the value-area highs of the last three sessions cluster around the same price
-          (&quot;we created a ceiling here over multiple sessions&quot;). The location is the box around those highs, as
-          he draws it. Once a candle closes above the box, the retest of it is a long location: price comes back into
-          the box and the footprint must show sellers failing to reclaim prior value. A candle closing below the box
-          (accepted back into prior value) cancels it. The target is the monthly ceiling: the high of the last 30
-          days&apos; sessions (our reading), else the next previous-session level. Three clustered value-area lows are
-          a floor, short below it (our mirror: he shows only the ceiling).
+          His multi-session ceiling: the value-area highs of three sessions cluster around the same price (&quot;we
+          created a ceiling here over multiple sessions&quot;). The location is the box from the lowest to the highest
+          of those highs, as he draws it. It is a long location once a candle closes at or above the box&apos;s bottom:
+          price has come up to the ceiling or broken through it (his two trades: a retest after an overnight breakout,
+          and an open right at the level). Price in the box is the touch; the footprint must show sellers failing to
+          push back below it. A candle closing below the box (back into prior value) cancels it. The target is the
+          monthly ceiling: the high of the last 30 days&apos; sessions (our reading), else the next previous-session
+          level. Long only: he shows no floor or short.
         </div>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          Ours: NSE has no overnight session, so his three profiles are the last three regular sessions. The highs
-          cluster when they lie within a quarter of those sessions&apos; average value-area height (his box is about an
-          eighth to a fifth of one). A very thin box is widened to a previous-session level&apos;s band. The read is
-          written on the Location line every day, cluster or not.
+          Ours: NSE has no overnight session, so his three profiles are three regular sessions: the last three, or,
+          when the previous session moved up into the ceiling (closed at or above the box, his overnight session), the
+          three before it. The highs cluster when they lie within a quarter of those sessions&apos; average value-area
+          height (his box is about a ninth to a fifth of one). The read is written on the Location line every day.
         </div>
-        {zoneFilters('valueStackRequireOutside', 'valueStackRequireStack', 'Zone must sit outside the 30-day composite’s value area')}
+        {zoneFilters('valueStackRequireOutside', 'valueStackRequireStack', 'Zone must sit outside the 30-day composite’s value area', 'valueStackFillRatio')}
         </>, {
           on: v.valueStack === true,
           onChange: (on) => set({ valueStack: on }),
           offNote: 'Off (default): stacked value-area highs and lows are not read and add no location.',
         })}
-        {sub('First-hour range (test)', ['ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'stackRatio'], <>
+        {sub('First-hour range (test)', ['ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'ibFillRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           The first hour&apos;s high, low and middle (&quot;initial balance&quot;), from the levels-trading video. Failed
           auction: price breaks outside the range, the footprint shows it failing and a candle closes back inside; trade
@@ -1477,7 +1484,7 @@ export function ArStrategyFields({
           checked={v.ibVwap}
           onChange={(on) => set({ ibVwap: on })}
         />
-        {zoneFilters(null, 'ibRequireStack', '')}
+        {zoneFilters(null, 'ibRequireStack', '', 'ibFillRatio')}
         </>, {
           on: !!v.ibLevels,
           onChange: (on) => set({ ibLevels: on }),
@@ -1654,8 +1661,9 @@ export function ArStrategyFields({
             </label>
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               A row is imbalanced when one side is at least this × the other on the diagonal; 3 such rows in a row are a
-              stack. One ratio serves the stack-zone fill and the continuation stacks. Chart only: the AR auto trader
-              always uses 3×. On the 35 recorded sessions (30 Nov–4 Dec) 4× found 24% fewer stacks and the same trades.
+              stack. This is the continuation&apos;s ratio, and what a location follows until it has its own (under each
+              location). Chart only: the AR auto trader always uses 3×. On the 35 recorded sessions (30 Nov–4 Dec) 4×
+              found 24% fewer stacks and the same trades.
             </div>
           </>)}
       </Group>

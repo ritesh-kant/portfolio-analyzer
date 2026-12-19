@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
 
@@ -1756,4 +1756,39 @@ test('ibRead: the first hour next to the usual is words on the environment line 
   // fewer than 5 earlier sessions: nothing is said
   assert.doesNotMatch(on.reads[35].checks.environment.text, /first hour/);
   assert.deepEqual(on.trades, off.trades);
+});
+
+test('stacked-imbalance ratio per location: 0 follows stackRatio, an own ratio reads only its own location', () => {
+  const d = arStrategyDefaults(TZ);
+  for (const k of ['fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio']) assert.equal(d[k], 0, k);
+  const legs = [{ noun: 'swing' }, { noun: 'gamma level' }, { noun: 'session level' }, { noun: 'session level', vm: true }, { noun: 'session level', vs: true }, { noun: 'ib level' }];
+  // an old preset (only stackRatio) gives every location that ratio, 3 and a non-default 4
+  assert.deepEqual(legs.map((l) => fillRatioOf({ ...d, stackRatio: 4 }, l)), [4, 4, 4, 4, 4, 4]);
+  assert.deepEqual(legs.map((l) => fillRatioOf(d, l)), [3, 3, 3, 3, 3, 3]);
+  // an own ratio changes that location only
+  assert.deepEqual(legs.map((l) => fillRatioOf({ ...d, gammaFillRatio: 4, valueStackFillRatio: 4 }, l)), [3, 4, 3, 3, 4, 3]);
+});
+
+test('stacked-imbalance ratio per location: an old preset trades the same with or without the per-ratio zones', () => {
+  const bars = segments(50, UP);
+  const base = run(bars, { entry: 'close' }).trades[0];
+  const zone = (index) => ({ index, side: 'buy', lo: base.entry - 1, hi: base.entry + 1, rows: 3, usedAt: null, estimated: false });
+  const covered = bars.map(() => true);
+  const at4 = { zones: [zone(base.confirmIndex)], covered };
+  const at3 = { zones: [], covered };
+  const go = (opts, cfg) => runAr(bars, { timeZone: TZ, chartSecs: H, ...opts, cfg: { ...ALL_DAY, entry: 'close', requireStack: true, ...cfg } });
+  const stacksFor = (r) => (r === 4 ? at4 : at3);
+  // old preset: only stackRatio, as a caller built `stacks` for it before the change
+  for (const [ratio, set] of [[3, at3], [4, at4]]) {
+    const before = go({ stacks: set }, { stackRatio: ratio });
+    const after = go({ stacks: set, stacksFor }, { stackRatio: ratio });
+    assert.deepEqual(after.trades, before.trades, `stackRatio ${ratio}`);
+    assert.deepEqual(after.skips, before.skips, `stackRatio ${ratio}`);
+  }
+  assert.equal(go({ stacks: at4, stacksFor }, { stackRatio: 4 }).trades.length, 1);
+  assert.equal(go({ stacks: at3, stacksFor }, { stackRatio: 3 }).trades.length, 0);
+  // the Fib zone's own 4× reads the 4× zones while the continuation ratio stays 3
+  assert.equal(go({ stacks: at3, stacksFor }, { stackRatio: 3, fibFillRatio: 4 }).trades.length, 1);
+  // another location's ratio does not touch a Fib zone's fill
+  assert.equal(go({ stacks: at3, stacksFor }, { stackRatio: 3, gammaFillRatio: 4, sessionFillRatio: 4, ibFillRatio: 4 }).trades.length, 0);
 });

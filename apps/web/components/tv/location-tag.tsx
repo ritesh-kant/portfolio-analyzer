@@ -7,7 +7,7 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   session: { text: 'Prev day', name: 'Previous-session level', color: '#7ea4ff' },
   ib: { text: 'IB', name: 'First-hour range (initial balance)', color: '#4db6ac' },
   value: { text: 'Value mig.', name: 'Value migration (edge of prior value)', color: '#f48fb1' },
-  stack: { text: 'Stacked VA', name: 'Stacked value-area highs / lows (multi-session ceiling or floor)', color: '#ce93d8' },
+  stack: { text: 'Stacked VA', name: 'Stacked value-area highs (multi-session ceiling)', color: '#ce93d8' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {

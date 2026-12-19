@@ -222,6 +222,7 @@ export function prepareRun(
     avr,
     formingLast,
     stacks: stacksFor(cfg.stackRatio ?? stackRatio),
+    stacksFor,
     footprints: covered.some(Boolean) ? footprints : undefined,
     volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
     gamma: data.gamma?.length ? data.gamma : undefined,

@@ -201,7 +201,7 @@ export function VpSettingsDialog({
                   <Check label="High / low (PDH / PDL)" checked={vp.priorHighLow === true} onChange={(priorHighLow) => set({ priorHighLow })} />
                   <Check label="Low-volume nodes (LVN)" checked={vp.priorLvn === true} onChange={(priorLvn) => set({ priorLvn })} />
                   <Check label="High-volume nodes (HVN) besides the POC" checked={vp.priorHvn === true} onChange={(priorHvn) => set({ priorHvn })} />
-                  <Check label="Stacked value-area highs / lows (last 3 sessions' ceiling or floor)" checked={vp.priorStack === true} onChange={(priorStack) => set({ priorStack })} />
+                  <Check label="Stacked value-area highs (3 sessions' ceiling, as a box)" checked={vp.priorStack === true} onChange={(priorStack) => set({ priorStack })} />
                 </>
               ) : null}
               <H>Background</H>
