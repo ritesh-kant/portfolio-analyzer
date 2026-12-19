@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, migrationBias, migrationNote, runArStrategy, valueMigrationAt, vaStep } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, migrationBias, migrationNote, runArStrategy, valueBiasOf, valueMigrationAt, vaStep } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, traderPart } from './ar-shared.ts';
 
 // `valueMigration` (eFWFD_fpW1Q 10:02–13:16): weekly + session value areas stepping up / down / overlapping; the edge
@@ -189,4 +189,126 @@ test('each value location has its own stacked-imbalance and outside-value switch
   }
   // none of them is the previous-session levels' switch
   assert.notEqual(keys.includes('sessionRequireStack'), true);
+});
+
+// `…ValueBias`: the same read as a bias, set per location (his use: "value migration in higher time frame bias",
+// eFWFD_fpW1Q 22:59). Off by default; 'tag' marks trades with / against value; 'block' refuses the against ones.
+const BIAS_KEYS = ['fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias'];
+
+test('each location has its own value bias: off by default, chart-only, a preset without the keys resolves to off', () => {
+  for (const k of BIAS_KEYS) {
+    assert.equal(AR_STRATEGY_DEFAULTS[k], 'off', k);
+    assert.equal(arStrategyDefaults('America/New_York')[k], 'off', k);
+    assert.ok(CHART_ONLY_KEYS.includes(k), k);
+    assert.equal(k in traderPart({ [k]: 'block' }), false, k);
+  }
+  const saved = Object.fromEntries(Object.entries(arStrategyDefaults(TZ)).filter(([k]) => !BIAS_KEYS.includes(k)));
+  for (const k of BIAS_KEYS) assert.equal({ ...arStrategyDefaults(TZ), ...saved }[k], 'off');
+});
+
+test('valueBiasOf: each location reads its own setting; the value-migration location has none', () => {
+  const d = arStrategyDefaults(TZ);
+  const legs = [{ noun: 'swing' }, { noun: 'gamma level' }, { noun: 'session level' }, { noun: 'session level', vs: true }, { noun: 'ib level' }, { noun: 'session level', vm: true }];
+  assert.deepEqual(legs.map((l) => valueBiasOf(d, l)), ['off', 'off', 'off', 'off', 'off', 'off']);
+  const cfg = { ...d, fibValueBias: 'block', gammaValueBias: 'tag', sessionValueBias: 'block', valueStackValueBias: 'tag', ibValueBias: 'block' };
+  assert.deepEqual(legs.map((l) => valueBiasOf(cfg, l)), ['block', 'tag', 'block', 'tag', 'block', 'off']);
+  // a stray value (an old or hand-edited preset) is off
+  assert.equal(valueBiasOf({ ...d, fibValueBias: 'gate' }, legs[0]), 'off');
+});
+
+/** The hourly rally scenario of ar-strategy.test.mjs, after `hist` earlier daily value areas ([low, high] each). */
+function biasScenario(hist) {
+  const H = 3600;
+  const T0 = Date.parse('2026-11-02T00:00:00-05:00') / 1000;
+  const bars = [];
+  hist.forEach(([lo, hi], d) => {
+    const day = T0 - (hist.length - d + 2) * 86400;
+    for (let k = 0; k < 6; k++) bars.push({ time: day + k * H, open: lo + (hi - lo) * (k % 2), high: hi, low: lo, close: lo + (hi - lo) / 2, volume: 100 });
+  });
+  let px = 80;
+  let t = T0 - 30 * H;
+  for (const [to, n] of [[110, 15], [50, 15], [120, 10], [80, 10], [200, 10], [110, 10], [205, 5]]) {
+    const step = (to - px) / n;
+    for (let s = 0; s < n; s++) {
+      const a = px;
+      const b = px + step;
+      bars.push({ time: t, open: a, high: Math.max(a, b), low: Math.min(a, b), close: b, volume: 100 });
+      px = b;
+      t += H;
+    }
+  }
+  const footprints = bars.map((b) => {
+    const d = (b.close >= b.open ? 1 : -1) * 40;
+    return { poc: 0, levels: [{ price: b.close, bid: (100 - d) / 2, ask: (100 + d) / 2 }], delta: d, total: 100, step: 1, source: 'ticks' };
+  });
+  const base = { windowStart: 0, windowEnd: 1440, flatAt: 99999, envRule: 'efficiency', envWindow: 6, envWindow4h: 3, sideways: 'warn', range: 'swing', entry: 'close' };
+  return (cfg) => runArStrategy(bars, { timeZone: 'America/New_York', chartSecs: H, footprints, cfg: { ...base, ...cfg } });
+}
+const rising = Array.from({ length: 11 }, (_, d) => [100 + d * 20, 110 + d * 20]);
+const falling = Array.from({ length: 11 }, (_, d) => [400 - d * 20, 410 - d * 20]);
+const noBias = (trades) => trades.map(({ valueBias: _v, ...t }) => t);
+
+test('value bias: value up tags a long "with value"; nothing is refused in either mode', () => {
+  const run = biasScenario(rising);
+  const off = run({});
+  assert.ok(off.trades.length >= 1 && off.trades.every((t) => t.dir === 'long'), 'the scenario trades long');
+  assert.ok(off.trades.every((t) => t.valueBias === undefined));
+  for (const mode of ['tag', 'block']) {
+    const r = run({ fibValueBias: mode });
+    assert.deepEqual(noBias(r.trades), noBias(off.trades), mode);
+    assert.ok(r.trades.every((t) => t.valueBias === 'with'), mode);
+    assert.deepEqual(r.skips, off.skips, mode);
+  }
+});
+
+test('value bias: value down — tag keeps the long and marks it against; block refuses it, saying why', () => {
+  const run = biasScenario(falling);
+  const off = run({});
+  assert.ok(off.trades.length >= 1 && off.trades.every((t) => t.dir === 'long'));
+  const tag = run({ fibValueBias: 'tag' });
+  assert.deepEqual(noBias(tag.trades), noBias(off.trades));
+  assert.ok(tag.trades.every((t) => t.valueBias === 'against'));
+  assert.deepEqual(tag.skips, off.skips);
+  const block = run({ fibValueBias: 'block' });
+  // another location's setting does not touch a Fib zone's trade
+  assert.deepEqual(run({ gammaValueBias: 'block', sessionValueBias: 'block', valueStackValueBias: 'block', ibValueBias: 'block' }).trades, off.trades);
+  assert.equal(block.trades.length, 0);
+  const why = block.skips.filter((s) => /^against value migration \(value is stepping down\): no long/.test(s.reason));
+  assert.ok(why.length >= 1);
+  assert.ok(why.every((s) => s.step === 'environment' && s.dir === 'long'));
+  // the funnel says so: the confirmed location ended on the value bias
+  assert.ok((block.ends ?? []).some((e) => e.why === 'value' && e.flipped), 'an end with why value');
+});
+
+test('value bias: no read (too few earlier sessions) or sideways value changes nothing', () => {
+  const flat = Array.from({ length: 11 }, (_, d) => [100 + (d % 2) * 3, 112 + (d % 2) * 3]);
+  for (const hist of [[], flat]) {
+    const run = biasScenario(hist);
+    const off = run({});
+    for (const mode of ['tag', 'block']) {
+      const r = run({ fibValueBias: mode });
+      assert.deepEqual(r.trades, off.trades, `${hist.length} sessions, ${mode}`);
+      assert.deepEqual(r.skips, off.skips);
+    }
+  }
+});
+
+test('value bias: a config without the keys gives the same trades, skips and reads as "off"', () => {
+  for (const hist of [rising, falling]) {
+    const run = biasScenario(hist);
+    const without = run({});
+    const off = run(Object.fromEntries(BIAS_KEYS.map((k) => [k, 'off'])));
+    assert.ok(without.trades.length >= 1);
+    assert.deepEqual(off.trades, without.trades);
+    assert.deepEqual(off.skips, without.skips);
+    assert.deepEqual(off.reads, without.reads);
+  }
+});
+
+test('the value bias never blocks the valueMigration location: it has no setting of its own', () => {
+  const run = biasScenario(falling);
+  // value is stepping down: the location is a SHORT at pVAL, with the read; the bias blocks only the long Fib trade
+  const both = run({ valueMigration: true, ...Object.fromEntries(BIAS_KEYS.map((k) => [k, 'block'])) });
+  assert.ok(both.trades.every((t) => t.valueBias !== 'against'));
+  assert.ok(both.trades.every((t) => t.dir === 'short' || t.source === 'value'));
 });

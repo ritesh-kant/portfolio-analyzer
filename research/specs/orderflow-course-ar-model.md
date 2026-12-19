@@ -917,13 +917,26 @@ sessions or weeks, and there was no 30-day composite in the strategy.
   "consolidating sideways"; three sessions cluster their VAHs into a ceiling.
 - 12:44–13:07: to keep searching higher, price should "hold above prior value"; accepting below it and building value
   there means consolidation or lower.
+- 14:51–15:05: "when you combine premium and discount with volume profile levels and watching how value is migrating
+  session to session, day over day, week over week, now we can start stacking levels on top of each other" (with the
+  GEX levels). 17:04: he checks "how value's been migrating", the gamma profile and premium / discount, "how these
+  levels stack together and create confluence". 22:59: "understand value migration in higher time frame bias, looking
+  at gamma, looking at premium and discount".
 - He judges by value areas (VAH/VAL), not the POC. He gives no rule for combining weeks and sessions, and does not
-  say he refuses trades against it: it is his first read of the day.
+  say he refuses trades against it. **So in the video value migration is a higher-time-frame bias and one of the levels
+  stacked for confluence. It is never a location of its own.** The location he describes (12:44–13:07, 6:02–6:18) is the
+  retest of a cluster of VAHs after a breakout, which is the stacked value-area location.
+
+**Review against the video (2026-12-19):** the read (weekly + session value areas, overlap by any shared price, the
+30-day composite as context) follows him. Making value up → pVAH a long location and value down → pVAL a short one is
+**ours**: the operator asked for it under Location, but he uses value migration as a bias and as confluence, not as a
+location. The closer builds are the stacked value-area location, and using the read as a bias or a confluence tag on
+the other locations.
 
 **What was built** (`valueMigration: boolean`, a Location source, `valueMigrationAt` in `lib/tv/ar-strategy.ts`).
 First built the same day as an Environment bias with 'warn' / 'gate' modes; the operator moved it to Location (where
 he puts it: "that's how the location is determined using volume", 13:16; condensed course 19:30–24:05) and the bias
-modes were removed.
+modes were removed. The bias was then rebuilt, separately from the location, as `valueBias` (next section).
 - Read once per session from finished sessions only (no look-ahead). 70 % value area, `valueRows` rows, from 1-minute
   candles when they cover the range.
 - **Overlapping = the two value areas share any price** (`VM_OVERLAP` 0, from his frame); a step up or down is a value
@@ -1054,10 +1067,75 @@ ticks, charges included), off vs on, corrected version:
 | Off | 48 | 11 | −32,026 | −563 |
 | On | 48 | 11 | −32,026 | −563 |
 
-- The same 48 trades, trade for trade; no stacked box became the active location in any session. (The first version
-  reached a box twice, one of them a floor short, now removed.)
-- **No trades: no evidence either way. Not adopted.** Three weeks of data cannot judge a pattern he describes as
-  forming over days to weeks.
+- The same 48 trades, trade for trade. A per-session check (2026-12-19) found a stacked ceiling in 6 of the 155
+  sessions (SBIN 11 and 14 Dec, BANKNIFTY 14 and 15 Dec, AXISBANK and ICICIBANK 16 Dec); the other 149 had value-area
+  highs spread 0.3–5× a value-area height apart (median 1.6×). Price reached the box in 3 (SBIN 11 Dec, BANKNIFTY
+  14 Dec, BANKNIFTY 15 Dec twice) and each time the next 5-minute candle closed below it, which cancels the long
+  before any confirmation; SBIN 11 Dec and BANKNIFTY 14 Dec were also 4h sideways. So no trade is the rule working.
+- **With estimated footprints on stocks (2026-12-19, Upstox 1-minute cache, 80 most-traded of the 235 symbols,
+  Jan–23 Sep 2026, 5-minute candles, footprint = `estimates`, no costs):** the box was reached on 101 symbol-days in 40
+  symbols and it took **23 trades** (18 symbol-days), all long. 6 winners (4 closed by the trailing stop, best +2.7R
+  LEMONTREE 7 Jul 14:30, +1.1R TATACHEM 21 Apr 10:25), 4 breakeven, 13 stopped out; mean −0.31R, median −1.0R, mean
+  gross −0.05 % per trade (before costs). Boxes are very thin (1–2 points, often 0.1 % of price), so stops are 0.03–0.7 %
+  away and costs would dominate. One cleaner example per shape: `TATACHEM` 21 Apr 2026, box 709.69–711.07 (VAHs 709.69 ·
+  711.07 · 710.75), long 710.63 stop 709.02, trailed out +1.1R. Estimates are a test switch, not the base rule (it
+  confirms from recorded ticks only). Not adopted: negative on this sample.
+- **Funnel fix (2026-12-19):** the Compare funnel used to miss a location that price reached and then closed through
+  (never confirmed, never timed out), for every source. Such a location now ends as "reached, not confirmed"
+  (`ArSetupEnd`, `flipped: false`), only when it was not traded. Re-run on the 155 sessions: trades unchanged (48 vs 48);
+  stacked value now shows 3 reached, 0 confirmed.
+
+### Value migration as a bias, per location — `…ValueBias` (built 2026-12-19, off by default, not adopted)
+
+How he uses it in the video: "understand value migration in higher time frame bias" (`eFWFD_fpW1Q` 22:59), one read among
+the levels he stacks for confluence (14:51–15:05, 17:04). So this is the closest build to him; the location above is the
+operator's choice and stays, independent of it.
+
+- One setting per location, as the fill filters are: `fibValueBias`, `gammaValueBias`, `sessionValueBias`,
+  `valueStackValueBias`, `ibValueBias`, each `'off' | 'tag' | 'block'`, default `'off'`, chart-only (`CHART_ONLY_KEYS`).
+  A preset or the trader's control doc without the keys resolves to `'off'`. Dialog: "Trades against value migration"
+  in each location's own section, beside its fill filters (`valueBiasOf` picks the leg's). First built the same day as
+  one `valueBias` for every location; the operator asked for one per location, and the single key was removed before
+  it was committed. The value-migration location has none: it only ever points with the read.
+- The read is the one the location uses (`migrationAt`, weekly + session value areas, up / down / sideways), taken at the
+  session start from finished sessions only. No read (fewer than two full sessions) or sideways value = nothing happens.
+- A trade is **with value** (long while value steps up, short while it steps down) or **against value**. Direction
+  only: it does not look at the 4h trend (`gammaCounter` and the orange "Counter" tag keep that job).
+- **'tag':** nothing changes; `ArTrade.valueBias` is `'with'` / `'against'` and the trade list, the funnel's traded
+  rows and its popup show "↗ With value" (green) or "↘ Against value" (red) beside the location tag.
+- **'block':** an against-value trade is refused after the footprint confirms it: skip step `environment`, reason
+  "against value migration (value is stepping up|down): no long|short", funnel key `'value'` ("against value migration").
+  **Blocking is ours**: he gives no rule for refusing trades by it.
+- **Review against the video (2026-12-19, transcript re-read):** matches him: the read is made before the session ("an
+  important area that we map out in the morning", 13:07) from weekly and session value areas, and it is a higher-time-
+  frame bias (22:59). Ours: one setting per location (his read is one for his whole map), and 'block' (he never says he
+  refuses trades by it; "reacting to what we're seeing, not necessarily predicting", 17:36), so 'tag' is the closer mode.
+  **Not built, and differs from him:** his read is conditional during the day (12:44–13:07): after the break higher, value
+  should "hold above prior value"; if price "accepts below prior value and we build value down here … we may consolidate
+  or we may even move lower". Here the read is fixed at the session's start and never flips during the session.
+- Tests (`lib/tv/ar-value-migration.test.mjs`): default off and chart-only, each location reads its own setting
+  (another location's leaves a Fib trade alone); value up tags with and refuses nothing; value
+  down tags against (tag keeps the trade) and refuses it in block with the reason and the funnel key; no read / sideways
+  change nothing; a config without the key equals `'off'` (trades, skips, reads).
+
+**Replay** (2026-12-19, every recorded `live` session, 155 session × future, live control settings, 1 lot,
+`tradeMoney` charges; same code, only the setting changes):
+
+| Variant | Trades | Winners | Net ₹ | Median net ₹ | Net ₹ drop top 1 | vs off |
+| --- | --- | --- | --- | --- | --- | --- |
+| off | 22 | 5 | −12,730 | −514 | −15,755 | — |
+| tag | 22 | 5 | −12,730 | −514 | −15,755 | identical trades |
+| block | 18 | 4 | −8,338 | −439 | −11,363 | 4 refused: net −4,392 (3 losers, 1 winner) |
+| location only (`valueMigration`) | 25 | 7 | −10,018 | −440 | −13,324 | 3 added: net +2,712 |
+
+The four refused trades: BANKNIFTY long 3 Dec (+₹774), TCS long 17 Dec (−₹2,497), BHARTIARTL short 18 Dec (−₹589),
+AXISBANK long 18 Dec (−₹2,080). It is the same four the first, Environment-bias version refused, so the read did not
+change. Four trades are far too few to call an edge, and the live rule still loses ₹/trade either way; **not adopted**.
+Not replayed: the location and the bias together, and any variant on the trader (the setting is chart-only).
+Re-run after the split into per-location settings (all five 'tag' / all five 'block'): identical to the table above.
+By location, from the 'tag' run (the live settings trade Fib zones and gamma levels only): Fib with value 6 trades
++₹42, Fib against 4 trades −₹4,392 (all four refused trades), Fib on sideways value 11 trades −₹5,742, gamma with
+value 1 trade −₹2,639. So only `fibValueBias` changed anything here.
 
 ## Whole-model calculation audit (2026-12-09)
 

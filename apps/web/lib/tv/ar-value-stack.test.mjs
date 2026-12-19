@@ -199,3 +199,12 @@ test('a config without valueStack gives the same trades, skips and reads as one 
   assert.deepEqual(off.skips, without.skips);
   assert.deepEqual(off.reads, without.reads);
 });
+
+test('funnel: a stacked box that price reached and then closed through is an end (reached, not confirmed)', () => {
+  const day = [...Array(8).fill(125), 118, 111, ...Array(5).fill(108), ...Array(10).fill(90)];
+  const { bars, starts } = sessions([...base, day]);
+  const r = runArStrategy(bars, { timeZone: TZ, chartSecs: 900, cfg: { fibZones: false, gammaLocations: false, valueStack: true } });
+  const ends = (r.ends ?? []).filter((e) => e.source === 'stack' && e.index >= starts[5]);
+  assert.ok(ends.length >= 1 && ends.every((e) => !e.flipped && e.dir === 'long' && /stacked VAH/.test(e.where)), JSON.stringify(ends));
+  assert.equal(new Set(ends.map((e) => e.where)).size, 1);
+});

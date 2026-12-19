@@ -244,16 +244,18 @@ test('a confirmation outside the time window is skipped with the reason', () => 
 });
 
 test('funnel: a setup ends as a trade, or as an end that says whether the footprint had confirmed it', () => {
-  // taken: no end recorded
+  // taken: no end recorded for the traded location (another zone price reached and closed through is an end of its own)
   const taken = run(segments(50, UP), { entry: 'close' });
   assert.equal(taken.trades.length, 1);
   assert.equal(taken.trades[0].source, 'fib');
-  assert.equal((taken.ends ?? []).length, 0);
+  assert.ok((taken.ends ?? []).every((e) => !e.flipped && e.where !== taken.trades[0].location), JSON.stringify(taken.ends));
   // confirmed, then refused (window, reward ÷ risk): flipped
   for (const [cfg, why] of [[{ windowStart: 0, windowEnd: 1 }, 'time'], [{ minRR: 50 }, 'reward']]) {
     const r = run(segments(50, UP), { entry: 'close', ...cfg });
     assert.equal(r.trades.length, 0);
-    assert.ok(r.ends.length >= 1 && r.ends.every((e) => e.flipped && e.source === 'fib' && e.why === why && e.where), JSON.stringify(r.ends));
+    // (zones price reached and closed through, never confirmed, are ends too: not flipped, so left out here)
+    const flipped = r.ends.filter((e) => e.flipped);
+    assert.ok(flipped.length >= 1 && flipped.every((e) => e.source === 'fib' && e.why === why && e.where), JSON.stringify(r.ends));
   }
   // refused by the environment: the kind says which part (a 4h that points the other way is the trend)
   const down = run(segments(50, UP), { entry: 'close', envRule: 'efficiency', trendRule: 'bull' });

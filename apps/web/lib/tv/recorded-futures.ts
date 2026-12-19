@@ -33,6 +33,8 @@ export interface RecordedTrade {
   location?: string;
   /** Taken against the 4h trend: the trend and why it was allowed (`ArTrade.against`). */
   against?: string;
+  /** With / against the day's value-migration read (`ArTrade.valueBias`). */
+  valueBias?: 'with' | 'against';
 }
 
 /** Per location technique: locations (a level or zone and its side, once per session) price reached, and how many the footprint confirmed at least once (traded ones count in both). */
@@ -52,6 +54,8 @@ export interface FunnelLocation {
   net?: number;
   /** Traded against the 4h trend: the trend and why it was allowed (`ArTrade.against`). */
   against?: string;
+  /** Traded with / against the day's value-migration read (`ArTrade.valueBias`, `valueBias` on). */
+  valueBias?: 'with' | 'against';
   /** The checklist's words for the refusal. */
   note?: string;
 }

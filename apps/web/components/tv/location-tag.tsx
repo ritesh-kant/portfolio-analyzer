@@ -42,6 +42,24 @@ export function CounterTag({ against }: { against?: string }) {
   );
 }
 
+/**
+ * A pill for the value-migration bias (`valueBias`): "with value" or "against value", from the day's read. Nothing when
+ * the setting is off or value was sideways.
+ */
+export function ValueBiasTag({ bias }: { bias?: 'with' | 'against' }) {
+  if (!bias) return null;
+  const color = bias === 'with' ? '#66bb6a' : '#ef5350';
+  return (
+    <span
+      title={bias === 'with' ? 'With the value-migration read of the day' : 'Against the value-migration read of the day'}
+      className="ml-1 inline-block whitespace-nowrap rounded-full border px-1.5 text-[10px] leading-4 align-middle"
+      style={{ color, borderColor: `${color}55`, backgroundColor: `${color}1a` }}
+    >
+      {bias === 'with' ? '↗ With value' : '↘ Against value'}
+    </span>
+  );
+}
+
 /** How many of these trades each technique found, as a row of pills (only the techniques that found any). */
 export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Record<LocationSource, number>> {
   const counts: Partial<Record<LocationSource, number>> = {};

@@ -33,7 +33,7 @@ import {
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
-import { CounterTag, LocationTag } from './location-tag';
+import { CounterTag, LocationTag, ValueBiasTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
 import { type RecordedFutures, RecordedFuturesBacktest, type RecordedKind, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -195,6 +195,11 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   ibRequireStack: 'First-hour range: fill in a stacked-imbalance zone',
   sessionProfile: 'Previous-session value area from',
   sessionLvn: 'Previous-session low-volume nodes (LVN) as locations',
+  fibValueBias: 'Fib zone: trades against value migration',
+  gammaValueBias: 'Gamma: trades against value migration',
+  sessionValueBias: 'Previous-session: trades against value migration',
+  valueStackValueBias: 'Stacked value-area highs: trades against value migration',
+  ibValueBias: 'First-hour range: trades against value migration',
   valueMigration: 'Value migration: the edge of prior value as a location',
   valueStack: 'Stacked value-area highs as a location',
   valueRows: 'Value-area rows',
@@ -840,7 +845,7 @@ function TradesTable({
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
-            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /></td>
+            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /></td>
             <td className={td}>{OUT[t.outcome]}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}

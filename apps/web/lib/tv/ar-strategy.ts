@@ -449,16 +449,19 @@ export interface ArStrategyCfg {
    */
   sessionLevels: 'off' | 'on';
   /**
-   * Value migration as a location (2026-12-19, `eFWFD_fpW1Q` 10:02–13:16: "the first thing that we're looking at is
-   * where is value and how is it moving … value up structure, value down structure, value moving sideways", ending
-   * "that's how the location is determined using volume"; condensed course 19:30–24:05 lists it among the levels that
-   * refine the location). Read before each session from finished sessions only (`valueMigrationAt`): the weekly value
-   * areas (his four boxed weeks plus the week in progress) and the last two full sessions' value areas, each pair
-   * stepping up, stepping down or overlapping (sideways: any shared price, as in his frame at 11:37).
-   * True: when value is stepping up, the top of the previous session's value area (pVAH) is a long location while
-   * price is above it ("hold above prior value … sellers fail to reclaim back into prior value", 12:44–13:07); when it
-   * is stepping down, the bottom (pVAL) is a short location while price is below it. Sideways value adds no location.
-   * The zone, cancel rule and target are those of a previous-session level (`sessionLevels`, band and target OURS),
+   * Value migration (2026-12-19, `eFWFD_fpW1Q` 10:02–13:16: "the first thing that we're looking at is where is value
+   * and how is it moving … value up structure, value down structure, value moving sideways"). THE READ is his:
+   * read before each session from finished sessions only (`valueMigrationAt`): the weekly value areas (his four boxed
+   * weeks plus the week in progress) and the last two full sessions' value areas, each pair stepping up, stepping down
+   * or overlapping (sideways: any shared price, as in his frame at 11:37), with the 30-day composite as context. In
+   * the video it is a higher-time-frame BIAS (22:59 "understand value migration in higher time frame bias") and one
+   * of the levels he stacks for confluence (14:51–15:05, 17:04); he never makes it a location of its own.
+   * WHAT THIS SWITCH DOES WITH IT IS OURS (the operator's choice, 2026-12-19): when value is stepping up, the top of
+   * the previous session's value area (pVAH) is a long location while price is above it (his "hold above prior
+   * value … sellers fail to reclaim back into prior value", 12:44–13:07, which he says of a breakout above a cluster
+   * of VAHs: `valueStack` is the closer match); when it is stepping down, the bottom (pVAL) is a short location while
+   * price is below it. Sideways value adds no location.
+   * The zone, cancel rule and target are those of a previous-session level (`sessionLevels`, band and target OURS).
    * Its fill filters are its own: `valueMigrationRequireStack`, and `valueMigrationRequireOutside`, which reads the
    * 30-day composite's value area (OURS; the zone always touches the previous session's value area, being its edge).
    * The sessions' step decides the direction, the weeks' step when the sessions overlap, the two disagreeing = none
@@ -468,6 +471,27 @@ export interface ArStrategyCfg {
    * as before.
    */
   valueMigration: boolean;
+  /**
+   * Value migration as a BIAS (2026-12-19), which is how he uses it: "understand value migration in higher time frame
+   * bias" (`eFWFD_fpW1Q` 22:59), one read among the levels he stacks (14:51–15:05, 17:04). The same read as
+   * `valueMigration` (weekly + session value areas, up / down / sideways), set per location, as the fill filters are:
+   * `fibValueBias` (Fib zones), `gammaValueBias`, `sessionValueBias` (previous-session levels), `valueStackValueBias`,
+   * `ibValueBias` (first-hour range). A trade whose direction goes against the read (a long while value steps down, a
+   * short while it steps up) is the "against value" trade.
+   * 'off' (default): not read, so a saved preset (and the trader's control doc, which has no such key) trades exactly as
+   * before. 'tag': trades are unchanged and carry `valueBias` ('with' / 'against'), shown beside the location. 'block':
+   * an against-value trade is refused (`RefusalKey` 'value'). Sideways value tags and blocks nothing. The value-migration
+   * location has none: it only ever points with the read. OURS: one setting per location (his read is one for his whole
+   * map) and blocking (he gives no rule for refusing trades by it: "reacting to what we're seeing, not necessarily
+   * predicting", 17:36). NOT BUILT: his intraday condition (12:44–13:07): after a move up, value searching higher should
+   * "hold above prior value"; accepting below it and building value there means consolidation or lower. Here the read
+   * is fixed for the whole session at its start. Chart only.
+   */
+  fibValueBias: ValueBiasMode;
+  gammaValueBias: ValueBiasMode;
+  sessionValueBias: ValueBiasMode;
+  valueStackValueBias: ValueBiasMode;
+  ibValueBias: ValueBiasMode;
   /**
    * Stacked value-area highs / lows as a location (2026-12-19; `eFWFD_fpW1Q` 5:45–9:53 and 11:54–13:24,
    * `XEQGkLfirgo` 9:36–11:52). His words: "value area high of the regular trading hours … of the extended trading
@@ -688,6 +712,11 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   valueStackRequireOutside: false,
   sessionLvn: false,
   valueMigration: false,
+  fibValueBias: 'off',
+  gammaValueBias: 'off',
+  sessionValueBias: 'off',
+  valueStackValueBias: 'off',
+  ibValueBias: 'off',
   valueStack: false,
   allowWarnings: true,
   requireStack: false,
@@ -888,6 +917,8 @@ export interface ArTrade {
   source?: LocationSource;
   /** Taken against the 4h trend (`gammaCounter`): the trend and why it was allowed, e.g. "4h up · at the HVL". */
   against?: string;
+  /** `…ValueBias` 'tag' / 'block' (its location's): with or against the value-migration read of the day (absent: off, or value sideways). */
+  valueBias?: 'with' | 'against';
 }
 
 /** The four ways the strategy finds a location. */
@@ -950,7 +981,10 @@ export interface ArStrategyResult {
  * way a setup ends.
  */
 /** What stopped a setup the footprint had confirmed. */
-export type RefusalKey = EnvKind | 'location' | 'room' | 'reward' | 'stack' | 'time' | 'order' | 'busy';
+/** A location's value-migration bias (`fibValueBias` …). */
+export type ValueBiasMode = 'off' | 'tag' | 'block';
+
+export type RefusalKey = EnvKind | 'value' | 'location' | 'room' | 'reward' | 'stack' | 'time' | 'order' | 'busy';
 
 export interface ArSetupEnd {
   index: number;
@@ -1102,9 +1136,12 @@ function legValueArea(bars: Bar[], from: number, to: number, rows: number): { va
   return area;
 }
 
+/** The start of a `…ValueBias: 'block'` refusal's reason, which `refusalOf` reads back. */
+const VALUE_BIAS_REFUSAL = 'against value migration';
+
 /** Which check stopped a setup, from the skip it left. */
 const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
-  k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
+  k.step === 'environment' && k.reason.startsWith(VALUE_BIAS_REFUSAL) ? 'value' : k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
 
 /** Which location technique a leg comes from. */
 /**
@@ -1114,6 +1151,12 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
 export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs'>): number {
   const own = leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
   return own > 0 ? own : cfg.stackRatio;
+}
+
+/** The value-migration bias a leg's location uses (`fibValueBias` …); the value-migration location has none. */
+export function valueBiasOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs'>): ValueBiasMode {
+  const m = leg.vs ? cfg.valueStackValueBias : leg.vm ? 'off' : leg.noun === 'gamma level' ? cfg.gammaValueBias : leg.noun === 'session level' ? cfg.sessionValueBias : leg.noun === 'ib level' ? cfg.ibValueBias : cfg.fibValueBias;
+  return m === 'tag' || m === 'block' ? m : 'off';
 }
 
 /** A leg's noun as written in the checklist and on a trade: a `valueMigration` zone says so. */
@@ -1513,6 +1556,8 @@ function runArStrategyOne(
   let pending: {
     /** `ArTrade.against`, carried to the fill. */
     against?: string;
+    /** `ArTrade.valueBias`, carried to the fill. */
+    valueBias?: 'with' | 'against';
     leg: Leg;
     dir: 'long' | 'short';
     limit: number;
@@ -1851,6 +1896,7 @@ function runArStrategyOne(
         } else {
           open = openTrade(pending.leg, pending.touch, pending.dir, fill, pending.stop, pending.target, pending.confirmIndex, i, pending.warnings, flag, pending.rule, pending.flow, pending.gamma);
           if (pending.against) open.against = pending.against;
+          if (pending.valueBias) open.valueBias = pending.valueBias;
           pending = null;
           // the fill candle can still stop out (conservatively, never reach the target on the same candle); a candle that
           // opened past the stop filled the order at its open, already beyond the stop, so it exits there, not at the stop
@@ -1892,7 +1938,13 @@ function runArStrategyOne(
             });
           }
         }
+        const wasDead = l.dead != null;
         stepLeg(l, bars, j);
+        // a touched location that price then closed through (accepted beyond its far edge) was reached and is over:
+        // the funnel counts it (it used to vanish, 2026-12-19: stacked value reached on 3 of 155 recorded sessions, 0 shown)
+        if (!wasDead && l.dead === 'invalidated' && l.touchIndex != null && l.trades === 0) {
+          ends.push({ index: j, dir: l.dir === 'up' ? 'long' : 'short', source: sourceOf(l), where: locName(l), flipped: false });
+        }
       }
       l.seen = Math.max(l.seen, i);
       // a zone touched while another was the location, and not confirmed within the window since: its touch is over
@@ -2288,6 +2340,10 @@ function runArStrategyOne(
         checks.confirmation = { state: 'pass', text: waitText };
         const decision = decide(checks, cfg);
         const dir = long ? 'long' : 'short';
+        // `…ValueBias`: this direction against the day's value-migration read (up / down; sideways says nothing)
+        const vMode = valueBiasOf(cfg, leg);
+        const vRead = vMode !== 'off' ? (migrationAt(sessionStart)?.bias ?? 'balance') : 'balance';
+        const vBias: 'with' | 'against' | null = vRead === 'balance' ? null : (vRead === 'up') === long ? 'with' : 'against';
         const buffer = (a14[i] ?? Math.abs(ext.high - ext.low)) * cfg.stopBuffer;
         // continuation: the stop goes past the stack candle, the entry is the retest's close or the stack's edge
         const cont = read.cont;
@@ -2349,6 +2405,8 @@ function runArStrategyOne(
         const skipsBefore = skips.length;
         if (decision.fail) {
           skips.push({ index: i, price: bars[i]!.close, dir, step: decision.fail.step, reason: decision.fail.text });
+        } else if (vMode === 'block' && vBias === 'against') {
+          skips.push({ index: i, price: bars[i]!.close, dir, step: 'environment', reason: `${VALUE_BIAS_REFUSAL} (value is stepping ${vRead}): no ${dir}` });
         } else if (!Number.isFinite(target)) {
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'path', reason: `no level ${long ? 'above' : 'below'} the entry ${entryPx.toFixed(2)} to target: no trade` });
         } else if (long ? target <= entryPx : target >= entryPx) {
@@ -2370,10 +2428,11 @@ function runArStrategyOne(
           else {
             open = openTrade(leg, touch, dir, b.close, stop, target, i, i, decision.warnings, flag, rule, flow, gamma);
             if (checks.environment.counter) open.against = checks.environment.counter;
+            if (vBias) open.valueBias = vBias;
           }
         } else {
           if (cfg.targetR > 0) target = fixedTarget(dir, entryPx, stop, target);
-          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch, against: checks.environment.counter };
+          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch, against: checks.environment.counter, ...(vBias ? { valueBias: vBias } : {}) };
         }
         // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
         if (skips.length > skipsBefore) ends.push({ index: i, dir, source: sourceOf(leg), where: locName(leg), flipped: true, why: refusalOf(skips[skips.length - 1]!, checks.environment), note: skips[skips.length - 1]!.reason });

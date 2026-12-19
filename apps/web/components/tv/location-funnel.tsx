@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { RefusalKey } from '../../lib/tv/ar-strategy';
 import type { ConfirmedLocation, FunnelRow } from '../../lib/tv/recorded-futures';
 import type { LocationSource } from '../../lib/tv/ar-strategy';
-import { CounterTag, LocationTag } from './location-tag';
+import { CounterTag, LocationTag, ValueBiasTag } from './location-tag';
 
 /** "20" with the share of the stage before it in grey beside it. */
 function Stage({ value, of }: { value: number; of?: number }) {
@@ -19,6 +19,7 @@ function Stage({ value, of }: { value: number; of?: number }) {
 export const REFUSALS: Record<RefusalKey, string> = {
   stack: 'no stacked imbalance at the fill',
   trend: 'against the 4h / 1h trend',
+  value: 'against value migration',
   sideways: '4h sideways',
   choppy: 'choppy day',
   volume: 'low volume',
@@ -35,6 +36,7 @@ export const REFUSALS: Record<RefusalKey, string> = {
 const EXPLAIN: Record<RefusalKey, string> = {
   stack: 'The footprint flipped our way, but the fill candle did not show a stack of three or more imbalanced price rows in our direction, which this variant requires before it enters.',
   trend: 'The 4h (or 1h) trend runs against this direction, and the variant does not trade against the trend.',
+  value: 'Value was stepping the other way (a long while value steps down, a short while it steps up), and the variant blocks trades against value migration.',
   sideways: 'The 4h chart was moving sideways (higher highs and higher lows both missing), and the variant does not trade a sideways market.',
   choppy: 'The day range so far was too small compared with a normal day, so the day was treated as choppy and skipped.',
   volume: 'Volume on the recent candles was too low to trust the footprint.',
@@ -88,6 +90,7 @@ function WhyDialog({ location, when, onClose }: { location: ConfirmedLocation; w
         <div className="mt-2 flex items-center gap-1.5">
           <LocationTag source={location.source} />
           <CounterTag against={location.against} />
+          <ValueBiasTag bias={location.valueBias} />
           <span className="text-[#9598a1]">{where}</span>
         </div>
         <div className="mt-3 rounded border border-[#2a2e39] bg-[#161a25] p-2.5">
@@ -240,6 +243,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                       <div className="flex items-center gap-1 whitespace-nowrap">
                         <LocationTag source={l.source} />
                         <CounterTag against={l.against} />
+                        <ValueBiasTag bias={l.valueBias} />
                         <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level|value migration|stacked value)\s*/, '')}</span>
                       </div>
                     </td>
