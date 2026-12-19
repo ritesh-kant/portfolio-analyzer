@@ -475,16 +475,19 @@ test('structureReads: HH+HL up, LH+LL down, mixed sideways, a close past the las
   const bars = pivotScene(new Array(12).fill(105));
   const up = structureReads(bars, [P(0, 100, 'L'), P(1, 110, 'H'), P(2, 102, 'L'), P(3, 112, 'H')]);
   assert.equal(up[3], null, 'pivot 3 is confirmed only at candle 4');
-  assert.deepEqual(up[5], { dir: 'bull', why: 'higher highs and higher lows' });
+  // each read carries the latest swing high and low (the range a sideways read is inside)
+  assert.deepEqual(up[5], { dir: 'bull', why: 'higher highs and higher lows', high: 112, low: 102 });
   const down = structureReads(bars, [P(0, 112, 'H'), P(1, 102, 'L'), P(2, 110, 'H'), P(3, 100, 'L')]);
   assert.equal(down[5].dir, 'bear');
   const mixed = structureReads(bars, [P(0, 102, 'L'), P(1, 110, 'H'), P(2, 100, 'L'), P(3, 112, 'H')]);
-  assert.deepEqual(mixed[5], { dir: 'neutral', why: 'the swings overlap (higher high, lower low)' });
+  assert.deepEqual(mixed[5], { dir: 'neutral', why: 'the swings overlap (higher high, lower low)', high: 112, low: 100 });
   // the same overlapping swings, but the candle closes well above the last swing high
   const broke = pivotScene([...new Array(11).fill(105), 120]);
   assert.deepEqual(structureReads(broke, [P(0, 102, 'L'), P(1, 110, 'H'), P(2, 100, 'L'), P(3, 112, 'H')])[11], {
     dir: 'bull',
     why: 'closed above the last swing high 112.00',
+    high: 112,
+    low: 100,
   });
 });
 
@@ -513,17 +516,17 @@ test('structureReads hold: a close past a swing stands until a later swing is co
   const down = [P(0, 112, 'H'), P(1, 102, 'L'), P(2, 110, 'H'), P(3, 100, 'L')];
   const old = structureReads(bars, down);
   assert.equal(old[6].dir, 'bull');
-  assert.deepEqual(old[7], { dir: 'bear', why: 'lower highs and lower lows' }, 'the older rule: up → down with no break downwards');
+  assert.deepEqual(old[7], { dir: 'bear', why: 'lower highs and lower lows', high: 110, low: 100 }, 'the older rule: up → down with no break downwards');
   const held = structureReads(bars, down, 0.25, 14, { hold: true });
-  assert.deepEqual(held[6], { dir: 'bull', why: 'closed above the last swing high 110.00' });
-  assert.deepEqual(held[7], { dir: 'bull', why: 'closed above the swing high 110.00, no new swing since' });
+  assert.deepEqual(held[6], { dir: 'bull', why: 'closed above the last swing high 110.00', high: 110, low: 100 });
+  assert.deepEqual(held[7], { dir: 'bull', why: 'closed above the swing high 110.00, no new swing since', high: 110, low: 100 });
   assert.equal(held[10].dir, 'bull');
   // a close below the last swing low (100) is a break the other way
-  assert.deepEqual(held[11], { dir: 'bear', why: 'closed below the last swing low 100.00' });
+  assert.deepEqual(held[11], { dir: 'bear', why: 'closed below the last swing low 100.00', high: 110, low: 100 });
   // a swing confirmed after the break ends the hold: the high it made (121 > 110) with the old lower low = sideways
   const after = structureReads(bars, [...down, P(6, 121, 'H', 9)], 0.25, 14, { hold: true });
   assert.equal(after[8].dir, 'bull');
-  assert.deepEqual(after[9], { dir: 'neutral', why: 'the swings overlap (higher high, lower low)' });
+  assert.deepEqual(after[9], { dir: 'neutral', why: 'the swings overlap (higher high, lower low)', high: 121, low: 100 });
 });
 
 test('structureReads equalMult: highs or lows inside the tolerance are equal, which reads sideways', () => {
@@ -533,6 +536,8 @@ test('structureReads equalMult: highs or lows inside the tolerance are equal, wh
   assert.deepEqual(structureReads(bars, nearly, 0.25, 14, { equalMult: 0.25 })[20], {
     dir: 'neutral',
     why: 'the swings overlap (equal high, higher low)',
+    high: 110.2,
+    low: 102,
   });
   const clear = [P(0, 100, 'L'), P(1, 110, 'H'), P(2, 102, 'L'), P(3, 112, 'H')];
   assert.equal(structureReads(bars, clear, 0.25, 14, { equalMult: 0.25 })[20].dir, 'bull');

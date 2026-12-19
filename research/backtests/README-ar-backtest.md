@@ -654,3 +654,60 @@ by a red one, not order flow.
   only because the 10:05 trade had used one of the level's 3 trades (`legTrades`).
 - Not changed: stacked-imbalance zones (a location/annotation, off as a requirement by default) are still built from
   whatever footprint the candle has, estimate included.
+
+## Market read: more options to try (2026-12-18)
+
+A review of step 1 (trend, sideways, chop, low volume, against the trend). All of these are OURS or outside measures,
+none is his, every default is the behaviour from before, and all are chart-only (`CHART_ONLY_KEYS`). Settings live in
+the dialog under Market (environment).
+
+| Setting | Values | What it does |
+|---|---|---|
+| `structTf` | 14400 (4h, default), 7200, 4500, 3600 | The candles the trend / sideways read is made on. An NSE session holds one 4h candle and one of 2h15m, so the 4h read can change only at 09:20 and 13:15; 75 minutes cuts the session into five equal candles. The checklist names the timeframe it used. |
+| `counterMeasure` | `side` (default), `adr`, `rank` | `gammaCounter: 'extremes'`: today's move next to the average one-sided move, the average daily range, or its rank among the last 40 sessions (`counterRank`, 0.8). |
+| `counterAnchor` | `close` (default), `open`, `extreme` | Where that move is measured from: the previous close, today's open, or the day's own high (low). |
+| `sideways` | `block` (default), `edges`, `warn` | `edges`: a gamma or previous-session level is traded in a sideways market only in the outer `edgeShare` (0.25) of the span between the latest swing low and high. Fib zones still need a trend. |
+| `chopRule` | `hour` (default), `index`, `day` | `index`: the Choppiness Index (Dreiss) of the chart's last 14 candles at or above `chopIndex` (61.8, a convention). |
+| `ibRead` | off (default), on | Words only: the first hour's range next to the median of the last 20 sessions. Refuses nothing. |
+
+**Why the extended move needed options.** "A normal day's move" averages the one-sided move over every session,
+the ones that went the other way included, so it is about half a day's range (NQ: 202 against 398 points). On 621 NQ
+sessions (60m candles, 2024-07 → 2026-11) 40% dropped at least 1× it and 77% reached 1× one way or the other; his
+28 Apr 2026 drop was 3.2× (1.1× the average daily range).
+
+**Why `minVolume: 1` matters.** On NQ 5m (2026-09-03 → 11-24, 09:30–16:00) the last 30 minutes are under 1× the usual
+in 35% of candles and under 0.8× in 9.4%. Every candle the chop rule flags (2.4%) is already under the 1× floor, so
+with the floor at 1 the two chop numbers change nothing.
+
+**Replay.** Preset `stack-imb-fixed-r` on all 155 recorded NSE futures sessions (2026-11-30 → 12-18, 12 futures,
+recorded ticks), each option against the preset, net after costs. Preset: **8 trades, 8 won, +₹23,823, median
++₹2,742, without the best 3 +₹9,225**. The engine with every new option at its default reproduces that exactly.
+
+| Change to the preset | Trades | Won | Net ₹ | Median ₹ | Without best 3 ₹ | Added / removed |
+|---|---|---|---|---|---|---|
+| Against the trend: at extremes, 1× usual move | 9 | 9 | +24,671 | +2,472 | +10,073 | +1 (TCS short, "1.04× rally", +848) |
+| … 2× or 3× usual, 0.75× or 1× daily range, from the open, from the day's high/low at 2×, rank 80% | 8 | 8 | +23,823 | +2,742 | +9,225 | none: each refuses that one trade |
+| Against the trend: any level (older) | 18 | 12 | +14,566 | +1,499 | −67 | +10 (4 won, −9,257) |
+| Trend read on 2h | 5 | 4 | +6,186 | +1,515 | −2,108 | +2 (1 won, −1,887), −5 (5 won, +15,750) |
+| Trend read on 75m | 6 | 6 | +14,725 | +2,088 | +3,706 | +2 (2 won, +5,943), −4 (4 won, +15,042) |
+| Trend read on 1h | 10 | 9 | +23,336 | +2,088 | +9,407 | +5 (4 won, +9,173), −3 (3 won, +9,661) |
+| Sideways: levels at the edge (25%) | 12 | 9 | +21,451 | +2,105 | +5,733 | +4 (1 won, −2,372) |
+| Sideways: levels at the edge (35%) | 13 | 10 | +22,688 | +1,738 | +6,969 | +5 (2 won, −1,135) |
+| Sideways: warn only (older) | 18 | 13 | +23,687 | +1,496 | +7,968 | +10 (5 won, −136) |
+| Volume floor 0.8 | 8 | 8 | +23,823 | +2,742 | +9,225 | none |
+| Volume floor off | 15 | 10 | +20,182 | +1,294 | +4,904 | +7 (2 won, −3,641) |
+| Volume floor off, chop on range alone | 15 | 10 | +20,182 | +1,294 | +4,904 | the same 7: the chop rule refused nothing |
+| Chop: Choppiness Index 61.8 | 7 | 7 | +22,085 | +3,013 | +7,487 | −1 (a winner, +1,738) |
+| First hour shown | 8 | 8 | +23,823 | +2,742 | +9,225 | none (words only) |
+
+**What this shows, and what it does not.** Eight trades in 15 days: every row is a handful of trades, so none of it
+is evidence for or against an edge, and the preset itself was tuned on these days. Read as bookkeeping:
+- No option beats the preset here. The counter-trend "extremes" rule at 1× let one trade through, and "any level" shows
+  what it holds back (10 trades, −₹9,257).
+- A shorter trend timeframe changes which trades are taken (6 to 8 of them), not obviously for the better.
+- The volume floor is the filter doing the work (7 trades, −₹3,641 held back); 0.8 and 1.0 are the same here, and the
+  chop rule refused nothing even with the floor off.
+- "Levels at the edge" sits between block and warn, as intended, and its four extra trades lost.
+
+Not built: his own step-1 signs still missing (the no-trade vote, failed-breakout counting, value migration, the gamma
+regime on the environment line), and comparing volume across the expiry roll.

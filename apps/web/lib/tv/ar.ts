@@ -959,6 +959,9 @@ export interface StructureRead {
   dir: Bias;
   /** What the swings did, in words, for the checklist. */
   why: string;
+  /** The latest confirmed swing high and swing low: the range a sideways read is inside (`sideways: 'edges'`). */
+  high: number;
+  low: number;
 }
 
 /**
@@ -1008,13 +1011,14 @@ export function structureReads(
     const l0 = lows[lows.length - 2]!;
     const c = bars[i]!.close;
     const tol = (a[i] ?? 0) * tolMult;
+    const range = { high: h.price, low: l.price };
     if (c > h.price + tol) {
-      out[i] = { dir: 'bull', why: `closed above the last swing high ${px(h.price)}` };
+      out[i] = { dir: 'bull', why: `closed above the last swing high ${px(h.price)}`, ...range };
       held = { dir: 'bull', level: h.price, known: k };
       continue;
     }
     if (c < l.price - tol) {
-      out[i] = { dir: 'bear', why: `closed below the last swing low ${px(l.price)}` };
+      out[i] = { dir: 'bear', why: `closed below the last swing low ${px(l.price)}`, ...range };
       held = { dir: 'bear', level: l.price, known: k };
       continue;
     }
@@ -1026,6 +1030,7 @@ export function structureReads(
           held.dir === 'bull'
             ? `closed above the swing high ${px(held.level)}, no new swing since`
             : `closed below the swing low ${px(held.level)}, no new swing since`,
+        ...range,
       };
       continue;
     }
@@ -1034,9 +1039,9 @@ export function structureReads(
     const step = (now: number, before: number) => (now > before + eq ? 1 : now < before - eq ? -1 : 0);
     const sh = step(h.price, h0.price);
     const sl = step(l.price, l0.price);
-    if (sh > 0 && sl > 0) out[i] = { dir: 'bull', why: 'higher highs and higher lows' };
-    else if (sh < 0 && sl < 0) out[i] = { dir: 'bear', why: 'lower highs and lower lows' };
-    else out[i] = { dir: 'neutral', why: `the swings overlap (${stepWord(sh)} high, ${stepWord(sl)} low)` };
+    if (sh > 0 && sl > 0) out[i] = { dir: 'bull', why: 'higher highs and higher lows', ...range };
+    else if (sh < 0 && sl < 0) out[i] = { dir: 'bear', why: 'lower highs and lower lows', ...range };
+    else out[i] = { dir: 'neutral', why: `the swings overlap (${stepWord(sh)} high, ${stepWord(sl)} low)`, ...range };
   }
   return out;
 }
@@ -1072,6 +1077,33 @@ export function dayRangeRatio(bars: Bar[], perDay: number): (number | null)[] {
     past.sort((x, y) => x - y);
     const median = past[Math.floor(past.length / 2)] ?? 0;
     out[k] = median > 0 ? span[k]! / median : null;
+  }
+  return out;
+}
+
+/**
+ * The Choppiness Index (E.W. Dreiss), per candle as of its close: 100 × log10(sum of the last `n` true ranges ÷ the
+ * high-low of those `n` candles) ÷ log10(n). 100 = the candles went nowhere (pure chop), 0 = a straight line. The usual
+ * reading is 61.8 or more = choppy and 38.2 or less = trending; those levels are a convention, not a measured constant.
+ * Null for the first `n` candles, and while the window spans a break of more than `maxGap` seconds between candles (an
+ * overnight gap is not this session's chop). Reads only this candle and earlier ones.
+ */
+export function choppiness(bars: Bar[], n = 14, maxGap = 3600): (number | null)[] {
+  const out: (number | null)[] = new Array(bars.length).fill(null);
+  if (n < 2) return out;
+  const tr = bars.map((b, i) => (i === 0 ? b.high - b.low : Math.max(b.high, bars[i - 1]!.close) - Math.min(b.low, bars[i - 1]!.close)));
+  for (let i = n; i < bars.length; i++) {
+    let sum = 0;
+    let hi = -Infinity;
+    let lo = Infinity;
+    let gap = false;
+    for (let k = i - n + 1; k <= i; k++) {
+      sum += tr[k]!;
+      hi = Math.max(hi, bars[k]!.high);
+      lo = Math.min(lo, bars[k]!.low);
+      if (k > i - n + 1 && bars[k]!.time - bars[k - 1]!.time > maxGap) gap = true;
+    }
+    if (!gap && hi > lo && sum > 0) out[i] = (100 * Math.log10(sum / (hi - lo))) / Math.log10(n);
   }
   return out;
 }

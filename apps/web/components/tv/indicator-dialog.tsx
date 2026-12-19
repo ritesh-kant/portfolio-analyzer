@@ -638,7 +638,7 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
-  market: ['envRule', 'sideways', 'gammaCounter', 'counterMove', 'minVolume', 'chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
+  market: ['envRule', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead', 'chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
   location: [
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
@@ -782,18 +782,26 @@ export function ArStrategyFields({
   ].join(' · ');
   // One line per group, under its heading: what its settings add up to, readable with the group closed.
   const structure = v.envRule === 'structure';
+  const tfSecs = v.structTf > 0 ? v.structTf : 14400;
+  const tfLabel = tfSecs % 3600 === 0 ? `${tfSecs / 3600}h` : `${Math.round(tfSecs / 60)}m`;
   const marketPlan = [
-    structure ? 'Trend from 4h swings' : 'Trend from efficiency (older)',
-    `sideways (${v.sidewaysWhen === 'both' ? '1h and 4h' : '1h or 4h'}) = ${v.sideways === 'block' ? 'no trade' : 'warn only'}`,
+    structure ? `Trend from ${tfLabel} swings` : 'Trend from efficiency (older)',
+    `sideways (${structure ? tfLabel : v.sidewaysWhen === 'both' ? '1h and 4h' : '1h or 4h'}) = ${v.sideways === 'block' ? 'no trade' : v.sideways === 'edges' ? `levels at the range's edge only (outer ${Math.round(v.edgeShare * 100)}%)` : 'warn only'}`,
     v.gammaCounter === 'extremes'
-      ? `against the trend: HVL, or an extreme after ${r1(v.counterMove)}× a normal day's move`
+      ? `against the trend: HVL, or an extreme after ${
+          v.counterMeasure === 'rank'
+            ? `a move larger than ${Math.round(v.counterRank * 100)}% of sessions'`
+            : `${r1(v.counterMove)}× ${v.counterMeasure === 'adr' ? "a normal day's whole range" : "a normal day's move"}`
+        }${v.counterAnchor === 'open' ? ' from the open' : v.counterAnchor === 'extreme' ? " from the day's high or low" : ''}`
       : v.gammaCounter === 'warn'
         ? 'against the trend: any level'
         : null,
     structure
       ? v.chopRule === 'hour'
         ? `choppy under ${r1(v.compress)}× the hour's usual range${v.chopVolume > 0 ? ` and ${r1(v.chopVolume)}× volume` : ''}`
-        : `choppy under ${r1(v.compress)}× a normal day's range`
+        : v.chopRule === 'index'
+          ? `choppy at Choppiness Index ${r1(v.chopIndex)} or more`
+          : `choppy under ${r1(v.compress)}× a normal day's range`
       : null,
     v.minVolume > 0 ? `no trade under ${r1(v.minVolume)}× usual volume` : 'no volume floor',
     v.range === 'swing' ? (v.trendRule === 'swings' ? 'swing trend: up / down / unclear' : 'swing trend: break of structure') : null,
@@ -942,7 +950,7 @@ export function ArStrategyFields({
         </button>
       </div>
       <Group title="Market (environment)" {...group('market')} summary={marketPlan}>
-        {sub('Market read', ['envRule', 'sideways', 'gammaCounter', 'counterMove', 'minVolume'], <>
+        {sub('Market read', ['envRule', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Market read
           <select
@@ -950,7 +958,7 @@ export function ArStrategyFields({
             onChange={(e) => set({ envRule: e.target.value as ArStrategyCfg['envRule'] })}
             {...controlStyle('envRule', 'w-40')}
           >
-            <option value="structure">4h swings + day range</option>
+            <option value="structure">Swings + last hour</option>
             <option value="efficiency">Efficiency (older)</option>
           </select>
         </label>
@@ -962,9 +970,28 @@ export function ArStrategyFields({
             {...controlStyle('sideways', 'w-40')}
           >
             <option value="block">No trade</option>
+            <option value="edges">Levels at the edge (ours)</option>
             <option value="warn">Warn only</option>
           </select>
         </label>
+        {v.sideways === 'edges' && (
+          <>
+            <NumberField
+              label="Edge of the range (share from each end, ours)"
+              changed={changed('edgeShare')}
+              value={v.edgeShare}
+              min={0.05}
+              step={0.05}
+              onChange={(n) => set({ edgeShare: Math.min(0.5, Math.max(0.05, n)) })}
+            />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              His &quot;fade the extremes&quot; made a rule: while the market is sideways, a gamma or previous-session
+              level is traded only at the edge of that range (the span between the latest swing low and swing high on
+              the trend-read candles): a long in the lowest share of it, a short in the highest. Fib zones still need a
+              trend. The share is ours.
+            </div>
+          </>
+        )}
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Against the 4h trend
           <select
@@ -979,20 +1006,59 @@ export function ArStrategyFields({
         </label>
         {v.gammaCounter === 'extremes' && (
           <>
-            <NumberField
-              label="Extended move (× a normal day’s, ours)"
-              changed={changed('counterMove')}
-              value={v.counterMove}
-              min={0.1}
-              step={0.1}
-              onChange={(n) => set({ counterMove: Math.min(5, Math.max(0.1, n)) })}
-            />
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Extended move: compared with
+              <select
+            value={v.counterMeasure}
+            onChange={(e) => set({ counterMeasure: e.target.value as ArStrategyCfg['counterMeasure'] })}
+            {...controlStyle('counterMeasure', 'w-40')}
+          >
+                <option value="side">Usual move that way (now)</option>
+                <option value="adr">Average daily range</option>
+                <option value="rank">Rank among sessions</option>
+              </select>
+            </label>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Extended move: measured from
+          <select
+            value={v.counterAnchor}
+            onChange={(e) => set({ counterAnchor: e.target.value as ArStrategyCfg['counterAnchor'] })}
+            {...controlStyle('counterAnchor', 'w-40')}
+          >
+            <option value="close">Previous close (now)</option>
+            <option value="open">Today&apos;s open</option>
+            <option value="extreme">Day&apos;s high / low</option>
+          </select>
+        </label>
+            {v.counterMeasure === 'rank' ? (
+              <NumberField
+                label="Extended move: larger than (share of the last 40 sessions, ours)"
+                changed={changed('counterRank')}
+                value={v.counterRank}
+                min={0.5}
+                step={0.05}
+                onChange={(n) => set({ counterRank: Math.min(0.99, Math.max(0.5, n)) })}
+              />
+            ) : (
+              <NumberField
+                label={v.counterMeasure === 'adr' ? 'Extended move (× the average daily range, ours)' : 'Extended move (× a normal day’s, ours)'}
+                changed={changed('counterMove')}
+                value={v.counterMove}
+                min={0.1}
+                step={0.1}
+                onChange={(n) => set({ counterMove: Math.min(5, Math.max(0.1, n)) })}
+              />
+            )}
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               His reversal in a trend: only at a higher-timeframe extreme, after an extended move, with a clear failure
               (the footprint confirmation). Taken at the HVL (18 May: he shorted it against a bullish higher timeframe when
               buyers failed to reclaim it), or at a wall or previous-session high, low or value edge once the day has moved
-              this much that way, from the previous close (28 Apr: he bought the put wall after a 470-point drop). Never at
-              pPOC. Applies to gamma and previous-session levels; Fib zones always follow the trend.
+              this much that way (28 Apr: he bought the put wall after a 470-point drop). Never at
+              pPOC. Applies to gamma and previous-session levels; Fib zones always follow the trend. &quot;Usual move
+              that way&quot; averages the drop (or rally) of the last 14 sessions, up days included, so it is about half
+              a day&apos;s range: on 621 NQ sessions 40% dropped at least 1× it, and his 28 Apr drop was 3.2×. The
+              other choices compare with the full daily range, or rank today among the last 40 sessions; the move can
+              be measured from the previous close (counts the gap), today&apos;s open, or the day&apos;s own high or low.
             </div>
           </>
         )}
@@ -1008,9 +1074,22 @@ export function ArStrategyFields({
           His &quot;low participation&quot;: no trade when the last 30 minutes traded less than this × the usual volume
           for that time of day (median of the previous 20 days). The number is ours; he gives none. NSE futures compare
           only with days since the previous expiry, so it warns &quot;not checked&quot; for the first 5 days of a contract.
+          At 1× it refuses every below-median half hour (35% of NQ&apos;s regular hours), which includes every candle the
+          choppy rule below would refuse.
+        </div>
+        <Check
+          label="Show the first hour's range next to the usual"
+          changed={changed('ibRead')}
+          checked={v.ibRead}
+          onChange={(on) => set({ ibRead: on })}
+        />
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Words on the market line only; it refuses nothing. Dalton&apos;s initial balance: a narrow first hour is easily
+          broken, a wide one tends to hold the day&apos;s range. Under 0.75× and over 1.25× the median of the last 20
+          sessions are our cut-offs for those words.
         </div>
         </>)}
-        {sub('Trend, sideways and chop', ['chopRule', 'compress', 'chopVolume', 'breakHolds', 'equalSwings', 'swing4hMult', 'sidewaysWhen', 'envWindow', 'envWindow4h'], <>
+        {sub('Trend, sideways and chop', ['chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h'], <>
         {v.envRule === 'structure' ? (
           <>
             <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
@@ -1021,17 +1100,30 @@ export function ArStrategyFields({
                 {...controlStyle('chopRule', 'w-40')}
               >
                 <option value="hour">Last hour vs usual</option>
+                <option value="index">Choppiness Index (outside)</option>
                 <option value="day">Last day&apos;s range (older)</option>
               </select>
             </label>
-            <NumberField
-              label={v.chopRule === 'hour' ? 'Choppy: range below (× usual for the hour)' : "Choppy below (× a normal day's range)"}
-              changed={changed('compress')}
-              value={v.compress}
-              min={0}
-              step={0.05}
-              onChange={(n) => set({ compress: Math.min(1.5, n) })}
-            />
+            {v.chopRule === 'index' ? (
+              <NumberField
+                label="Choppy at Choppiness Index (last 14 candles)"
+                hint="100 × log10(sum of the last 14 true ranges ÷ their high-low) ÷ log10(14): 100 = going nowhere, 0 = a straight line. 61.8 is the indicator's usual level, a convention and not a measured constant. Not from the course."
+                changed={changed('chopIndex')}
+                value={v.chopIndex}
+                min={30}
+                step={1}
+                onChange={(n) => set({ chopIndex: Math.min(100, Math.max(30, n)) })}
+              />
+            ) : (
+              <NumberField
+                label={v.chopRule === 'hour' ? 'Choppy: range below (× usual for the hour)' : "Choppy below (× a normal day's range)"}
+                changed={changed('compress')}
+                value={v.compress}
+                min={0}
+                step={0.05}
+                onChange={(n) => set({ compress: Math.min(1.5, n) })}
+              />
+            )}
             {v.chopRule === 'hour' ? (
               <NumberField
                 label="Choppy: and volume below (× usual, 0 = range alone)"
@@ -1065,6 +1157,25 @@ export function ArStrategyFields({
               step={0.25}
               onChange={(n) => set({ swing4hMult: Math.min(10, n) })}
             />
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Trend read on (candles)
+              <select
+            value={String(v.structTf > 0 ? v.structTf : 14400)}
+            onChange={(e) => set({ structTf: Number(e.target.value) })}
+            {...controlStyle('structTf', 'w-40')}
+          >
+                <option value="14400">4 hours (course)</option>
+                <option value="7200">2 hours</option>
+                <option value="4500">75 minutes</option>
+                <option value="3600">1 hour</option>
+              </select>
+            </label>
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              The trend, the &quot;4h&quot; settings above and &quot;Against the 4h trend&quot; all follow these candles.
+              4 hours is his, on a 23-hour NQ session (six candles a day). An NSE session holds one 4-hour candle and one
+              of 2h15m, so the read there changes only at 09:20 and 13:15; 75 minutes cuts it into five equal candles.
+              Anything but 4 hours is ours.
+            </div>
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               Trending = higher highs and higher lows on 4-hour candles (or a close past the last swing), mirrored for
               down; overlapping swings = sideways (no trade by default; &quot;warn only&quot; allows a fade of the range&apos;s edge). Highs or lows closer than the

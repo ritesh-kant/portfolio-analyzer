@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
+import { choppiness } from './ar.ts';
 
 const TZ = 'America/New_York';
 const H = 3600;
@@ -1608,3 +1609,148 @@ test('parallelZones off, or one location source on: the same run as before', () 
 });
 
 // ── range edges as a location (`rangeEdges`, off by default) ──
+
+// ── market read options (2026-12-18): structure timeframe, extended-move measure, sideways edges, Choppiness Index ──
+
+test('structTf: the structure read is made on the chosen candles and the checklist names them; 4h stays the default', () => {
+  assert.deepEqual(
+    [AR_STRATEGY_DEFAULTS.structTf, AR_STRATEGY_DEFAULTS.counterMeasure, AR_STRATEGY_DEFAULTS.counterAnchor, AR_STRATEGY_DEFAULTS.sideways, AR_STRATEGY_DEFAULTS.ibRead],
+    [14400, 'side', 'close', 'block', false],
+  );
+  const bars = path(100, STAIRS);
+  assert.match(envAt(bars).text, /4h trending up: higher highs and higher lows · 1h /);
+  assert.match(envAt(bars, undefined, { structTf: 7200 }).text, /2h trending (up|down)|2h sideways/);
+  // on 1-hour candles the 1h is the read itself, so it is not shown a second time
+  const one = envAt(bars, undefined, { structTf: 3600 }).text;
+  assert.match(one, /; 1h (trending|sideways)/);
+  assert.doesNotMatch(one, / · 1h /);
+  // 0 (an older saved setting) means the default
+  assert.equal(envAt(bars, undefined, { structTf: 0 }).text, envAt(bars).text);
+});
+
+test('chopRule index: the Choppiness Index is 100 on candles going nowhere and 0 on a straight line, and refuses at chopIndex', () => {
+  const flat = Array.from({ length: 20 }, (_, i) => bar(T0 + i * H, 100, 101, 100, i % 2 ? 100 : 101));
+  const line = Array.from({ length: 20 }, (_, i) => bar(T0 + i * H, 100 + i, 101 + i, 100 + i, 101 + i));
+  assert.ok(Math.abs(choppiness(flat).at(-1) - 100) < 1e-9);
+  assert.ok(Math.abs(choppiness(line).at(-1)) < 1e-9);
+  assert.equal(choppiness(flat)[13], null, 'needs n candles before it');
+  // a window that spans a session break is not read
+  const gapped = flat.map((b, i) => (i >= 12 ? { ...b, time: b.time + 20 * H } : b));
+  assert.equal(choppiness(gapped).at(-1), null);
+  // once 14 candles have traded after the break it reads again
+  assert.ok(choppiness([...gapped, ...flat.map((b) => ({ ...b, time: b.time + 60 * H }))]).at(-1) > 99);
+  // in the strategy: the staircase, then 16 hours inside one point
+  const bars = path(100, STAIRS);
+  const end = bars.at(-1);
+  const quiet = Array.from({ length: 16 }, (_, i) => bar(end.time + (i + 1) * H, end.close, end.close + 1, end.close, i % 2 ? end.close : end.close + 1));
+  const env = envAt([...bars, ...quiet], undefined, { chopRule: 'index' });
+  assert.equal(env.state, 'fail');
+  assert.match(env.text, /choppy: Choppiness Index 100\.0 over the last 14 candles \(61\.8 or more = going nowhere\), no trade/);
+  assert.doesNotMatch(envAt(bars, undefined, { chopRule: 'index' }).text, /choppy/);
+  assert.doesNotMatch(envAt([...bars, ...quiet], undefined, { chopRule: 'index', chopIndex: 100.5 }).text, /choppy/);
+});
+
+/** Hourly candles in sessions with a 14-hour break between them: one [[price, candles], …] list per session. */
+function sessionPath(start, days) {
+  const out = [];
+  let px = start;
+  let t = T0;
+  for (const legs of days) {
+    for (const [to, n] of legs) {
+      const step = (to - px) / n;
+      for (let s = 0; s < n; s++) {
+        const a = px;
+        const b = px + step;
+        out.push(bar(t, a, Math.max(a, b) + 0.3, Math.min(a, b) - 0.3, b));
+        px = b;
+        t += H;
+      }
+    }
+    t += 14 * H;
+  }
+  return out;
+}
+
+test('extended move (counterMeasure, counterAnchor): the same rally reads 4.8× the usual move, 1.9× the daily range, 2.5× from the low', () => {
+  // 12 sessions that fall 15 and rally 25 (10 up on the day, a 25-point range); then one that falls 15 and rallies 65
+  // into the call wall: 50 above the previous close, 65 above its own low
+  const days = [];
+  let p = 100;
+  for (let k = 0; k < 12; k++, p += 10) days.push([[p - 15, 4], [p + 10, 6]]);
+  const wall = p + 50;
+  days.push([[p - 15, 3], [wall - 1, 8], [wall - 30, 6]]);
+  const bars = sessionPath(100, days);
+  const snaps = [tanuki(bars.at(-17).time, { flip: 60, calls: [wall], puts: [60] })];
+  const go = (cfg = {}) =>
+    runAr(bars, {
+      timeZone: TZ,
+      chartSecs: H,
+      gamma: snaps,
+      cfg: { ...STRUCT, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', gammaPlan: 0, gammaPositiveTarget: 'major', chopRule: 'day', compress: 0, structTf: 3600, gammaCounter: 'extremes', ...cfg },
+    });
+  const against = (r) => r.trades.map((t) => t.against);
+  // as before: the rally from the previous close next to the average rally, which the 10-point days make small
+  assert.deepEqual(against(go()), ['1h up · after a 4.79× rally']);
+  // next to the average high-low range (25 a day) the same rally is under 2×
+  assert.deepEqual(against(go({ counterMeasure: 'adr' })), ['1h up · after a 1.93× rally']);
+  assert.deepEqual(against(go({ counterMeasure: 'adr', counterMove: 2 })), [], 'not extended at 2× the daily range');
+  // from the day's own low: 65 points next to the usual 25-point rally off a low
+  const low = go({ counterAnchor: 'extreme' });
+  assert.deepEqual(against(low), ['1h up · after a 2.52× rally']);
+  assert.ok(low.reads.some((r) => /the day's rally from the day's low is \d\.\d\d× a normal day's \(needs 1×\): not extended/.test(r.checks.environment.text)));
+  // no gap in these sessions, so from the open reads as from the previous close
+  assert.deepEqual(against(go({ counterAnchor: 'open' })), ['1h up · after a 4.79× rally']);
+  // rank: larger than every one of the 12 earlier sessions
+  const rank = go({ counterMeasure: 'rank' });
+  assert.deepEqual(against(rank), ['1h up · after a rally larger than 100% of sessions']);
+  assert.ok(rank.reads.some((r) => /is larger than \d+% of recent sessions' \(needs 80%\): not extended, no trade/.test(r.checks.environment.text)));
+  // the threshold still refuses
+  assert.deepEqual(against(go({ counterMove: 6 })), []);
+});
+
+test('sideways edges: while the 4h is sideways a level is a location only at the edge of the range; a Fib zone still needs a trend', () => {
+  // an expanding range (higher highs, lower lows), then a fall towards its low
+  const legs = [];
+  for (let k = 0; k < 6; k++) legs.push([150 + 8 * k, 24], [100 - 8 * k, 24]);
+  legs.push([125, 12], [64, 14], [90, 6]);
+  const bars = path(125, legs);
+  const envs = (puts, sideways) =>
+    runAr(bars, {
+      timeZone: TZ,
+      chartSecs: H,
+      gamma: [tanuki(bars[250].time, { flip: 300, calls: [300], puts })],
+      cfg: { ...STRUCT, range: 'week', entry: 'close', gamma: 'levels', gammaFresh: 1e7, gammaPlan: 0, chopRule: 'day', compress: 0, gammaCounter: 'block', sideways },
+    }).reads.slice(250).map((r) => r.checks.environment);
+  // a put wall at 65, near the range's low (67.70): a long there is the fade of the edge
+  const edge = envs([65], 'edges').filter((c) => /gamma level long; 4h sideways/.test(c.text));
+  assert.ok(edge.length > 0);
+  assert.ok(edge.every((c) => c.state === 'pass' && /sideways, a fade of the range's edge: P1 is in the lowest 25% of 67\.70–\d+\.\d\d/.test(c.text)), edge[0].text);
+  // the same wall with sideways: block is no trade, and with warn it only warns
+  assert.ok(envs([65], 'block').some((c) => c.state === 'fail' && /gamma level long; 4h sideways .*: sideways, no trade/.test(c.text)));
+  assert.ok(envs([65], 'warn').some((c) => c.state === 'warn' && /sideways, so a fade of the level only/.test(c.text)));
+  // a put wall at 115, the middle of the range: refused, with the edge it would need
+  const mid = envs([115], 'edges').filter((c) => /gamma level long; 4h sideways/.test(c.text));
+  assert.ok(mid.length > 0);
+  assert.ok(mid.every((c) => c.state === 'fail' && c.kind === 'sideways' && /P1 is not at the range's edge \(a long needs the lowest 25% of/.test(c.text)), mid[0].text);
+  // a Fib zone in a sideways market: no trade, as with block
+  const fib = envAt(path(125, legs.slice(0, 13)), undefined, { range: 'week', sideways: 'edges' });
+  assert.equal(fib.state, 'fail');
+  assert.match(fib.text, /4h sideways: .*no trade \(the edges are for levels; a Fib zone needs a trend\)/);
+});
+
+test('ibRead: the first hour next to the usual is words on the environment line and changes no trade', () => {
+  // 8 sessions with a 4-point first hour, then one whose first hour is 12 points
+  const days = [];
+  let p = 100;
+  for (let k = 0; k < 8; k++, p += 10) days.push([[p + 4, 1], [p - 5, 3], [p + 10, 6]]);
+  days.push([[p + 12, 1], [p + 5, 3], [p + 20, 6]]);
+  const bars = sessionPath(100, days);
+  const go = (cfg) => runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...STRUCT, chopRule: 'day', compress: 0, ...cfg } });
+  const off = go({});
+  const on = go({ ibRead: true });
+  assert.ok(off.reads.every((r) => !/first hour/.test(r.checks.environment.text)));
+  assert.match(on.reads.at(-1).checks.environment.text, / · first hour 2\.\d\d× usual \(wide: tends to hold the day's range\)$/);
+  // fewer than 5 earlier sessions: nothing is said
+  assert.doesNotMatch(on.reads[35].checks.environment.text, /first hour/);
+  assert.deepEqual(on.trades, off.trades);
+});

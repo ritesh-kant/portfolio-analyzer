@@ -12,6 +12,7 @@ import {
   arMarket,
   candlesPerDay,
   chopReads,
+  choppiness,
   dayRangeRatio,
   relativeVolume,
   environment,
@@ -172,6 +173,13 @@ export interface ArStrategyCfg {
    * number (he never sizes a swing). Chart only (backtests).
    */
   swing4hMult: number;
+  /**
+   * The candles the structure read (trend / sideways) is made on, in seconds; 14400 = 4 hours, his timeframe (default).
+   * OURS: on NQ a 4h candle is a sixth of his 23-hour session, but an NSE session (6h15m) holds one 4h candle and one of
+   * 2h15m, so the read can change only at 09:20 and 13:15. 4500 (75 minutes) cuts an NSE session into five equal
+   * candles, 3600 into six and a stub. The checklist names the timeframe it used. Chart only (backtests).
+   */
+  structTf: number;
   /** Rows of the leg's volume profile (value area). */
   valueRows: number;
   /**
@@ -380,6 +388,24 @@ export interface ArStrategyCfg {
    */
   counterMove: number;
   /**
+   * `gammaCounter: 'extremes'`: what today's move is compared with. All OURS (he gives no number):
+   * - 'side' (default, as before): the average of the same one-sided move over the last 14 sessions. That average
+   *   counts the sessions that went the other way too, so it is about half a full day's range: on 621 NQ sessions
+   *   40% dropped at least 1× it, and his 28 Apr example was 3.2×.
+   * - 'adr': the average high-low range of the last 14 sessions (the usual "average daily range").
+   * - 'rank': the share of the last 40 sessions (at least 10) whose move that way was smaller than today's; it passes
+   *   at `counterRank` or more, and `counterMove` is not used.
+   */
+  counterMeasure: 'side' | 'adr' | 'rank';
+  /**
+   * `gammaCounter: 'extremes'`: where the move is measured from: 'close' = the previous session's close (default, as
+   * before; counts the opening gap), 'open' = today's open, 'extreme' = the day's high before its low for a drop
+   * (the low before its high for a rally), which is how he words it ("after a 470-point drop"). OURS.
+   */
+  counterAnchor: 'close' | 'open' | 'extreme';
+  /** `counterMeasure: 'rank'`: today's move must be larger than this share (0–1) of recent sessions'. OUR number. */
+  counterRank: number;
+  /**
    * His "one or two key levels" planned before the open: each session, the first fresh snapshot picks this many major
    * levels (most labels first, then nearest to price) and only those are gamma locations that day. 0 = every major
    * level all day (before 2026-11-30). The count is his ("one or two"); the ranking is OURS.
@@ -444,9 +470,15 @@ export interface ArStrategyCfg {
   /**
    * Structure rule, how choppy is read: 'hour' = the last hour's range AND volume against the usual for that hour of
    * the day (`chopReads`; his "tight … slow tape", read on the session being traded); 'day' = the older rule, the
-   * last trading day's range against a normal day's (`dayRangeRatio`), which describes yesterday.
+   * last trading day's range against a normal day's (`dayRangeRatio`), which describes yesterday; 'index' = the
+   * Choppiness Index of the chart's last 14 candles (`chopIndex`), an outside measure to try against ours.
    */
-  chopRule: 'hour' | 'day';
+  chopRule: 'hour' | 'day' | 'index';
+  /**
+   * `chopRule: 'index'`: choppy (no trade) when the Choppiness Index of the chart's last 14 candles is at or above
+   * this. 61.8 is the indicator's usual level (a convention, not a measured constant). An outside measure, not his.
+   */
+  chopIndex: number;
   /** Structure rule: choppy (no trade) when the range is below this × the usual (the hour's, or a normal day's). */
   compress: number;
   /**
@@ -474,8 +506,20 @@ export interface ArStrategyCfg {
   /**
    * A sideways (rotation) environment: no trade ('block', default since 2026-11-30: no trade without a trend), or only
    * a warning ('warn', before: fade the range's edge). Applies to Fib zones and gamma levels alike.
+   * 'edges' (2026-12-18, structure read only): his "fade the extremes" made a rule. A gamma or previous-session level
+   * is traded while the structure timeframe is sideways only when it sits at the edge of that range: a long in the
+   * lowest `edgeShare` of the span between the latest swing low and swing high (or below it), a short in the highest.
+   * Fib zones still need a trend, and so does everything under the older efficiency read. The share is OURS.
    */
-  sideways: 'block' | 'warn';
+  sideways: 'block' | 'edges' | 'warn';
+  /** `sideways: 'edges'`: the share of the sideways range that counts as its edge, from each end. OUR number. */
+  edgeShare: number;
+  /**
+   * Show the first hour's range (`ibMinutes`) next to the usual for the last 20 sessions on the environment line. Words
+   * only, it refuses nothing. Dalton: a narrow first hour is easily broken, a wide one tends to hold the day's range;
+   * under 0.75× and over 1.25× are OUR cut-offs for those two words.
+   */
+  ibRead: boolean;
   /** Sideways means 1h AND 4h both read rotation ('both'), or either of them does ('either', stricter). */
   sidewaysWhen: 'both' | 'either';
   /**
@@ -538,6 +582,7 @@ export const POSITIVE_GAMMA_BREAKEVEN = 1;
 export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   swingMult: 2,
   swing4hMult: 0,
+  structTf: 14400,
   valueRows: 30,
   envWindow: 12,
   envWindow4h: 6,
@@ -590,6 +635,9 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   gammaStack: 4,
   gammaCounter: 'block',
   counterMove: 1,
+  counterMeasure: 'side',
+  counterAnchor: 'close',
+  counterRank: 0.8,
   gammaPlan: 2,
   gammaPositiveTarget: 'first',
   sessionLevels: 'off',
@@ -603,10 +651,13 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   chopRule: 'hour',
   compress: 0.6,
   chopVolume: 0.8,
+  chopIndex: 61.8,
   breakHolds: true,
   equalSwings: 0.25,
   minVolume: 0,
   sideways: 'block',
+  edgeShare: 0.25,
+  ibRead: false,
   sidewaysWhen: 'both',
   range: 'both',
   rangeDays: 7,
@@ -1314,16 +1365,24 @@ function runArStrategyOne(
   const envs4h = structural ? null : envAsOf(bars, chartSecs, timeZone, 14400, cfg.envWindow4h);
   const structOn = (mult: number) => (tf: Bar[]) =>
     structureReads(tf, swings(tf, mult).pivots, 0.25, 14, { hold: cfg.breakHolds, equalMult: cfg.equalSwings });
-  const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, 14400, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
-  const struct1h = structural ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
+  // the structure timeframe: 4h (his) unless `structTf` says otherwise; the 1h is shown beside it when it is another one
+  const structSecs = cfg.structTf > 0 ? cfg.structTf : 14400;
+  const tf = tfName(structSecs);
+  const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, structSecs, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
+  const struct1h = structural && structSecs !== 3600 ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
   const dayRange =
     structural && cfg.chopRule === 'day'
       ? tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone)))
       : null;
   const chop = structural && cfg.chopRule === 'hour' ? chopReads(bars, tz, chartSecs, 3600, 20, 5, opts.volumeSince ?? 0) : null;
   /** Structure rule: why candle i is choppy (no trade), or null. */
+  const chopIx = structural && cfg.chopRule === 'index' ? choppiness(bars, 14, Math.max(3600, chartSecs)) : null;
   const chopNote = (i: number): string | null =>
-    chop ? hourChop(chop[i] ?? null, cfg, bars[i]!.time, chartSecs, shownTz) : dayChop(dayRange?.[i] ?? null, cfg);
+    chop
+      ? hourChop(chop[i] ?? null, cfg, bars[i]!.time, chartSecs, shownTz)
+      : chopIx
+        ? indexChop(chopIx[i] ?? null, cfg)
+        : dayChop(dayRange?.[i] ?? null, cfg);
   const a14 = atr(bars, 14);
   const rvol = cfg.minVolume > 0 ? relativeVolume(bars, tz, chartSecs, 1800, 20, 5, opts.volumeSince ?? 0) : null;
   const legs = new Map<string, Leg>();
@@ -1428,7 +1487,23 @@ function runArStrategyOne(
   // `gammaCounter: 'extremes'`: today's move from the previous close, and the same move on earlier sessions
   let dayHi = -Infinity;
   let dayLo = Infinity;
-  const dayMoves: { up: number; down: number }[] = [];
+  let dayOpen = 0;
+  // the fall from the day's high to its low, the high first (and the rally from its low to its high), for `counterAnchor: 'extreme'`
+  let dayDrop = 0;
+  let dayRally = 0;
+  const dayMoves: Record<ArStrategyCfg['counterAnchor'], DayMove>[] = [];
+  /** The session's move so far from each anchor (previous close `pc`, its open, its own extreme). */
+  const movesNow = (pc: number | null): Record<ArStrategyCfg['counterAnchor'], DayMove> | null => {
+    if (pc == null || !Number.isFinite(dayHi)) return null;
+    const range = dayHi - dayLo;
+    return {
+      close: { up: dayHi - pc, down: pc - dayLo, range },
+      open: { up: dayHi - dayOpen, down: dayOpen - dayLo, range },
+      extreme: { up: dayRally, down: dayDrop, range },
+    };
+  };
+  // `ibRead`: earlier sessions' first-hour ranges
+  const ibRanges: number[] = [];
   // `ibLevels`: today's first-hour range (null until it is complete) and the session VWAP sums
   let ibRange: { hi: number; lo: number; open: number; close: number; doneAt: number } | null = null;
   let ibHi = -Infinity;
@@ -1485,7 +1560,15 @@ function runArStrategyOne(
     if (newSession) {
       // the finished session's move away from the close before it (gap included), for `counterMove`
       const pc = sessionStart > 0 ? bars[sessionStart - 1]!.close : null;
-      if (pc != null && Number.isFinite(dayHi)) dayMoves.push({ up: Math.max(0, dayHi - pc), down: Math.max(0, pc - dayLo) });
+      const done = movesNow(pc);
+      if (done) {
+        for (const m of Object.values(done)) [m.up, m.down] = [Math.max(0, m.up), Math.max(0, m.down)];
+        dayMoves.push(done);
+      }
+      if (ibRange) ibRanges.push(ibRange.hi - ibRange.lo);
+      dayOpen = b.open;
+      dayDrop = 0;
+      dayRally = 0;
       prevSessionStart = sessionStart;
       sessionStarts.push(i);
       sessionStart = i;
@@ -1510,6 +1593,10 @@ function runArStrategyOne(
           ibRange = { hi: ibHi, lo: ibLo, open: bars[sessionStart]!.open, close: b.close, doneAt: i };
       }
     }
+    if (i === 0) dayOpen = b.open;
+    // a new low: the fall into it from the high before it (this candle's own high counts as before); mirrored for a new high
+    if (b.low < dayLo) dayDrop = Math.max(dayHi, b.high) - b.low;
+    if (b.high > dayHi) dayRally = b.high - Math.min(dayLo, b.low);
     dayHi = Math.max(dayHi, b.high);
     dayLo = Math.min(dayLo, b.low);
     const minute = minuteOf(b.time, tz);
@@ -1939,11 +2026,11 @@ function runArStrategyOne(
         watching = `${g.noun} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
     }
     const gammaEnv = (l: Leg): Check => {
-      const ext = extendedMove(l, sessionStart > 0 ? bars[sessionStart - 1]!.close : null, dayHi, dayLo, dayMoves);
+      const ext = extendedMove(l, movesNow(sessionStart > 0 ? bars[sessionStart - 1]!.close : null), dayMoves, cfg);
       if (structural) {
         const s4 = struct4h![i];
         const choppy = chopNote(i);
-        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `4h ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg, ext);
+        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `${tf} ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg, ext, s4 ?? null);
       }
       const [e1, e4] = [envs1h![i], envs4h![i]];
       const choppy = e1?.env === 'compression' || e4?.env === 'compression' ? 'choppy on the 1h/4h, no trade' : null;
@@ -1953,7 +2040,7 @@ function runArStrategyOne(
       environment: leg?.level
         ? gammaEnv(leg)
         : structural
-          ? structureCheck(struct4h![i]!, struct1h![i]!, chopNote(i), trend, leg, cfg)
+          ? structureCheck(struct4h![i] ?? null, struct1h?.[i] ?? null, chopNote(i), trend, leg, cfg, tf)
           : envCheck(envs1h![i]!, envs4h![i]!, trend, leg, cfg),
       location: alsoWatching(locationCheck(leg, b, cfg, { bars, tz: shownTz, sessionStart, stacked, watching }), leg, weekLeg, swingLeg),
       path: pathCheck(leg, b.close, avrAt(avr, i), market),
@@ -1964,6 +2051,7 @@ function runArStrategyOne(
           : { state: 'wait', text: 'waiting for price to reach the zone' },
     };
     if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
+    if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
     if (open) {
       checks.confirmation = { state: 'pass', text: `in a ${open.dir} from ${open.entry.toFixed(2)}` };
     } else if (pending) {
@@ -2657,6 +2745,29 @@ function envCheck(
 
 const dirWord: Record<Bias, string> = { bull: 'up', bear: 'down', neutral: 'sideways' };
 
+/** The structure timeframe in the checklist's words: 4h, 2h, 75m, 1h. */
+function tfName(secs: number): string {
+  return secs % 3600 === 0 ? `${secs / 3600}h` : `${Math.round(secs / 60)}m`;
+}
+
+/** `chopRule: 'index'`: the Choppiness Index of the chart's last 14 candles, at or above `chopIndex`. An outside measure. */
+function indexChop(ci: number | null, cfg: ArStrategyCfg): string | null {
+  return ci != null && ci >= cfg.chopIndex
+    ? `choppy: Choppiness Index ${ci.toFixed(1)} over the last 14 candles (${cfg.chopIndex} or more = going nowhere), no trade`
+    : null;
+}
+
+/** `ibRead`: the first hour's range next to the usual (median of up to 20 earlier sessions, at least 5). Words only. */
+function firstHourNote(check: Check, range: number, earlier: number[]): Check {
+  if (earlier.length < 5) return check;
+  const past = earlier.slice(-20).sort((x, y) => x - y);
+  const usual = past.length % 2 ? past[past.length >> 1]! : (past[(past.length >> 1) - 1]! + past[past.length >> 1]!) / 2;
+  if (!(usual > 0)) return check;
+  const x = range / usual;
+  const word = x < 0.75 ? ' (narrow: easily broken)' : x > 1.25 ? " (wide: tends to hold the day's range)" : '';
+  return { ...check, text: `${check.text} · first hour ${x.toFixed(2)}× usual${word}` };
+}
+
 /** `chopRule: 'day'`: the last trading day's range next to a normal day's. */
 function dayChop(day: number | null, cfg: ArStrategyCfg): string | null {
   return day != null && day < cfg.compress
@@ -2677,7 +2788,10 @@ function hourChop(c: ChopRead | null, cfg: ArStrategyCfg, t: number, chartSecs: 
   return `choppy: ${span} ranged ${c.range.toFixed(2)}×${vol} the usual for that hour, no room for the reward, no trade`;
 }
 
-/** Step 1 with `envRule: 'structure'`: 4h structure decides, the 1h is shown, `choppy` (a reason, or null) refuses. */
+/**
+ * Step 1 with `envRule: 'structure'`: the structure timeframe (`tf`, 4h unless `structTf` says otherwise) decides, the
+ * 1h is shown, `choppy` (a reason, or null) refuses.
+ */
 function structureCheck(
   s4: StructureRead | null,
   s1: StructureRead | null,
@@ -2685,34 +2799,35 @@ function structureCheck(
   trend: Bias,
   leg: Leg | null,
   cfg: ArStrategyCfg,
+  tf = '4h',
 ): Check {
   const week = leg ? leg.noun === 'week range' : cfg.range !== 'swing';
   const t = week ? `week range ${trendWord[trend]}` : leg ? `intraday swing ${leg.dir}` : 'no intraday swing';
   const one = s1 ? ` · 1h ${dirWord[s1.dir]}` : '';
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}${one}` };
-  if (!s4) return { state: 'wait', kind: 'data', text: `${t}; not enough 4h swings yet to read the market` };
+  if (!s4) return { state: 'wait', kind: 'data', text: `${t}; not enough ${tf} swings yet to read the market` };
   if (trend === 'neutral')
     return {
       state: 'fail',
       kind: week ? 'trend' : 'sideways',
       text: week
-        ? `${t}: no week range yet, or price closed past its 0.886 (structure may be turning), so no trade until a new high or low · 4h ${dirWord[s4.dir]}`
-        : `4h sideways (${s4.why}): an intraday swing needs a 4h trend to follow, so no trade${one}`,
+        ? `${t}: no week range yet, or price closed past its 0.886 (structure may be turning), so no trade until a new high or low · ${tf} ${dirWord[s4.dir]}`
+        : `${tf} sideways (${s4.why}): an intraday swing needs a ${tf} trend to follow, so no trade${one}`,
     };
   const legDir: Bias = leg ? (leg.dir === 'up' ? 'bull' : 'bear') : trend;
   if (s4.dir === 'neutral') {
-    return cfg.sideways === 'block'
-      ? { state: 'fail', kind: 'sideways', text: `${t}; 4h sideways: ${s4.why}, no trade${one}` }
-      : { state: 'warn', kind: 'sideways', text: `${t}; 4h sideways: ${s4.why}, so only a fade of the range's edge${one}` };
+    return cfg.sideways === 'warn'
+      ? { state: 'warn', kind: 'sideways', text: `${t}; ${tf} sideways: ${s4.why}, so only a fade of the range's edge${one}` }
+      : { state: 'fail', kind: 'sideways', text: `${t}; ${tf} sideways: ${s4.why}, no trade${cfg.sideways === 'edges' ? ' (the edges are for levels; a Fib zone needs a trend)' : ''}${one}` };
   }
   if (legDir !== s4.dir)
     return {
       state: 'fail',
       kind: 'trend',
-      text: `${t}; 4h trending ${dirWord[s4.dir]} (${s4.why}) but the ${leg ? 'zone' : 'trend'} points ${dirWord[legDir]}: no trade${one}`,
+      text: `${t}; ${tf} trending ${dirWord[s4.dir]} (${s4.why}) but the ${leg ? 'zone' : 'trend'} points ${dirWord[legDir]}: no trade${one}`,
     };
   if (!week && leg && trend !== legDir) return { state: 'fail', kind: 'trend', text: `${t}; this swing goes against it: no trade` };
-  return { state: 'pass', text: `${t}; 4h trending ${dirWord[s4.dir]}: ${s4.why}${one}` };
+  return { state: 'pass', text: `${t}; ${tf} trending ${dirWord[s4.dir]}: ${s4.why}${one}` };
 }
 
 /**
@@ -2727,19 +2842,22 @@ function gammaEnvCheck(
   choppy: string | null,
   cfg: ArStrategyCfg,
   ext: number | null = null,
+  range: { high: number; low: number } | null = null,
 ): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
   const t = `${leg.noun} ${idea}`;
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
   if (dir == null) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
-  if (dir === 'neutral')
-    return cfg.sideways === 'block'
-      ? { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, no trade` }
-      : { state: 'warn', kind: 'sideways', text: `${t}; ${read}: sideways, so a fade of the level only` };
+  if (dir === 'neutral') {
+    if (cfg.sideways === 'warn') return { state: 'warn', kind: 'sideways', text: `${t}; ${read}: sideways, so a fade of the level only` };
+    if (cfg.sideways === 'edges') return edgeCheck(leg, t, read, range, cfg);
+    return { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, no trade` };
+  }
   if (dir !== legDir) {
-    // the trend it goes against, on the timeframe that read it: 4h swings, or the older 1h efficiency read
-    const trend = `${read.startsWith('1h') ? '1h' : '4h'} ${dir === 'bull' ? 'up' : 'down'}`;
+    // the trend it goes against, on the timeframe that read it (the read's first word): the structure timeframe's
+    // swings (4h unless `structTf` says otherwise), or the older 1h efficiency read
+    const trend = `${read.split(' ')[0]} ${dir === 'bull' ? 'up' : 'down'}`;
     if (cfg.gammaCounter === 'warn')
       return {
         state: 'warn',
@@ -2756,18 +2874,62 @@ function gammaEnvCheck(
   return { state: 'pass', text: `${t}; ${read}` };
 }
 
+/** One session's move from an anchor: the largest rally and drop, and its whole high-low range. */
+interface DayMove {
+  up: number;
+  down: number;
+  range: number;
+}
+
 /**
- * `gammaCounter: 'extremes'`: how far the day has already moved the way the counter-trend trade fades, as a multiple
- * of a normal day's move that way (the previous close to the day's low for a long, to its high for a short, averaged
- * over up to 14 earlier sessions). Null with fewer than 5 earlier sessions or no previous close.
+ * `gammaCounter: 'extremes'`: how far the day has already moved the way the counter-trend trade fades (down for a
+ * long, up for a short), from `counterAnchor`, next to earlier sessions (`counterMeasure`): as a multiple of the
+ * average of that same move ('side') or of the average high-low range ('adr') over up to 14 earlier sessions, or
+ * ('rank') as the share of up to 40 earlier sessions that moved less. Null with fewer than 5 earlier sessions (10 for
+ * 'rank') or no previous close.
  */
-function extendedMove(leg: Leg, prevClose: number | null, hi: number, lo: number, moves: { up: number; down: number }[]): number | null {
-  if (prevClose == null || moves.length < 5 || !Number.isFinite(hi) || !Number.isFinite(lo)) return null;
-  const recent = moves.slice(-14);
+function extendedMove(
+  leg: Leg,
+  today: Record<ArStrategyCfg['counterAnchor'], DayMove> | null,
+  earlier: Record<ArStrategyCfg['counterAnchor'], DayMove>[],
+  cfg: ArStrategyCfg,
+): number | null {
+  if (!today || earlier.length < 5) return null;
   const long = leg.dir === 'up';
-  const usual = recent.reduce((s, m) => s + (long ? m.down : m.up), 0) / recent.length;
+  const side = (m: DayMove) => (long ? m.down : m.up);
+  const now = side(today[cfg.counterAnchor]);
+  const moves = earlier.map((m) => m[cfg.counterAnchor]);
+  if (cfg.counterMeasure === 'rank') {
+    const recent = moves.slice(-40);
+    return recent.length < 10 ? null : recent.filter((m) => side(m) < now).length / recent.length;
+  }
+  const recent = moves.slice(-14);
+  const usual = recent.reduce((s, m) => s + (cfg.counterMeasure === 'adr' ? m.range : side(m)), 0) / recent.length;
   if (!(usual > 0)) return null;
-  return (long ? prevClose - lo : hi - prevClose) / usual;
+  return now / usual;
+}
+
+/**
+ * `sideways: 'edges'`: while the structure timeframe is sideways a level is traded only at the edge of its range, the
+ * span between the latest confirmed swing low and swing high: a long in the lowest `edgeShare` of it (or below), a
+ * short in the highest (or above). OUR reading of his "fade the extremes".
+ */
+function edgeCheck(leg: Leg, t: string, read: string, range: { high: number; low: number } | null, cfg: ArStrategyCfg): Check {
+  const price = leg.level?.price;
+  if (price == null || !range || !(range.high > range.low))
+    return { state: 'fail', kind: 'sideways', text: `${t}; ${read}: sideways, and no swing range to find its edge: no trade` };
+  const long = leg.dir === 'up';
+  const pos = (price - range.low) / (range.high - range.low);
+  const share = `${Math.round(cfg.edgeShare * 100)}%`;
+  const span = `${range.low.toFixed(2)}–${range.high.toFixed(2)}`;
+  const name = leg.level?.name ?? 'the level';
+  if (long ? pos <= cfg.edgeShare : pos >= 1 - cfg.edgeShare)
+    return { state: 'pass', text: `${t}; ${read}: sideways, a fade of the range's edge: ${name} is in the ${long ? 'lowest' : 'highest'} ${share} of ${span}` };
+  return {
+    state: 'fail',
+    kind: 'sideways',
+    text: `${t}; ${read}: sideways, and ${name} is not at the range's edge (a ${long ? 'long' : 'short'} needs the ${long ? 'lowest' : 'highest'} ${share} of ${span}): no trade`,
+  };
 }
 
 /** The course's reversal in a trend [S 1:05:06–1:05:47], at a level against the 4h trend (`gammaCounter: 'extremes'`). */
@@ -2784,13 +2946,18 @@ function counterCheck(leg: Leg, t: string, read: string, ext: number | null, cfg
     return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, and pPOC is the middle of value, not an extreme: no trade` };
   if (ext == null)
     return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, and too few earlier sessions to tell an extended move: no trade` };
-  const x = `the day's ${fade} is ${ext.toFixed(2)}× a normal day's`;
-  if (ext < cfg.counterMove)
-    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, ${x} (needs ${cfg.counterMove}×): not extended, no trade` };
+  const from = cfg.counterAnchor === 'open' ? ' from the open' : cfg.counterAnchor === 'extreme' ? ` from the day's ${leg.dir === 'up' ? 'high' : 'low'}` : '';
+  const rank = cfg.counterMeasure === 'rank';
+  const need = rank ? cfg.counterRank : cfg.counterMove;
+  const x = rank
+    ? `the day's ${fade}${from} is larger than ${Math.round(ext * 100)}% of recent sessions'`
+    : `the day's ${fade}${from} is ${ext.toFixed(2)}× ${cfg.counterMeasure === 'adr' ? "a normal day's whole range" : "a normal day's"}`;
+  if (ext < need)
+    return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, ${x} (needs ${rank ? `${Math.round(need * 100)}%` : `${need}×`}): not extended, no trade` };
   return {
     state: 'pass',
     text: `${t}; ${read}: against the trend at an extreme after an extended move: ${x} (28 Apr: he bought the put wall after a 470-point drop)`,
-    counter: `after a ${ext.toFixed(2)}× ${fade}`,
+    counter: rank ? `after a ${fade} larger than ${Math.round(ext * 100)}% of sessions` : `after a ${ext.toFixed(2)}× ${fade}`,
   };
 }
 
