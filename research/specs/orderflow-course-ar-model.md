@@ -880,6 +880,23 @@ our number) no longer gives the previous-session levels; the last full session b
 gets one new 5m trade (pVAH 25010.88 → target Friday's PDH 25192.8). A partial first day of loaded data is skipped the
 same way. Re-checked: 0 problems on 15m (5 trades) and 5m (15 trades).
 
+**Low-volume nodes and chart lines, 2026-12-19 (built, off by default, not replayed).** From `0xc6IzoJ_Nc`, transcript
+re-read in full:
+
+- His words: before the session he looks at the prior session's POC, value area, LVNs and HVNs (15:51). LVNs are
+  anywhere "inside of this profile for the day" (9:10). An LVN is "a location candidate" that still needs context and
+  confirmation (13:19); price can cross it fast or react sharply (4:23). The POC is a reference, not a target (14:04).
+- `sessionLvn` (needs `sessionLevels: 'on'`): every valley of the previous session's profile with a thicker peak on
+  both sides, holding at most 0.6 of the lower peak (`LVN_DEPTH`, ours). Named pLVN 1, 2, … from the lowest. The thin
+  top and bottom of the profile are never nodes. Zones only: an LVN is never a target.
+- A first version searched only 3 rows outside VAH / VAL (the premium/discount video's wording). It was replaced the
+  same day: it missed nodes inside value and could mark the profile's tail.
+- Chart, session volume profile settings → "Previous session, carried forward": POC / VAH / VAL, PDH / PDL, LVNs and
+  HVNs (local peaks of at least 0.6 of the POC row, ours), dashed across the next session and to the right edge.
+- The chart's lines use the 1-minute profile where it has one; the strategy uses the 5-minute candles, so they can
+  differ by a few points. HVNs are lines only, not locations.
+- Not replayed. The earlier session-level replay above was negative, so this stays a test setting.
+
 ## Whole-model calculation audit (2026-12-09)
 
 **Method.** Each step was recomputed independently, without the engine's helpers, from NIFTY futures bars (30 Sep – 9 Dec;

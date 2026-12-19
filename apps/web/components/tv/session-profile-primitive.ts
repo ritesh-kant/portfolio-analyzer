@@ -11,6 +11,7 @@ import type {
 import type { Bar } from '../../lib/tv/types';
 import { type VpSettings, VP_DEFAULTS, withAlpha } from '../../lib/tv/drawings';
 import { type VolumeProfile, profileOver } from '../../lib/tv/volume-profile';
+import { hvnPrices, lvnLevels } from '../../lib/tv/ar-strategy';
 import { logicalX } from './coords';
 
 export interface SvpOptions {
@@ -93,6 +94,66 @@ export class SessionProfilePrimitive implements ISeriesPrimitive<Time> {
     return profileOver(this.bars, fine, secs, a, b, rows, valueArea, this.cache, this.opts.fineOnly);
   }
 
+  /**
+   * The previous full session's levels (a session under 3 hours, like the Muhurat hour, is skipped as the strategy
+   * does), dashed across session `si`; on the latest session they run on to the right edge, which is where the next
+   * open will be. Each is only drawn when its setting is on.
+   */
+  private paintPrior(ctx: CanvasRenderingContext2D, w: number, si: number, rows: number, valueArea: number, decimals: number) {
+    const chart = this.chart;
+    const series = this.series;
+    if (!chart || !series) return;
+    const { vp, secs } = this.opts;
+    const [a, b] = this.sessions[si]!;
+    const visible = chart.timeScale().getVisibleLogicalRange();
+    if (!visible || b < visible.from - 1 || a > visible.to + 1) return;
+    let pa = -1;
+    let pb = -1;
+    for (let k = si - 1; k >= 0; k--) {
+      const [x, z] = this.sessions[k]!;
+      if (this.bars[z]!.time + secs - this.bars[x]!.time >= 3 * 3600) {
+        [pa, pb] = [x, z];
+        break;
+      }
+    }
+    if (pa < 0) return;
+    const prof = this.profileOf(pa, pb, rows, valueArea);
+    if (!prof || prof.maxRow <= 0) return;
+    const x0 = logicalX(chart, a - 0.5);
+    let x1 = logicalX(chart, b + 0.5);
+    if (si === this.sessions.length - 1) x1 = w;
+    if (x0 == null || x1 == null || x1 < 0 || x0 > w) return;
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = pa; j <= pb; j++) {
+      hi = Math.max(hi, this.bars[j]!.high);
+      lo = Math.min(lo, this.bars[j]!.low);
+    }
+    const lines: [string, number, string][] = [];
+    if (vp.priorLevels) lines.push(['pVAH', prof.vah, vp.vaLineColor], ['pPOC', prof.pocPrice, vp.pocColor], ['pVAL', prof.val, vp.vaLineColor]);
+    if (vp.priorHighLow) lines.push(['PDH', hi, '#b2b5be'], ['PDL', lo, '#b2b5be']);
+    if (vp.priorLvn) for (const l of lvnLevels(prof)) lines.push([l.name, l.price, '#ffa726']);
+    if (vp.priorHvn) for (const h of hvnPrices(prof)) lines.push(['pHVN', h, '#26a69a']);
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    for (const [name, price, color] of lines) {
+      const ly = series.priceToCoordinate(price);
+      if (ly == null) continue;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.max(0, x0), ly);
+      ctx.lineTo(x1, ly);
+      ctx.stroke();
+      ctx.fillText(`${name} ${price.toFixed(decimals)}`, Math.max(0, x0) + 4, ly - 2);
+    }
+    ctx.restore();
+  }
+
   private paint(ctx: CanvasRenderingContext2D, w: number) {
     const chart = this.chart;
     const series = this.series;
@@ -104,7 +165,10 @@ export class SessionProfilePrimitive implements ISeriesPrimitive<Time> {
     const rows = this.opts.rows > 0 ? this.opts.rows : 24;
     const fromRight = vp.placement === 'right';
 
-    for (const [a, b] of this.sessions) {
+    const carry = vp.priorLevels === true || vp.priorHighLow === true || vp.priorLvn === true || vp.priorHvn === true;
+    for (let si = 0; si < this.sessions.length; si++) {
+      const [a, b] = this.sessions[si]!;
+      if (carry && si > 0) this.paintPrior(ctx, w, si, rows, vp.valueArea / 100, decimals);
       if (b < visible.from - 1 || a > visible.to + 1) continue;
       const x0 = logicalX(chart, a - 0.5);
       const x1 = logicalX(chart, b + 0.5);

@@ -6836,6 +6836,7 @@ export function TvChart({
           rows={indicators.find((i) => i.id === settingsId)!.length}
           defaults={SVP_DEFAULTS}
           widthLabel="Width (% of session)"
+          prior
           onChange={({ vp, rows }) =>
             setIndicators((list) =>
               list.map((i) => (i.id === settingsId ? { ...i, vp, length: rows } : i)),

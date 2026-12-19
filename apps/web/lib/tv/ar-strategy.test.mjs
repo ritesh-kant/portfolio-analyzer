@@ -723,6 +723,9 @@ test('first-hour range (ibLevels, 2026-12-18): failed auctions at its edges, con
   );
   // still outside the range: no trade yet, the read says why
   assert.match(r.reads[25].checks.location.text, /broke below the IB low 99\.50: a failed auction needs a close back inside/);
+  // the stacked-imbalance fill filter applies to IB fills too: with no footprint stacks to check, nothing is taken
+  assert.equal(AR_STRATEGY_DEFAULTS.ibRequireStack, false);
+  assert.equal(runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...cfg, ibLevels: true, ibRequireStack: true } }).trades.filter((t) => t.confirmIndex >= 20).length, 0);
   // the VWAP option refuses the middle when VWAP is not near it (here it is: 0.33 away on a 11-point range)
   assert.equal(runAr(bars, { timeZone: TZ, chartSecs: H, cfg: { ...cfg, ibLevels: true, ibVwap: true } }).trades.filter((t) => t.confirmIndex >= 20).length, 3);
 });

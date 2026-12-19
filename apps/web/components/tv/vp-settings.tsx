@@ -15,6 +15,8 @@ interface Props {
   defaultRows?: number;
   /** Label of the width input. */
   widthLabel?: string;
+  /** Session profile: offer the previous-session level options. */
+  prior?: boolean;
   onChange: (next: { vp: VpSettings; rows: number }) => void;
   onClose: () => void;
 }
@@ -83,6 +85,7 @@ export function VpSettingsDialog({
   defaults = VP_DEFAULTS,
   defaultRows = DEFAULT_ROWS,
   widthLabel = 'Width (% of box)',
+  prior = false,
   onChange,
   onClose,
 }: Props) {
@@ -191,6 +194,15 @@ export function VpSettingsDialog({
                 <Swatch value={vp.vaLineColor} onChange={(vaLineColor) => set({ vaLineColor })} />
               </div>
               <Check label="Price labels" checked={vp.showLabels} onChange={(showLabels) => set({ showLabels })} />
+              {prior ? (
+                <>
+                  <H>Previous session, carried forward</H>
+                  <Check label="POC / VAH / VAL across the next session" checked={vp.priorLevels === true} onChange={(priorLevels) => set({ priorLevels })} />
+                  <Check label="High / low (PDH / PDL)" checked={vp.priorHighLow === true} onChange={(priorHighLow) => set({ priorHighLow })} />
+                  <Check label="Low-volume nodes (LVN)" checked={vp.priorLvn === true} onChange={(priorLvn) => set({ priorLvn })} />
+                  <Check label="High-volume nodes (HVN) besides the POC" checked={vp.priorHvn === true} onChange={(priorHvn) => set({ priorHvn })} />
+                </>
+              ) : null}
               <H>Background</H>
               <div className="flex items-center gap-2">
                 <Check label="Fill box" checked={vp.showBackground} onChange={(showBackground) => set({ showBackground })} />

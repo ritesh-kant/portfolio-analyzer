@@ -46,7 +46,7 @@ import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
 import type { Bar, FootprintCandle } from './types';
 import { tickSessionProfile } from './tick-profile.ts';
-import { VALUE_AREA, buildProfile, profileOver } from './volume-profile.ts';
+import { VALUE_AREA, type VolumeProfile, buildProfile, profileOver } from './volume-profile.ts';
 
 /**
  * The Auction Resolution strategy (phase 2 of research/specs/ar-model-chart-strategy-plan.md): his four steps
@@ -249,6 +249,8 @@ export interface ArStrategyCfg {
   gammaRequireStack: boolean;
   /** Previous-session levels: the same stacked-imbalance fill filter. */
   sessionRequireStack: boolean;
+  /** First-hour range (`ibLevels`): the same stacked-imbalance fill filter. */
+  ibRequireStack: boolean;
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -426,6 +428,14 @@ export interface ArStrategyCfg {
    */
   sessionLevels: 'off' | 'on';
   /**
+   * With `sessionLevels: 'on'`: also the previous session's low-volume nodes (LVNs) as locations (`0xc6IzoJ_Nc` 15:51,
+   * "a location candidate", 13:19): every valley of its profile with a thicker peak on both sides (`lvnLevels`,
+   * threshold `LVN_DEPTH` OURS), named pLVN 1, 2, … from the lowest. They are zones only, never a target (price moves
+   * fast through a thin area).
+   * False (default) = no LVN levels, so a saved preset behaves exactly as before.
+   */
+  sessionLvn: boolean;
+  /**
    * The first hour's range ("initial balance", IB) as a location, OFF by default (2026-12-18, from the "boring
    * strategy" video `LfSeAMzKjwM` 10:48–17:46: the IB high, low and middle, two setups). The footprint confirms both,
    * as every trade here:
@@ -602,10 +612,12 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   requireOutsideValue: false,
   gammaRequireOutside: false,
   sessionRequireOutside: false,
+  sessionLvn: false,
   allowWarnings: true,
   requireStack: false,
   gammaRequireStack: false,
   sessionRequireStack: false,
+  ibRequireStack: false,
   absorbVol: 1.5,
   flipShare: 0.1,
   flowRule: 'tree',
@@ -1474,7 +1486,7 @@ function runArStrategyOne(
     return zoneAt(fillZones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null, leg: Leg) =>
-    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? false : cfg.requireStack)
+    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -1542,7 +1554,7 @@ function runArStrategyOne(
           break;
         }
       }
-      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows, cfg.sessionProfile === 'ticks' ? profileTape() : undefined) : [];
+      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows, cfg.sessionProfile === 'ticks' ? profileTape() : undefined, cfg.sessionLvn === true) : [];
       sLevels.set(ss, lv);
     }
     return lv;
@@ -2987,14 +2999,56 @@ function makeGammaLeg(l: GammaLevelInfo, strike: number, dir: 'up' | 'down', ban
 }
 
 /**
+ * `sessionLvn`: a valley is a low-volume node when it holds at most this share of the lower of the two peaks either
+ * side of it (OURS: he gives no number, only "thin participation ... the market moved quickly").
+ */
+export const LVN_DEPTH = 0.6;
+/** A high-volume node besides the POC: a local peak holding at least this share of the POC row (OURS). Chart only. */
+export const HVN_SHARE = 0.6;
+
+/**
+ * The profile's low-volume nodes (`0xc6IzoJ_Nc` 4:16, 9:10: thin areas anywhere "inside of this profile for the day"):
+ * every valley, a row thinner than the row below it and no thicker than the row above, that has a thicker peak on both
+ * sides and holds at most `LVN_DEPTH` of the lower of those peaks. The profile's top and bottom rows thin out by
+ * nature and are never nodes (no peak beyond them). Named pLVN 1, 2, … from the lowest price; the price is the row's middle.
+ */
+export function lvnLevels(p: VolumeProfile, src?: 'ticks' | 'fallback'): SessionLevel[] {
+  const v = p.rows.map((r) => r.up + r.down);
+  const n = v.length;
+  // highest row volume below / above each row
+  const below: number[] = new Array(n).fill(0);
+  const above: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) below[i] = Math.max(below[i - 1]!, v[i - 1]!);
+  for (let i = n - 2; i >= 0; i--) above[i] = Math.max(above[i + 1]!, v[i + 1]!);
+  const out: SessionLevel[] = [];
+  for (let i = 1; i < n - 1; i++) {
+    if (!(v[i]! < v[i - 1]! && v[i]! <= v[i + 1]!)) continue;
+    const peak = Math.min(below[i]!, above[i]!);
+    if (peak > 0 && v[i]! <= peak * LVN_DEPTH) out.push({ name: `pLVN ${out.length + 1}`, price: p.rows[i]!.price + p.step / 2, src });
+  }
+  return out;
+}
+
+/** The profile's high-volume nodes besides the POC: local peaks of at least `HVN_SHARE` of the POC row (row middles). Chart only. */
+export function hvnPrices(p: VolumeProfile): number[] {
+  const v = p.rows.map((r) => r.up + r.down);
+  const out: number[] = [];
+  for (let i = 0; i < v.length; i++) {
+    if (i === p.poc || v[i]! < p.maxRow * HVN_SHARE) continue;
+    if (v[i]! > (v[i - 1] ?? -1) && v[i]! >= (v[i + 1] ?? -1)) out.push(p.rows[i]!.price + p.step / 2);
+  }
+  return out;
+}
+
+/**
  * `sessionLevels`: a session shorter than this does not give the previous-session levels; the one before it does.
  * 3 hours (OURS): NSE's regular session is 6¼ h, a half day or late open still passes, the Muhurat hour does not.
  */
 const MIN_LEVEL_SESSION_SECS = 3 * 3600;
 
 /** A previous-session level (`sessionLevels`): PDH, PDL, pVAH, pPOC or pVAL. */
-interface SessionLevel {
-  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL';
+export interface SessionLevel {
+  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}`;
   price: number;
   /** Where a value-area level came from when `sessionProfile` is 'ticks': the ticks, or the candles (not covered). */
   src?: 'ticks' | 'fallback';
@@ -3014,6 +3068,8 @@ function previousSessionLevels(
   rows: number,
   /** `sessionProfile: 'ticks'`: the tape to build the value area from; undefined = from the candles. */
   tape?: readonly TapeStep[],
+  /** `sessionLvn`: add the thin-volume levels just outside the value area. */
+  lvn = false,
 ): SessionLevel[] {
   if (to < from) return [];
   let hi = -Infinity;
@@ -3030,12 +3086,18 @@ function previousSessionLevels(
   const t = tape ? tickSessionProfile(bars, from, to, secs, tape, VALUE_AREA) : null;
   if (t) {
     out.push({ name: 'pVAH', price: t.vah, src: 'ticks' }, { name: 'pPOC', price: t.pocPrice, src: 'ticks' }, { name: 'pVAL', price: t.val, src: 'ticks' });
+    // the tick profile has no rows to search: LVNs come from the candles' profile
+    if (lvn) {
+      const pc = profileOver(bars, fine, secs, from, to, rows, VALUE_AREA);
+      if (pc) out.push(...lvnLevels(pc));
+    }
     return out.filter((l) => Number.isFinite(l.price));
   }
   // from the 1-minute candles when they cover the whole session (`profileOver`), else the chart's candles
   const p = profileOver(bars, fine, secs, from, to, rows, VALUE_AREA);
   const src = tape ? 'fallback' : undefined;
   if (p) out.push({ name: 'pVAH', price: p.vah, src }, { name: 'pPOC', price: p.pocPrice, src }, { name: 'pVAL', price: p.val, src });
+  if (p && lvn) out.push(...lvnLevels(p, src));
   return out.filter((l) => Number.isFinite(l.price));
 }
 
@@ -3057,6 +3119,8 @@ function sessionTarget(
   let best: { name: string; price: number } | null = null;
   for (const l of levels) {
     if (skip != null && Math.abs(l.price - skip) < 1e-9) continue;
+    // a low-volume node is a location, never a target
+    if (l.name.startsWith('pLVN')) continue;
     if (long ? l.price <= from : l.price >= from) continue;
     if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
   }

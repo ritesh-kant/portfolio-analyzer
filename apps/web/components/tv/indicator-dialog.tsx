@@ -643,7 +643,7 @@ const GROUP_KEYS = {
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
-    'sessionLevels', 'sessionProfile', 'ibLevels', 'ibMinutes', 'ibVwap',
+    'sessionLevels', 'sessionProfile', 'sessionLvn', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack',
     'requireOutsideValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio', 'parallelZones',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'absorbVol', 'flipShare', 'confirmWithin'],
@@ -824,6 +824,7 @@ export function ArStrategyFields({
         v.gammaLocations && v.gammaRequireStack ? `gamma fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
         v.sessionLevels === 'on' && v.sessionRequireOutside ? 'session-level zone outside the previous value area' : null,
         v.sessionLevels === 'on' && v.sessionRequireStack ? `session-level fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
+        v.ibLevels && v.ibRequireStack ? `first-hour fill in a ${v.stackRatio ?? 3}× stacked imbalance` : null,
       ].filter(Boolean).join(' · ');
   const flowName = {
     tree: 'His decision tree (aggression fails, delta flips)',
@@ -879,17 +880,19 @@ export function ArStrategyFields({
     </div>
   );
   const zoneFilters = (
-    outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside',
-    stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack',
+    outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside' | null,
+    stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack' | 'ibRequireStack',
     valueLabel: string,
   ) => (
     <>
-        <Check
-          label={valueLabel}
-          changed={changed(outsideKey)}
-          checked={v[outsideKey]}
-          onChange={(on) => set({ [outsideKey]: on })}
-        />
+        {outsideKey && (
+          <Check
+            label={valueLabel}
+            changed={changed(outsideKey)}
+            checked={v[outsideKey]}
+            onChange={(on) => set({ [outsideKey]: on })}
+          />
+        )}
         <Check
           label="Fill must be in a stacked-imbalance zone (estimated)"
           changed={changed(stackKey)}
@@ -1375,7 +1378,7 @@ export function ArStrategyFields({
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionProfile', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
+        {sub('Previous-session levels (test)', ['sessionLevels', 'sessionProfile', 'sessionLvn', 'sessionRequireOutside', 'sessionRequireStack', 'stackRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
@@ -1392,13 +1395,19 @@ export function ArStrategyFields({
             <option value="ticks">Recorded ticks (exact)</option>
           </select>
         </label>
+        <Check
+          label="Also its low-volume nodes (LVN): thin areas of its profile (zones only, never a target)"
+          changed={changed('sessionLvn')}
+          checked={v.sessionLvn === true}
+          onChange={(on) => set({ sessionLvn: on })}
+        />
         {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area')}
         </>, {
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),
           offNote: "Off (default): the previous session's high, low and value area (PDH / PDL, VAH / POC / VAL) are not locations.",
         })}
-        {sub('First-hour range (test)', ['ibLevels', 'ibMinutes', 'ibVwap'], <>
+        {sub('First-hour range (test)', ['ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'stackRatio'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           The first hour&apos;s high, low and middle (&quot;initial balance&quot;), from the levels-trading video. Failed
           auction: price breaks outside the range, the footprint shows it failing and a candle closes back inside; trade
@@ -1419,6 +1428,7 @@ export function ArStrategyFields({
           checked={v.ibVwap}
           onChange={(on) => set({ ibVwap: on })}
         />
+        {zoneFilters(null, 'ibRequireStack', '')}
         </>, {
           on: !!v.ibLevels,
           onChange: (on) => set({ ibLevels: on }),

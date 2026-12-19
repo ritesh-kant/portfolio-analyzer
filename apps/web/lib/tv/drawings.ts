@@ -265,6 +265,16 @@ export interface VpSettings {
   showBackground: boolean;
   backgroundColor: string;
   backgroundOpacity: number;
+  /**
+   * Session volume profile only, all OFF when absent (saved indicators have none of these keys):
+   * `priorLevels` = carry the previous session's POC / VAH / VAL across the next session (and, on the latest session,
+   * to the right edge), dashed, so they are on the chart at the open; `priorHighLow` = the same for its high and low
+   * (PDH / PDL); `priorLvn` = its low-volume nodes (the strategy's pLVN levels); `priorHvn` = its high-volume nodes besides the POC.
+   */
+  priorLevels?: boolean;
+  priorHighLow?: boolean;
+  priorLvn?: boolean;
+  priorHvn?: boolean;
 }
 
 /** TradingView's look: width 30% of the box, rows blue (up) / yellow (down), value area brighter, red POC and blue VAH/VAL. */
