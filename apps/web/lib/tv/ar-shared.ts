@@ -41,7 +41,7 @@ export function traderPart(cfg: Cfg | undefined): Cfg {
 }
 
 /** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
-export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack'];
+export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'valueStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack'];
 
 /**
  * The settings of a preset the trader has not run live before (chart-only tests set to something other than their

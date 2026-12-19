@@ -241,6 +241,10 @@ export interface ArStrategyCfg {
   gammaRequireOutside: boolean;
   /** Previous-session levels: the level's zone must sit outside the previous session's value area. */
   sessionRequireOutside: boolean;
+  /** Value migration (`valueMigration`): the zone must sit outside the 30-day composite's value area (its own switch, not the previous-session one). */
+  valueMigrationRequireOutside: boolean;
+  /** Stacked value-area highs / lows (`valueStack`): the same, its own switch. */
+  valueStackRequireOutside: boolean;
   /** Take a setup even when a step only warns (never when one fails). */
   allowWarnings: boolean;
   /** Fib zone: only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
@@ -251,6 +255,10 @@ export interface ArStrategyCfg {
   sessionRequireStack: boolean;
   /** First-hour range (`ibLevels`): the same stacked-imbalance fill filter. */
   ibRequireStack: boolean;
+  /** Value migration (`valueMigration`): the same stacked-imbalance fill filter, its own switch. */
+  valueMigrationRequireStack: boolean;
+  /** Stacked value-area highs / lows (`valueStack`): the same stacked-imbalance fill filter, its own switch. */
+  valueStackRequireStack: boolean;
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -427,6 +435,52 @@ export interface ArStrategyCfg {
    * next of these levels past the entry, else today's high / low so far (OURS). 'off' (default) = not locations.
    */
   sessionLevels: 'off' | 'on';
+  /**
+   * Value migration as a location (2026-12-19, `eFWFD_fpW1Q` 10:02–13:16: "the first thing that we're looking at is
+   * where is value and how is it moving … value up structure, value down structure, value moving sideways", ending
+   * "that's how the location is determined using volume"; condensed course 19:30–24:05 lists it among the levels that
+   * refine the location). Read before each session from finished sessions only (`valueMigrationAt`): the weekly value
+   * areas (his four boxed weeks plus the week in progress) and the last two full sessions' value areas, each pair
+   * stepping up, stepping down or overlapping (sideways: any shared price, as in his frame at 11:37).
+   * True: when value is stepping up, the top of the previous session's value area (pVAH) is a long location while
+   * price is above it ("hold above prior value … sellers fail to reclaim back into prior value", 12:44–13:07); when it
+   * is stepping down, the bottom (pVAL) is a short location while price is below it. Sideways value adds no location.
+   * The zone, cancel rule and target are those of a previous-session level (`sessionLevels`, band and target OURS),
+   * Its fill filters are its own: `valueMigrationRequireStack`, and `valueMigrationRequireOutside`, which reads the
+   * 30-day composite's value area (OURS; the zone always touches the previous session's value area, being its edge).
+   * The sessions' step decides the direction, the weeks' step when the sessions overlap, the two disagreeing = none
+   * (OURS: he gives no combination rule). The read and the 30-day composite profile's POC and value area are written
+   * on the location line (context, as he uses the composite).
+   * False (default) = not read, so a saved preset (and the trader's control doc, which has no such key) trades exactly
+   * as before.
+   */
+  valueMigration: boolean;
+  /**
+   * Stacked value-area highs / lows as a location (2026-12-19; `eFWFD_fpW1Q` 5:45–9:53 and 11:54–13:24,
+   * `XEQGkLfirgo` 9:36–11:52). His words: "value area high of the regular trading hours … of the extended trading
+   * hours … then the following day, value area high of the prior RTH"; "we created a ceiling here over multiple
+   * sessions that are clustering around the same area … over the past three sessions … we were having trouble breaking
+   * above it"; then price breaks through, and "we should be trying to hold above it … sellers fail to reclaim back
+   * into prior value"; "in the event that we actually accept below prior value … we may consolidate or even move
+   * lower". On his chart (frame 12:18) the location is a BOX drawn around the clustered highs, 30,795.00–30,822.25.
+   * True: read before each session from the last `VS_SESSIONS` (3) full sessions (`valueStackAt`). When their VAHs
+   * cluster, the box from the lowest to the highest of them is a ceiling: once a candle closes above the box ("push
+   * above this level and … hold outside of it") it is a LONG location on the retest; price coming back into the box
+   * is the touch, the footprint confirms sellers failing as at every location, and a candle closing below the box
+   * (accepted back into prior value) cancels it. The target is the monthly ceiling past the entry (`XEQ` 9:59 "a
+   * monthly ceiling target", 11:48), read here as the high of the last 30 days' sessions (OURS); when price is already
+   * past it, the next previous-session level, else today's high.
+   * Mirrored for VALs: a floor, short below it once a candle closed below the box (OURS: he shows only the ceiling;
+   * shorts mirror longs throughout the model).
+   * OURS: NSE has no overnight session, so his three profiles (RTH, ETH, prior RTH) are the last three regular
+   * sessions; "clustering" = the edges lie within `VS_SPREAD` (0.25) of those sessions' average value-area height
+   * (his box is 27 points against value areas about 140–235 tall); a box thinner than a previous-session level's band
+   * (`gammaBand` × ATR either side) is widened to it. The filters are those of a previous-session level
+   * (its own `valueStackRequireStack` and `valueStackRequireOutside`, which reads the 30-day composite's value area as for `valueMigration`).
+   * False (default) = not read, so a saved preset (and the trader's control doc, which has no such key) trades exactly
+   * as before.
+   */
+  valueStack: boolean;
   /**
    * With `sessionLevels: 'on'`: also the previous session's low-volume nodes (LVNs) as locations (`0xc6IzoJ_Nc` 15:51,
    * "a location candidate", 13:19): every valley of its profile with a thicker peak on both sides (`lvnLevels`,
@@ -612,11 +666,17 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   requireOutsideValue: false,
   gammaRequireOutside: false,
   sessionRequireOutside: false,
+  valueMigrationRequireOutside: false,
+  valueStackRequireOutside: false,
   sessionLvn: false,
+  valueMigration: false,
+  valueStack: false,
   allowWarnings: true,
   requireStack: false,
   gammaRequireStack: false,
   sessionRequireStack: false,
+  valueMigrationRequireStack: false,
+  valueStackRequireStack: false,
   ibRequireStack: false,
   absorbVol: 1.5,
   flipShare: 0.1,
@@ -807,7 +867,7 @@ export interface ArTrade {
 }
 
 /** The four ways the strategy finds a location. */
-export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib';
+export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack';
 
 export interface StopMove {
   index: number;
@@ -908,6 +968,10 @@ interface Leg {
   farName: string;
   /** What the checklist calls it: a swing leg, the week range, a gamma level, or a previous-session level. */
   noun: 'swing' | 'week range' | 'gamma level' | 'session level' | 'ib level';
+  /** A previous-session level that is the `valueMigration` location (pVAH long in value up, pVAL short in value down). */
+  vm?: boolean;
+  /** The `valueStack` location: the box around the clustered value-area highs (long above) or lows (short below). */
+  vs?: boolean;
   /** An IB zone (`ibLevels`): today's first-hour range and the session VWAP at the latest candle. */
   ib?: { hi: number; lo: number; mid: number; vwap: number | null };
   /** The level this zone is built on (a gamma or previous-session level): its name, chart price, strike and labels. */
@@ -958,7 +1022,7 @@ interface LegCtx {
 }
 
 /** A gamma level's kind, or 'session': a previous-session level (`sessionLevels`). */
-type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'ib';
+type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'session stack' | 'ib';
 const KIND_WORD: Record<LevelKind, string> = {
   flip: 'gamma flip',
   wall: 'wall',
@@ -968,10 +1032,13 @@ const KIND_WORD: Record<LevelKind, string> = {
   session: 'previous session',
   'session ticks': 'previous session, from ticks',
   'session fallback': 'previous session, from candles: ticks do not cover it',
+  'session stack': 'stacked value-area edges',
   ib: 'first-hour range',
 };
 /** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
 const levelName = (l: { name: string; price: number; kind: LevelKind; labels: string[] }) => {
+  // `valueStack`: "stacked VAH 30795.00–30822.25 (3 sessions' value-area highs 30795.00 · 30815.00 · 30822.25)"
+  if (l.kind === 'session stack') return `${l.name} ${l.labels[0] ?? l.price.toFixed(2)}${l.labels[1] ? ` (${l.labels[1]})` : ''}`;
   const what = l.kind === 'wall' ? (l.name.startsWith('C') ? 'call wall' : 'put wall') : KIND_WORD[l.kind];
   const extra = l.kind !== 'stack' ? l.labels.filter((x) => x !== l.name && x !== 'HVL') : [];
   return `${l.name} ${l.price.toFixed(2)} (${what}${extra.length ? `, also ${extra.join('·')}` : ''})`;
@@ -1016,7 +1083,9 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
   k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
 
 /** Which location technique a leg comes from. */
-const sourceOf = (l: Pick<Leg, 'noun'>): LocationSource => (l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
+/** A leg's noun as written in the checklist and on a trade: a `valueMigration` zone says so. */
+const nounOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs'>): string => (l.vs ? 'stacked value' : l.vm ? 'value migration' : l.noun);
+const sourceOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs'>): LocationSource => (l.vs ? 'stack' : l.vm ? 'value' : l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
 
 function makeLeg(bars: Bar[], from: Pivot, to: Pivot, rows: number, zone: ArStrategyCfg['zone'], noun: Leg['noun'] = 'swing'): Leg {
   const span = to.price - from.price;
@@ -1204,14 +1273,16 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   const only = (fib: boolean, gamma: boolean, sess: boolean, ib = false): Partial<ArStrategyCfg> => ({
     fibZones: fib,
     gammaLocations: gamma,
-    sessionLevels: sess ? 'on' : 'off',
+    sessionLevels: sess && c.sessionLevels === 'on' ? 'on' : 'off',
+    valueMigration: sess && c.valueMigration === true,
+    valueStack: sess && c.valueStack === true,
     ibLevels: ib,
     parallelZones: false,
   });
   const sources: Partial<ArStrategyCfg>[] = [];
   if (c.fibZones) sources.push(only(true, false, false));
   if (c.gamma === 'levels' && c.gammaLocations) sources.push(only(false, true, false));
-  if (c.sessionLevels === 'on') sources.push(only(false, false, true));
+  if (c.sessionLevels === 'on' || c.valueMigration === true || c.valueStack === true) sources.push(only(false, false, true));
   if (c.ibLevels) sources.push(only(false, false, false, true));
   if (sources.length < 2) return runArStrategyOne(bars, opts);
   return mergeZoneRuns(
@@ -1364,7 +1435,7 @@ function runArStrategyOne(
   const skips: ArSkip[] = [];
   const ends: ArSetupEnd[] = [];
   /** A location in words: a trade on it carries the same text, so setups and trades on one location can be matched. */
-  const locName = (l: Leg): string => (l.level ? `${l.noun} ${levelName(l.level)}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
+  const locName = (l: Leg): string => (l.level ? `${nounOf(l)} ${levelName(l.level)}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
   if (bars.length < 3) return { reads, trades, skips };
 
   const pivots = swings(bars, cfg.swingMult).pivots;
@@ -1486,7 +1557,7 @@ function runArStrategyOne(
     return zoneAt(fillZones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null, leg: Leg) =>
-    !(leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
+    !(leg.vs ? cfg.valueStackRequireStack : leg.vm ? cfg.valueMigrationRequireStack : leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -1558,6 +1629,35 @@ function runArStrategyOne(
       sLevels.set(ss, lv);
     }
     return lv;
+  };
+  const vmOn = cfg.valueMigration === true;
+  /** `valueMigration`: the read for the session starting at `ss`, from the finished sessions before it (memoised). */
+  const migrations = new Map<number, ValueMigration | null>();
+  const migrationAt = (ss: number): ValueMigration | null => {
+    if (!migrations.has(ss)) migrations.set(ss, valueMigrationAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows));
+    return migrations.get(ss)!;
+  };
+  const vsOn = cfg.valueStack === true;
+  /** `valueStack`: the read for the session starting at `ss`, from the finished sessions before it (memoised). */
+  const stacks = new Map<number, ValueStack | null>();
+  const valueStackOf = (ss: number): ValueStack | null => {
+    if (!stacks.has(ss)) stacks.set(ss, valueStackAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows));
+    return stacks.get(ss)!;
+  };
+  /**
+   * `valueStack`: the monthly ceiling (floor) past `from`, his target; when price is already past it, a
+   * previous-session level's target (the next of those levels, else today's high / low so far).
+   */
+  const stackTarget = (dir: 'long' | 'short', from: number, i: number, skip?: number): { name: string; price: number } | null => {
+    const m = valueStackOf(sessionStart)?.month;
+    if (m && (dir === 'long' ? m.high > from : m.low < from))
+      return { name: `${m.sessions}-session ${dir === 'long' ? 'high' : 'low'} (monthly ${dir === 'long' ? 'ceiling' : 'floor'})`, price: dir === 'long' ? m.high : m.low };
+    return sessionTarget(levelsAt(sessionStart), dir, from, bars, sessionStart, i, skip);
+  };
+  /** `valueMigration`: does the zone [near, far] overlap the 30-day composite's value area (null when there is none)? */
+  const insideComposite = (near: number, far: number): boolean | null => {
+    const c = migrationAt(sessionStart)?.composite;
+    return c ? Math.min(near, far) < c.vah && Math.max(near, far) > c.val : null;
   };
   /** Does the zone [near, far] overlap the previous session's value area (null when there is none)? */
   const insidePriorValue = (near: number, far: number): boolean | null => {
@@ -1892,17 +1992,25 @@ function runArStrategyOne(
     // ── previous-session levels as locations (`sessionLevels: 'on'`): PDH, PDL and the prior VAH / POC / VAL ──
     const sessLegs: Leg[] = [];
     const sBand = (a14[i] ?? 0) * cfg.gammaBand;
-    if (cfg.sessionLevels === 'on' && sessionStart > 0 && sBand > 0) {
+    if ((cfg.sessionLevels === 'on' || vmOn) && sessionStart > 0 && sBand > 0) {
       const lv = levelsAt(sessionStart);
       const side = (p: number) => (b.close > p + sBand ? 'up' : b.close < p - sBand ? 'down' : null);
+      // `valueMigration` alone: only the edge of prior value that value is migrating away from, in that direction
+      const vmBias = vmOn ? (migrationAt(sessionStart)?.bias ?? 'balance') : 'balance';
+      const isVm = (name: SessionLevel['name'], dir: 'up' | 'down') =>
+        (vmBias === 'up' && name === 'pVAH' && dir === 'up') || (vmBias === 'down' && name === 'pVAL' && dir === 'down');
       for (const l of lv) {
         for (const dir of ['up', 'down'] as const) {
+          if (cfg.sessionLevels !== 'on' && !isVm(l.name, dir)) continue;
           const key = `s${sessionStart}|${l.name}|${dir}`;
           let s = sLegs.get(key) ?? null;
           const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
           if ((!s || again) && side(l.price) === dir) {
             const made = makeSessionLeg(l, dir, sBand, i);
-            if (cfg.sessionRequireOutside) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
+            if (isVm(l.name, dir)) made.vm = true;
+            // a value-migration zone sits on the edge of the previous value area by construction, so its "outside
+            // value" filter reads the 30-day composite's value area instead (where "all the business is being done")
+            if (made.vm ? cfg.valueMigrationRequireOutside : cfg.sessionRequireOutside) made.insideValue = made.vm ? insideComposite(made.zoneNear, made.zoneFar) : insidePriorValue(made.zoneNear, made.zoneFar);
             made.trades = s?.trades ?? 0;
             s = made;
             sLegs.set(key, s);
@@ -1918,6 +2026,39 @@ function runArStrategyOne(
           [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
           sessLegs.push(s);
         }
+      }
+    }
+    // ── stacked value-area highs / lows (`valueStack`): the box around the last three sessions' clustered edges ──
+    if (vsOn && sessionStart > 0 && sBand > 0) {
+      const st = valueStackOf(sessionStart);
+      for (const dir of ['up', 'down'] as const) {
+        const edge = dir === 'up' ? st?.ceiling : st?.floor;
+        if (!edge) continue;
+        // his box, from the lowest to the highest of the clustered edges; at least a session level's band tall (OURS)
+        const mid = (edge.lo + edge.hi) / 2;
+        const half = Math.max((edge.hi - edge.lo) / 2, sBand);
+        const [top, bottom] = [mid + half, mid - half];
+        const key = `v${sessionStart}|${dir}`;
+        let s = sLegs.get(key) ?? null;
+        const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
+        // the breakout: a candle closed outside the box ("push above this level and … hold outside of it")
+        if ((!s || again) && (dir === 'up' ? b.close > top : b.close < bottom)) {
+          const made = makeStackLeg(edge, dir, top, bottom, i);
+          if (cfg.valueStackRequireOutside) made.insideValue = insideComposite(made.zoneNear, made.zoneFar);
+          made.trades = s?.trades ?? 0;
+          s = made;
+          sLegs.set(key, s);
+        }
+        if (!s || s.dead) continue;
+        if (s.touchIndex == null) {
+          // the widened box follows ATR until price reaches it
+          s.zoneNear = dir === 'up' ? top : bottom;
+          s.zoneFar = dir === 'up' ? bottom : top;
+        }
+        // provisional target from the box (the decision re-measures it from the entry)
+        const t = stackTarget(dir === 'up' ? 'long' : 'short', s.zoneNear, i);
+        [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
+        sessLegs.push(s);
       }
     }
     // ── the first hour's range as locations (`ibLevels`): failed auction at its edges, continuation at its middle ──
@@ -1999,7 +2140,7 @@ function runArStrategyOne(
     // `gamma: 'levels'`, "the place to trade is the one price is in now": a location price reached and has since left,
     // while this candle trades in another live zone that price has reached, gives way to that one (26 Nov: the HVL
     // short stayed the location for an hour after price had dropped into the Fib zone and the put wall)
-    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || cfg.ibLevels) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
+    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || vmOn || vsOn || cfg.ibLevels) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
       const others = [...(cfg.fibZones ? [weekLeg, swingLeg] : []), ...levelLegs].filter(
         (l): l is Leg => l != null && l !== active && !l.dead && l.touchIndex != null && inZone(l, b),
       );
@@ -2035,7 +2176,7 @@ function runArStrategyOne(
     if (levelLegs.length && !leg?.level) {
       const g = levelLegs.filter((l) => !l.dead).sort((x, y) => Math.abs(b.close - x.zoneNear) - Math.abs(b.close - y.zoneNear))[0];
       if (g?.level)
-        watching = `${g.noun} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
+        watching = `${nounOf(g)} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
     }
     const gammaEnv = (l: Leg): Check => {
       const ext = extendedMove(l, movesNow(sessionStart > 0 ? bars[sessionStart - 1]!.close : null), dayMoves, cfg);
@@ -2064,6 +2205,8 @@ function runArStrategyOne(
     };
     if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
     if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
+    if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close);
+    if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close);
     if (open) {
       checks.confirmation = { state: 'pass', text: `in a ${open.dir} from ${open.entry.toFixed(2)}` };
     } else if (pending) {
@@ -2131,6 +2274,11 @@ function runArStrategyOne(
         if (leg.noun === 'ib level') {
           // an IB zone: its target was set with it (the middle for a failed auction, the far edge for a continuation)
           target = leg.target;
+        } else if (leg.vs && leg.level) {
+          // stacked value: the monthly ceiling / floor past the entry (his target), else as a previous-session level
+          const t = stackTarget(dir, entryPx, i);
+          target = t ? t.price : NaN;
+          leg.targetName = t?.name;
         } else if (leg.noun === 'session level' && leg.level) {
           // a previous-session level: the next one past the entry, else today's high / low so far (OURS)
           const t = sessionTarget(sLevels.get(sessionStart) ?? [], dir, entryPx, bars, sessionStart, i, leg.level.price);
@@ -2857,7 +3005,7 @@ function gammaEnvCheck(
   range: { high: number; low: number } | null = null,
 ): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
-  const t = `${leg.noun} ${idea}`;
+  const t = `${leg.vs ? nounOf(leg) : leg.noun} ${idea}`;
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
   if (dir == null) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
@@ -3183,6 +3331,269 @@ function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: nu
 }
 
 /**
+ * `valueMigration`: two value areas count as overlapping (sideways) when they share more than this share of the
+ * narrower one. 0 = any shared price is overlapping, as he draws it (`eFWFD_fpW1Q` frame 11:37: four weekly value
+ * areas boxed, ≈29,712–30,100, 29,354–29,830, 29,656–29,933, 29,365–29,928; the first two share only about 30 % of
+ * the narrower one and he still calls all four "overlapping … sideways"; the week he calls the move up, ≈30,600–31,000,
+ * shares nothing with them).
+ */
+export const VM_OVERLAP = 0;
+/** `valueMigration`: a finished week needs this many full sessions to be compared (OURS: skips a partial first week of data). */
+const VM_WEEK_SESSIONS = 3;
+/** `valueMigration`: weekly value areas compared, newest last: the four he boxes, plus the week in progress. */
+const VM_WEEKS = 5;
+/** `valueMigration`: the composite profile's look-back, his "composite profile that looks over the past 30 days". */
+const VM_COMPOSITE_DAYS = 30;
+
+export type VaStep = 'up' | 'down' | 'overlap';
+export interface ValueArea {
+  vah: number;
+  val: number;
+  poc: number;
+}
+export interface ValueMigration {
+  /**
+   * The newest weekly value area against the one before it; null with fewer than two weeks. The newest is the week in
+   * progress once it has a finished session (his chart shows the developing week's profile), else the last full week.
+   */
+  week: VaStep | null;
+  /** Each weekly value area against the one before it, oldest first (up to `VM_WEEKS` weeks): all 'overlap' = his sideways month. */
+  weeks: VaStep[];
+  /** The last full session's value area against the one before it; null with fewer than two full sessions. */
+  session: VaStep | null;
+  bias: 'up' | 'down' | 'balance';
+  /** The composite profile over the sessions of the last 30 days (context, refuses nothing). */
+  composite: (ValueArea & { sessions: number }) | null;
+}
+
+/** How the newer value area sits against the older: up, down, or overlapping (more than `VM_OVERLAP` shared). */
+export function vaStep(older: ValueArea, newer: ValueArea, overlap = VM_OVERLAP): VaStep {
+  const shared = Math.min(older.vah, newer.vah) - Math.max(older.val, newer.val);
+  const narrower = Math.min(older.vah - older.val, newer.vah - newer.val);
+  if (shared > 0 && (narrower <= 0 || shared / narrower > overlap)) return 'overlap';
+  const mid = (a: ValueArea) => (a.vah + a.val) / 2;
+  return mid(newer) > mid(older) ? 'up' : mid(newer) < mid(older) ? 'down' : 'overlap';
+}
+
+/** Combine the two steps into a bias (the sessions first, the weeks when the sessions overlap; disagreeing = balance). */
+export function migrationBias(week: VaStep | null, session: VaStep | null): ValueMigration['bias'] {
+  const w = week === 'up' || week === 'down' ? week : null;
+  const s = session === 'up' || session === 'down' ? session : null;
+  if (w && s && w !== s) return 'balance';
+  return s ?? w ?? 'balance';
+}
+
+/** Monday-based week number of a unix time on `tz`'s calendar. */
+const weekFmt = new Map<string, Intl.DateTimeFormat>();
+function weekOf(t: number, tz: string): number {
+  let f = weekFmt.get(tz);
+  if (!f) weekFmt.set(tz, (f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })));
+  const [y, m, d] = f.format(new Date(t * 1000)).split('-').map(Number);
+  const day = Date.UTC(y!, m! - 1, d!) / 86400000;
+  // 1 Jan 1970 was a Thursday: +3 puts each Monday at the start of a week
+  return Math.floor((day + 3) / 7);
+}
+
+/**
+ * `valueMigration` as seen at the start of the session starting at `ss`: from the full sessions (`starts`, each at
+ * least `MIN_LEVEL_SESSION_SECS` long) that finished before it. Only finished candles, so no look-ahead. Value areas
+ * are 70 % with `rows` rows, from the 1-minute candles when they cover the range (`profileOver`), else the chart's.
+ */
+export function valueMigrationAt(
+  bars: Bar[],
+  fine: Bar[] | null,
+  secs: number,
+  tz: string,
+  starts: number[],
+  ss: number,
+  rows: number,
+): ValueMigration | null {
+  const full: [number, number][] = [];
+  for (let k = 0; k < starts.length; k++) {
+    const a = starts[k]!;
+    const z = (k + 1 < starts.length ? starts[k + 1]! : ss) - 1;
+    if (z >= a && bars[z]!.time + secs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) full.push([a, z]);
+  }
+  if (full.length < 2) return null;
+  const va = (a: number, z: number): ValueArea | null => {
+    const p = profileOver(bars, fine, secs, a, z, rows, VALUE_AREA);
+    return p ? { vah: p.vah, val: p.val, poc: p.pocPrice } : null;
+  };
+  const [s1, s2] = [full[full.length - 2]!, full[full.length - 1]!];
+  const [v1, v2] = [va(s1[0], s1[1]), va(s2[0], s2[1])];
+  const session = v1 && v2 ? vaStep(v1, v2) : null;
+  // the weekly value areas: the finished weeks, then this week's finished sessions (the developing week on his chart)
+  const thisWeek = weekOf(bars[ss]!.time, tz);
+  const byWeek = new Map<number, [number, number][]>();
+  for (const s of full) {
+    const w = weekOf(bars[s[0]]!.time, tz);
+    byWeek.set(w, [...(byWeek.get(w) ?? []), s]);
+  }
+  const weekVas = [...byWeek.entries()]
+    .filter(([w, list]) => w === thisWeek || list.length >= VM_WEEK_SESSIONS)
+    .sort((x, y) => x[0] - y[0])
+    .slice(-VM_WEEKS)
+    .map(([, list]) => va(list[0]![0], list[list.length - 1]![1]));
+  const weeks: VaStep[] = [];
+  for (let k = 1; k < weekVas.length; k++) if (weekVas[k - 1] && weekVas[k]) weeks.push(vaStep(weekVas[k - 1]!, weekVas[k]!));
+  const week = weeks.length ? weeks[weeks.length - 1]! : null;
+  // the composite: the full sessions that started in the last 30 days
+  const since = bars[ss]!.time - VM_COMPOSITE_DAYS * 86400;
+  const recent = full.filter((s) => bars[s[0]]!.time >= since);
+  const c = recent.length ? va(recent[0]![0], recent[recent.length - 1]![1]) : null;
+  return { week, weeks, session, bias: migrationBias(week, session), composite: c ? { ...c, sessions: recent.length } : null };
+}
+
+/** `valueStack`: sessions whose value-area highs (lows) must cluster: his "over the past three sessions". */
+export const VS_SESSIONS = 3;
+/**
+ * `valueStack`: the edges cluster when they lie within this share of those sessions' average value-area height
+ * (OURS: he gives no number; his box at `eFWFD_fpW1Q` 12:18 is 30,795.00–30,822.25, 27 points, against value areas
+ * about 140–235 points tall, so 0.12–0.19 of one).
+ */
+export const VS_SPREAD = 0.25;
+
+/** The box around clustered value-area edges: from the lowest to the highest of them, oldest session first. */
+export interface StackedEdge {
+  lo: number;
+  hi: number;
+  prices: number[];
+}
+export interface ValueStack {
+  /** The sessions' VAHs cluster: a ceiling. Null when they do not. */
+  ceiling: StackedEdge | null;
+  /** The sessions' VALs cluster: a floor. */
+  floor: StackedEdge | null;
+  /** The value areas read, oldest first, and their average height (the measure of "clustering"). */
+  areas: ValueArea[];
+  height: number;
+  /** High and low of the full sessions of the last 30 days: the monthly ceiling / floor he targets. */
+  month: { high: number; low: number; sessions: number } | null;
+}
+
+/** Do the last `VS_SESSIONS` value areas' highs, or lows, cluster? `areas` oldest first; null with too few. */
+export function stackedEdges(areas: readonly ValueArea[], sessions = VS_SESSIONS, spread = VS_SPREAD): Pick<ValueStack, 'ceiling' | 'floor' | 'areas' | 'height'> | null {
+  if (areas.length < sessions) return null;
+  const last = areas.slice(-sessions);
+  const height = last.reduce((sum, a) => sum + (a.vah - a.val), 0) / last.length;
+  const box = (prices: number[]): StackedEdge | null => {
+    const [lo, hi] = [Math.min(...prices), Math.max(...prices)];
+    return height > 0 && hi - lo <= spread * height ? { lo, hi, prices } : null;
+  };
+  return { ceiling: box(last.map((a) => a.vah)), floor: box(last.map((a) => a.val)), areas: last, height };
+}
+
+/**
+ * `valueStack` as seen at the start of the session starting at `ss`: from the full sessions (`starts`, each at least
+ * `MIN_LEVEL_SESSION_SECS` long) that finished before it. Only finished candles, so no look-ahead. Value areas are
+ * 70 % with `rows` rows, from the 1-minute candles when they cover the session (`profileOver`), else the chart's.
+ * Null with fewer than `VS_SESSIONS` full sessions, or when one of them has no profile.
+ */
+export function valueStackAt(bars: Bar[], fine: Bar[] | null, secs: number, starts: number[], ss: number, rows: number): ValueStack | null {
+  const full: [number, number][] = [];
+  for (let k = 0; k < starts.length; k++) {
+    const a = starts[k]!;
+    const z = (k + 1 < starts.length ? starts[k + 1]! : ss) - 1;
+    if (z >= a && bars[z]!.time + secs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) full.push([a, z]);
+  }
+  if (full.length < VS_SESSIONS) return null;
+  const areas: ValueArea[] = [];
+  for (const [a, z] of full.slice(-VS_SESSIONS)) {
+    const p = profileOver(bars, fine, secs, a, z, rows, VALUE_AREA);
+    if (!p) return null;
+    areas.push({ vah: p.vah, val: p.val, poc: p.pocPrice });
+  }
+  const read = stackedEdges(areas);
+  if (!read) return null;
+  const since = bars[ss]!.time - VM_COMPOSITE_DAYS * 86400;
+  const recent = full.filter((s) => bars[s[0]]!.time >= since);
+  let high = -Infinity;
+  let low = Infinity;
+  for (const [a, z] of recent)
+    for (let j = a; j <= z; j++) {
+      high = Math.max(high, bars[j]!.high);
+      low = Math.min(low, bars[j]!.low);
+    }
+  return { ...read, month: recent.length ? { high, low, sessions: recent.length } : null };
+}
+
+/** `valueStack` in words for the location line. */
+function stackWords(st: ValueStack, price: number): string {
+  const n = st.areas.length;
+  const list = (e: StackedEdge) => e.prices.map((p) => p.toFixed(2)).join(' · ');
+  const one = (e: StackedEdge | null, top: boolean) => {
+    const what = top ? 'highs' : 'lows';
+    if (!e) {
+      const ps = st.areas.map((a) => (top ? a.vah : a.val));
+      return `value-area ${what} do not cluster (${(Math.max(...ps) - Math.min(...ps)).toFixed(2)} apart, over ${(VS_SPREAD * st.height).toFixed(2)})`;
+    }
+    const where = price > e.hi ? 'above' : price < e.lo ? 'below' : 'inside';
+    const idea = top
+      ? where === 'above' ? 'long on the retest if sellers fail to reclaim it' : 'no location until a candle closes above it'
+      : where === 'below' ? 'short on the retest if buyers fail to reclaim it' : 'no location until a candle closes below it';
+    return `${top ? 'ceiling' : 'floor'} ${e.lo.toFixed(2)}–${e.hi.toFixed(2)} (value-area ${what} ${list(e)}), price ${where} it: ${idea}`;
+  };
+  return `stacked value, last ${n} sessions: ${one(st.ceiling, true)}; ${one(st.floor, false)}`;
+}
+
+/** `valueStack`: write the read on the location line. Words only: the check's verdict is unchanged. */
+export function stackNote(check: Check, st: ValueStack | null, price: number): Check {
+  const words = st ? stackWords(st, price) : `stacked value not read: fewer than ${VS_SESSIONS} full sessions before this one`;
+  return { ...check, text: `${check.text} · ${words}`, ...(check.lines ? { lines: [...check.lines, { state: 'pass' as CheckState, text: words }] } : {}) };
+}
+
+/** The `valueStack` zone: the box [bottom, top], reached from above (long over a ceiling) or from below (short under a floor). */
+function makeStackLeg(edge: StackedEdge, dir: 'up' | 'down', top: number, bottom: number, i: number): Leg {
+  const price = (edge.lo + edge.hi) / 2;
+  const at: Pivot = { index: i, price, kind: dir === 'up' ? 'H' : 'L', confirmedAt: i };
+  const name = dir === 'up' ? 'stacked VAH' : 'stacked VAL';
+  const labels = [`${edge.lo.toFixed(2)}–${edge.hi.toFixed(2)}`, `${edge.prices.length} sessions' value-area ${dir === 'up' ? 'highs' : 'lows'} ${edge.prices.map((p) => p.toFixed(2)).join(' · ')}`];
+  return {
+    key: `v${name}|${dir}|${i}`,
+    from: at,
+    to: at,
+    dir,
+    zoneNear: dir === 'up' ? top : bottom,
+    zoneFar: dir === 'up' ? bottom : top,
+    farName: `the box's far edge`,
+    noun: 'session level',
+    vs: true,
+    level: { name, price, strike: price, kind: 'session stack', labels },
+    trades: 0,
+    seen: i,
+    target: NaN,
+    insideValue: null,
+    touchIndex: null,
+    extremeIndex: null,
+    flowNoData: false,
+    dead: null,
+    deadAt: null,
+  };
+}
+
+/** `valueMigration` in words for the location line. */
+function migrationWords(vm: ValueMigration, price: number): string {
+  const step = (s: VaStep | null) => (s == null ? 'not enough data' : s === 'overlap' ? 'overlapping' : `stepping ${s}`);
+  const read =
+    vm.bias === 'balance'
+      ? 'sideways, no location from it'
+      : vm.bias === 'up'
+        ? 'value up: long at the top of prior value (pVAH) while price holds above it'
+        : 'value down: short at the bottom of prior value (pVAL) while price holds below it';
+  const c = vm.composite;
+  const where = c ? (price > c.vah ? 'above' : price < c.val ? 'below' : 'inside') : null;
+  const comp = c ? ` · ${c.sessions}-session composite POC ${c.poc.toFixed(2)}, price ${where} its value ${c.val.toFixed(2)}–${c.vah.toFixed(2)}` : '';
+  const chain = vm.weeks.length > 1 ? ` (last ${vm.weeks.length + 1} weeks: ${vm.weeks.join(' → ')})` : '';
+  return `value migration: ${read}; weekly ${step(vm.week)}${chain}, sessions ${step(vm.session)}${comp}`;
+}
+
+/** `valueMigration`: write the read on the location line. Words only: the check's verdict is unchanged. */
+export function migrationNote(check: Check, vm: ValueMigration | null, price: number): Check {
+  const words = vm ? migrationWords(vm, price) : 'value migration not read: fewer than two full sessions before this one';
+  return { ...check, text: `${check.text} · ${words}`, ...(check.lines ? { lines: [...check.lines, { state: 'pass' as CheckState, text: words }] } : {}) };
+}
+
+/**
  * `minVolume` (OUR threshold for his "low participation"): fails a passing environment when the last 30 minutes
  * traded less than `min` × the usual for that time of day; warns when there are too few earlier days to compare.
  */
@@ -3221,10 +3632,12 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
   if (leg.dead === 'used') return { state: 'wait', text: `${name} has had its ${cfg.legTrades} trades (last at ${when}): waiting for another level` };
   if (leg.dead) return { state: 'wait', text: `the setup at ${name} ran out of time at ${when}: waiting for another test` };
   if (leg.touchIndex == null)
-    return { state: 'wait', text: `${leg.noun} ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - lv.price).toFixed(2)} away (band ${bandText})` };
+    return { state: 'wait', text: `${nounOf(leg)} ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - (leg.vs ? leg.zoneNear : lv.price)).toFixed(2)} away (${leg.vs ? 'box' : 'band'} ${bandText})` };
   const insideFail =
-    leg.insideValue && (leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
-      ? 'zone overlaps the previous session’s value area: a busy price'
+    leg.insideValue && (leg.vs ? cfg.valueStackRequireOutside : leg.vm ? cfg.valueMigrationRequireOutside : leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
+      ? leg.vm || leg.vs
+        ? 'zone overlaps the 30-day composite’s value area: where most of the business was done'
+        : 'zone overlaps the previous session’s value area: a busy price'
       : null;
   if (insideFail) return { state: 'fail', text: `price reached ${name}; ${insideFail}` };
   const stack = !lv.kind.startsWith('session') && lv.labels.length >= 2 ? `${lv.labels.length} labels on this strike (${lv.labels.join('·')}): a stacked level` : null;
@@ -3235,7 +3648,9 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
       { state: 'pass', text: `price reached ${name} from ${long ? 'above' : 'below'} (${idea} if ${who} fail there)` },
       ...(stack ? [{ state: 'pass' as CheckState, text: stack }] : []),
     ],
-    detail: `${leg.noun} as the location (band ${bandText}, ${cfg.gammaBand} × ATR: our number); the footprint decides`,
+    detail: leg.vs
+      ? `${nounOf(leg)} as the location (box ${bandText}, around the clustered edges; at least ${cfg.gammaBand} × ATR either side: our number); the footprint decides`
+      : `${nounOf(leg)} as the location (band ${bandText}, ${cfg.gammaBand} × ATR: our number); the footprint decides`,
   };
 }
 

@@ -141,7 +141,11 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   gammaRequireOutside: 'Gamma: zone outside value',
   gammaRequireStack: 'Gamma: fill in a stacked-imbalance zone',
   sessionRequireOutside: 'Previous-session: zone outside value',
+  valueMigrationRequireOutside: 'Value migration: zone outside the 30-day composite value area',
+  valueStackRequireOutside: 'Stacked value-area highs / lows: zone outside the 30-day composite value area',
   sessionRequireStack: 'Previous-session: fill in a stacked-imbalance zone',
+  valueMigrationRequireStack: 'Value migration: fill in a stacked-imbalance zone',
+  valueStackRequireStack: 'Stacked value-area highs / lows: fill in a stacked-imbalance zone',
   absorbVol: 'Absorption volume ×',
   flipShare: 'Delta flip share',
   flipVsAgg: 'Tree: flip delta ≥ × failed aggression',
@@ -185,6 +189,8 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   ibRequireStack: 'First-hour range: fill in a stacked-imbalance zone',
   sessionProfile: 'Previous-session value area from',
   sessionLvn: 'Previous-session low-volume nodes (LVN) as locations',
+  valueMigration: 'Value migration: the edge of prior value as a location',
+  valueStack: 'Stacked value-area highs / lows as a location',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
@@ -242,8 +248,9 @@ const settingText = (k: keyof ArStrategyCfg, v: unknown) =>
                   : String(v);
 
 function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined, b: Partial<ArStrategyCfg>) {
-  const fa = { ...defaults, ...a };
-  const fb = { ...defaults, ...b };
+  // gamma is fixed (saved values are ignored by every run), so it is never a difference
+  const fa = { ...defaults, ...dropGamma(a) };
+  const fb = { ...defaults, ...dropGamma(b) };
   return (Object.keys(SETTING) as (keyof ArStrategyCfg)[])
     .filter((k) => fa[k] !== fb[k])
     .map((k) => `${SETTING[k]} ${settingText(k, fa[k])} → ${settingText(k, fb[k])}`);
@@ -449,6 +456,10 @@ export function StrategyTesterPanel(p: Props) {
           variantSettings={{ ...defaults, ...b }}
           timeZone={p.timeZone}
           onLoadPreset={setVariant}
+          onSavedPreset={(settings) => {
+            setVariant(settings);
+            if (p.cfg) p.onCfg({ ...p.cfg, arStrat: dropGamma(settings) });
+          }}
           editor={
             <ArStrategyFields
               cfg={{ ...p.cfg, arStrat: b }}
@@ -459,7 +470,7 @@ export function StrategyTesterPanel(p: Props) {
           }
           onReset={() => setVariant({ ...p.cfg?.arStrat })}
           onUse={() => {
-            if (p.cfg) p.onCfg({ ...p.cfg, arStrat: { ...b } });
+            if (p.cfg) p.onCfg({ ...p.cfg, arStrat: dropGamma(b) });
           }}
           recorded={recorded}
           onShowRecordedTrade={showRecordedTrade}
@@ -1197,6 +1208,18 @@ type LivePreset = { name: string; appliedAt: number };
 const PRESETS_API = '/api/chart/ar-auto/presets';
 const LIVE_API = '/api/chart/ar-auto/live';
 /** Set once this browser's presets have been uploaded, so a preset deleted elsewhere is never uploaded again. */
+const iconProps = {
+  width: 14,
+  height: 14,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+const LOADED_PRESET_KEY = 'tv:arVariantLoadedPreset';
 const PRESETS_SYNCED_KEY = 'tv:arVariantPresetsSynced';
 
 async function api<T = unknown>(url: string, init?: RequestInit): Promise<T> {
@@ -1221,14 +1244,34 @@ function readVariantPresets(): VariantPreset[] {
 function VariantPresets({
   settings,
   onLoad,
+  onSaved,
 }: {
   settings: ArStrategyCfg;
   onLoad: (settings: Partial<ArStrategyCfg>) => void;
+  /** A preset was saved: the chart takes its settings, so the variant and the chart agree. */
+  onSaved: (settings: Partial<ArStrategyCfg>) => void;
 }) {
   const [presets, setPresets] = useState<VariantPreset[]>([]);
   const [draft, setDraft] = useState<{ name: string; originalName?: string; updateSettings?: boolean } | null>(null);
   const [message, setMessage] = useState('');
-  const [loadedName, setLoadedName] = useState<string | null>(null);
+  const [loadedName, setLoadedNameState] = useState<string | null>(null);
+  // Which preset was loaded survives a page refresh, like the variant itself.
+  const setLoadedName = (name: string | null) => {
+    setLoadedNameState(name);
+    try {
+      if (name === null) localStorage.removeItem(LOADED_PRESET_KEY);
+      else localStorage.setItem(LOADED_PRESET_KEY, name);
+    } catch {
+      // storage unavailable: the label just resets on refresh
+    }
+  };
+  useEffect(() => {
+    try {
+      setLoadedNameState(localStorage.getItem(LOADED_PRESET_KEY));
+    } catch {
+      // ignore
+    }
+  }, []);
   const [live, setLive] = useState<LivePreset | null>(null);
 
   const refreshLive = async () => {
@@ -1337,7 +1380,8 @@ function VariantPresets({
     persist(original ? saved.map((item) => item === original ? preset : item) : [...saved, preset]);
     if (!original || updateSettings || loadedName === original.name) setLoadedName(trimmedName);
     setDraft(null);
-    setMessage(original ? `Updated “${trimmedName}”` : `Saved “${trimmedName}”`);
+    onSaved(preset.settings);
+    setMessage(original ? `Updated “${trimmedName}” and applied it to the chart` : `Saved “${trimmedName}” and applied it to the chart`);
   };
 
   const deletePreset = async (name: string) => {
@@ -1418,7 +1462,7 @@ function VariantPresets({
                   type="button"
                   aria-current={preset === active ? 'true' : undefined}
                   className={`flex-1 truncate py-1 text-left ${preset === active ? 'font-medium text-white' : ''}`}
-                  title={preset === active ? 'Active: the variant matches this preset' : 'Load this preset into the variant'}
+                  title={`${preset.name}\n${preset === active ? 'Active: the variant matches this preset' : 'Click to load this preset into the variant'}`}
                   onClick={() => {
                     onLoad(preset.settings);
                     setLoadedName(preset.name);
@@ -1438,26 +1482,30 @@ function VariantPresets({
                 ) : null}
                 <button
                   type="button"
-                  className="px-1 text-[11px] text-[#787b86] hover:text-[#26a69a]"
-                  title="Make this saved preset the settings of the live paper trader"
+                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#26a69a]"
+                  title="Make live: use this saved preset as the settings of the live paper trader"
+                  aria-label={`Make “${preset.name}” live`}
                   onClick={() => void makeLive(preset)}
                 >
-                  Make live
+                  <svg {...iconProps}><path d="M5 3l14 9-14 9V3z" /></svg>
                 </button>
                 <button
                   type="button"
-                  className="px-1 text-[11px] text-[#787b86] hover:text-[#d1d4dc]"
-                  title="Overwrite with the current variant settings"
+                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#d1d4dc]"
+                  title="Update: overwrite this preset with the current variant settings"
+                  aria-label={`Update “${preset.name}” with the current variant settings`}
                   onClick={() => void save({ name: preset.name, originalName: preset.name, updateSettings: true })}
                 >
-                  Update
+                  <svg {...iconProps}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" /></svg>
                 </button>
                 <button
                   type="button"
-                  className="px-1 text-[11px] text-[#787b86] hover:text-[#f23645]"
+                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#f23645]"
+                  title="Delete this preset"
+                  aria-label={`Delete “${preset.name}”`}
                   onClick={() => void deletePreset(preset.name)}
                 >
-                  Delete
+                  <svg {...iconProps}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
                 </button>
               </li>
             ))}
@@ -1483,9 +1531,18 @@ function VariantPresets({
 }
 
 /** The settings the variant changes, as "name: before → after" chips. */
-function ChangeChips({ items }: { items: string[] }) {
+function ChangeChips({ items, onEdit }: { items: string[]; onEdit?: () => void }) {
   if (!items.length) {
-    return <p className="mb-2 text-[12px] text-[#787b86]">The variant matches the chart settings. Open Variant settings to change one.</p>;
+    return (
+      <p className="mb-2 flex flex-wrap items-center gap-2 rounded border border-dashed border-[#363a45] px-3 py-2 text-[12px] text-[#b2b5be]">
+        Nothing to compare yet: the variant has the same settings as the chart, so the results below are the chart&apos;s own.
+        {onEdit && (
+          <button type="button" onClick={onEdit} className="rounded bg-[#2962ff] px-2 py-0.5 font-medium text-white hover:bg-[#1e53e5]">
+            Change a setting
+          </button>
+        )}
+      </p>
+    );
   }
   return (
     <ul aria-label="Variant changes" className="mb-2 flex flex-wrap gap-1.5">
@@ -1514,6 +1571,7 @@ function Compare({
   variantSettings,
   timeZone,
   onLoadPreset,
+  onSavedPreset,
   editor,
   onReset,
   onUse,
@@ -1538,6 +1596,7 @@ function Compare({
   variantSettings: ArStrategyCfg;
   timeZone: string;
   onLoadPreset: (settings: Partial<ArStrategyCfg>) => void;
+  onSavedPreset: (settings: Partial<ArStrategyCfg>) => void;
   editor: React.ReactNode;
   onReset: () => void;
   onUse: () => void;
@@ -1659,7 +1718,7 @@ function Compare({
         >
           Variant settings
         </button>
-        <VariantPresets settings={variantSettings} onLoad={onLoadPreset} />
+        <VariantPresets settings={variantSettings} onLoad={onLoadPreset} onSaved={onSavedPreset} />
         <div className="ml-auto flex items-center gap-2">
           {changed.length > 0 && (
             <>
@@ -1679,7 +1738,7 @@ function Compare({
       </div>
       <div className="flex min-h-0 flex-1 flex-col tv-scroll overflow-auto lg:flex-row lg:overflow-hidden">
         <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 tv-scroll lg:overflow-auto">
-          <ChangeChips items={backtest ? backtest.settings : changed} />
+          <ChangeChips items={backtest ? backtest.settings : changed} onEdit={editing ? undefined : () => setEditing(true)} />
           {backtest ? <RecordedFuturesBacktest recorded={recorded} onShowTrade={onShowRecordedTrade} /> : <>
           <div className="tv-scroll max-w-[720px] overflow-x-auto">
             <table className="w-full">

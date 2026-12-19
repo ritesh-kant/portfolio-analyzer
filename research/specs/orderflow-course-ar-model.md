@@ -897,6 +897,147 @@ re-read in full:
   differ by a few points. HVNs are lines only, not locations.
 - Not replayed. The earlier session-level replay above was negative, so this stays a test setting.
 
+## Value migration as a bias (built 2026-12-19, off by default, not adopted)
+
+**What existed before:** previous-session VAH/POC/VAL as locations (`sessionLevels`), the "zone overlaps the value
+area" warning (`requireOutsideValue`), session/fixed-range profiles on the chart. Nothing compared value areas across
+sessions or weeks, and there was no 30-day composite in the strategy.
+
+**What he says** (`eFWFD_fpW1Q`, transcript and frames read 2026-12-19):
+- 10:02–10:16: "the first thing that we're looking at is where is value and how is it moving … are we in a value up
+  structure, a value down structure, is value moving sideways?" He reads it on profiles alone, no candles.
+- 10:33–10:56: small profiles = each RTH and ETH session; white = the weekly profiles; the large one = a composite
+  over the past 30 days.
+- 10:56–11:13: the composite's big HVN is "where all the business is being done" (context).
+- 11:13–11:45: he boxes four weekly value areas in a row: "they are overlapping … value is migrating sideways" over
+  the past month. **Frame 11:37** (MNQ, read off the axis): ≈29,712–30,100, 29,354–29,830, 29,656–29,933,
+  29,365–29,928. The first two share only about 30 % of the narrower one and still count as overlapping. The week in
+  progress, ≈30,600–31,000, shares nothing with them: "now we finally start making a move to the upside".
+- 11:45–12:13 (frame 11:57, session profiles with VAH/VAL lines): the auction finds value "higher and higher", now
+  "consolidating sideways"; three sessions cluster their VAHs into a ceiling.
+- 12:44–13:07: to keep searching higher, price should "hold above prior value"; accepting below it and building value
+  there means consolidation or lower.
+- He judges by value areas (VAH/VAL), not the POC. He gives no rule for combining weeks and sessions, and does not
+  say he refuses trades against it: it is his first read of the day.
+
+**What was built** (`valueMigration: boolean`, a Location source, `valueMigrationAt` in `lib/tv/ar-strategy.ts`).
+First built the same day as an Environment bias with 'warn' / 'gate' modes; the operator moved it to Location (where
+he puts it: "that's how the location is determined using volume", 13:16; condensed course 19:30–24:05) and the bias
+modes were removed.
+- Read once per session from finished sessions only (no look-ahead). 70 % value area, `valueRows` rows, from 1-minute
+  candles when they cover the range.
+- **Overlapping = the two value areas share any price** (`VM_OVERLAP` 0, from his frame); a step up or down is a value
+  area wholly above or below the one before.
+- **Weeks:** up to five weekly value areas, newest last: his four boxed weeks plus the week in progress (its finished
+  sessions only). The newest pair is the weekly read; the chain is written out ("overlap → overlap → overlap → up").
+  A finished week needs 3 full sessions (**ours**).
+- **Sessions:** the last two full sessions' value areas. NSE has no ETH, so a "session" is the regular day.
+- Direction: the sessions' step; the weeks' step when the sessions overlap; the two disagreeing = none (**ours**).
+- **The location** (12:44–13:07, "hold above prior value … sellers fail to reclaim back into prior value"): value up
+  → the top of the previous session's value area (pVAH) is a long location while price is above it; value down → the
+  bottom (pVAL) is a short location while price is below it; sideways → no location. The zone (band `gammaBand` × ATR),
+  the cancel on a close through it and the target (next previous-session level, else today's high / low) are those of
+  `sessionLevels` (**ours**). With `sessionLevels` on as well, those two zones already exist and this adds only words.
+- Its own location source ('value', tag "Value mig.", named "value migration pVAH …" on trades and in the funnel),
+  not "previous-session level".
+- Filters: its own pair, `valueMigrationRequireStack` and `valueMigrationRequireOutside` (separate from the
+  previous-session level switches, and from the stacked-value location's). For these zones "outside value" reads the **30-day composite's** value area (**ours**): the zone is
+  the edge of the previous session's value area, so against that one it would refuse every setup. Not replayed.
+- The read and the 30-day composite (POC, value area, price above / inside / below) are written on the Location line.
+  Context only, as he uses the composite.
+- His multi-session ceiling (VAHs of ~3 sessions clustering) was built the same day as `valueStack` (section below).
+  Still not built: the intraday "acceptance back into prior value" flipping the read during the session.
+- Backward compatible: default false; `resolveCfg` and `runArStrategy` spread the defaults under the saved config, so
+  a preset or the trader's control doc without the key gets false. Chart-only (`CHART_ONLY_KEYS`): the chart's own
+  edits never carry it to the live trader. Test: `lib/tv/ar-value-migration.test.mjs`.
+
+**Replay** (2026-12-19, every recorded `live` session in Mongo, 155 session × future, live control settings, 1 lot,
+`tradeMoney` charges). "HEAD" = the code before this change, in a separate worktree.
+
+| Variant | Trades | Winners | Net ₹ | Median net ₹ | Net ₹ drop top 1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HEAD (before) | 22 | 5 | −12,730 | −514 | −15,755 |
+| new, no key (= false) | 22 | 5 | −12,730 | −514 | −15,755 |
+| new, on | 25 | 7 | −10,018 | −440 | −13,324 |
+| the 3 added trades alone | 3 | 2 | +2,712 | +1,497 | −595 |
+
+- No key gives exactly HEAD's 22 trades (same day, future, time, side, entry, exit).
+- On keeps all 22 and adds 3: RELIANCE short at pVAL 3 Dec (+₹1,497), RELIANCE short at pVAL 10 Dec (−₹2,092), and
+  TCS long 9 Dec at the gamma call wall (+₹3,307). The TCS trade is not a value-migration location: one location is
+  watched at a time, so the extra zone changed which zone was active later. The two real value-migration trades net
+  −₹595. **Two trades: no evidence either way. Not adopted.**
+- Read at the open over the 155 session × future: sideways 82, value up 37, value down 36. So a location was on offer
+  on 73 of them and the footprint confirmed on 2.
+- The earlier bias gate (removed) refused 4 of the 22 trades, +₹4,392; also too few to believe.
+
+## Stacked value-area highs / lows as a location (built 2026-12-19, off by default, not adopted)
+
+**What existed before:** one previous session's VAH as a location (`sessionLevels`, `valueMigration`). Nothing compared
+the VAHs of several sessions, drew them as one level, or asked for a breakout before the retest.
+
+**What he says** (transcripts and frames re-read 2026-12-19):
+- `eFWFD_fpW1Q` 5:45–6:02: "You have value area high of the regular trading hours. You have value area high of the
+  extended trading hours. Then the following day, we have value area high of the prior RTH." Then the overnight
+  session "started breaking to the upside".
+- 6:10–6:27: "this area becomes pretty important … we should be trying to hold above it … sellers fail to reclaim back
+  into prior value and then we can start searching for higher prices."
+- 6:27–9:53: the trade. Price comes down into the location, sellers are aggressive at the candle's extremes and get no
+  further, the candle closes above, buyers step in: "sellers fail to get back below where that ceiling was that we
+  built for value area".
+- 12:04–12:29: "we created a ceiling here over multiple sessions that are clustering around the same area … over the
+  past three sessions before last night's overnight session, we were having trouble breaking above it."
+- **Frame 12:18** (MNQ): he draws a box around the clustered highs, 30,795.00–30,822.25 (27 points). The three value
+  areas are about 140–235 points tall. The box, not a line, is the location.
+- 12:44–13:07: hold above prior value to keep searching higher; "in the event that we actually accept below prior value
+  and we build value down here … we may consolidate or we may even move lower".
+- `XEQGkLfirgo` 9:36–11:52 (13 Aug 2026): "price had been struggling to get past that level for weeks. Value area highs
+  kept stacking in the same area and past that we did have a monthly ceiling target … if buyers are able to push above
+  this level and we can actually hold outside of it and if we see sellers try and reclaim it … and they fail", it opens
+  the way to the monthly ceiling. His area was 29,900–29,950, the target about 30,100, the trade about 100 points.
+- He gives no number for "clustering", no definition of the monthly ceiling, and shows only the ceiling, not a floor.
+
+**What was built** (`valueStack: boolean`, a Location source, `valueStackAt` / `stackedEdges` in `lib/tv/ar-strategy.ts`;
+chart: Location → "Stacked value-area highs / lows (test)").
+- Read once per session from the last 3 full sessions (`VS_SESSIONS`), finished candles only (no look-ahead). Value
+  areas as everywhere else: 70 %, `valueRows` rows, 1-minute candles when they cover the session.
+- **Ceiling:** the three VAHs cluster → the box from the lowest to the highest of them, as he draws it.
+- **Breakout first:** nothing is a location until a candle closes above the box (a gap open above it counts: his
+  breakout came overnight).
+- **Retest:** price coming back into the box is the touch. Confirmation, entry and stop are the model's own footprint
+  rules, unchanged (sellers aggressive, no result, dominance shifts).
+- **Cancel:** a candle closing below the box (accepted back into prior value).
+- **Target:** the monthly ceiling past the entry. **Ours:** read as the high of the last 30 days' full sessions; when
+  price is already past it, the next previous-session level, else today's high.
+- **Ours:** NSE has no overnight session, so his three profiles (RTH, ETH, prior RTH) are the last three regular days.
+- **Ours:** "clustering" = the highs lie within 0.25 (`VS_SPREAD`) of those sessions' average value-area height. His
+  box is 0.12–0.19 of one.
+- **Ours:** a box thinner than a previous-session level's band (`gammaBand` × ATR either side) is widened to it.
+- **Ours:** the floor. Three clustered VALs, short below the box after a close below it, target the 30-day low.
+- Filters: `sessionRequireStack`, and `sessionRequireOutside` reading the 30-day composite's value area (as
+  `valueMigration`). The 4h trend rules apply as to every level.
+- Its own location source ('stack', tag "Stacked VA"), named "stacked value stacked VAH lo–hi (3 sessions' value-area
+  highs …)" on trades and in the funnel. The read is written on the Location line every day, cluster or not.
+- Chart drawing: session volume profile settings → "Previous session, carried forward" → "Stacked value-area highs /
+  lows": the box across the next session. It uses that indicator's own rows and value-area %, so it can differ from the
+  strategy's by a few points.
+- Backward compatible: default false; a preset or the trader's control doc without the key gets false. Chart-only
+  (`CHART_ONLY_KEYS`). Test: `lib/tv/ar-value-stack.test.mjs` (10 tests, including "no key = false: same trades, skips
+  and reads").
+
+**Replay** (2026-12-19, every recorded session, 155 session × future, 30 Nov–18 Dec, the chart's default settings,
+ticks, charges included), off vs on:
+
+| Variant | Trades | Winners | Net ₹ | Median net ₹ |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 48 | 11 | −32,026 | −563 |
+| On | 48 | 11 | −32,026 | −563 |
+
+- The same 48 trades, trade for trade. The setting added none and displaced none.
+- A stacked box was reached twice: RELIANCE 1 Dec (floor 1387.48–1390.63, the footprint confirmed the short, refused:
+  against the 4h up-trend) and RELIANCE 15 Dec (not confirmed).
+- **No trades: no evidence either way. Not adopted.** Three weeks of data cannot judge a pattern he describes as
+  forming over days to weeks.
+
 ## Whole-model calculation audit (2026-12-09)
 
 **Method.** Each step was recomputed independently, without the engine's helpers, from NIFTY futures bars (30 Sep – 9 Dec;

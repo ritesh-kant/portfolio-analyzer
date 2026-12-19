@@ -6,6 +6,8 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   gamma: { text: 'Gamma', name: 'Gamma level', color: '#b388ff' },
   session: { text: 'Prev day', name: 'Previous-session level', color: '#7ea4ff' },
   ib: { text: 'IB', name: 'First-hour range (initial balance)', color: '#4db6ac' },
+  value: { text: 'Value mig.', name: 'Value migration (edge of prior value)', color: '#f48fb1' },
+  stack: { text: 'Stacked VA', name: 'Stacked value-area highs / lows (multi-session ceiling or floor)', color: '#ce93d8' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {
@@ -48,7 +50,7 @@ export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Rec
 }
 
 export function LocationCounts({ counts }: { counts: Partial<Record<LocationSource, number>> }) {
-  const present = (['fib', 'gamma', 'session', 'ib'] as const).filter((k) => counts[k]);
+  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack'] as const).filter((k) => counts[k]);
   if (!present.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">

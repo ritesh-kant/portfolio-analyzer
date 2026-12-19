@@ -503,7 +503,7 @@ export async function compareRecordedSession(
     const result = run(cfg, (price) => costPoints(costs, price, contract), prior);
     const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
     // one location counts once however often price tested it that session: reached, and confirmed if any test was
-    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; why?: RefusalKey; note?: string; whyAt: number }>();
+    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; why?: RefusalKey; note?: string; whyAt: number }>();
     const note = (source: LocationSource, dir: 'long' | 'short', where: string) => {
       const key = `${source}|${dir}|${where}`;
       let entry = seen.get(key);
@@ -519,6 +519,7 @@ export async function compareRecordedSession(
       entry.confirmed = entry.traded = true;
       entry.net += net;
       entry.tradeAt = entry.tradeAt || bars[trade.entryIndex]!.time;
+      if (trade.against) entry.against = trade.against;
     }
     for (const end of result.ends ?? []) {
       if (end.index < firstToday) continue;
@@ -530,10 +531,10 @@ export async function compareRecordedSession(
     }
     const funnel: SourceFunnel = {};
     const locations: FunnelLocation[] = [];
-    for (const { source, dir, where, confirmed, traded, net, tradeAt, why, note: text, whyAt } of seen.values()) {
+    for (const { source, dir, where, confirmed, traded, net, tradeAt, against, why, note: text, whyAt } of seen.values()) {
       if (confirmed) {
         locations.push(traded
-          ? { source, dir, where, at: tradeAt, outcome: 'traded', net }
+          ? { source, dir, where, at: tradeAt, outcome: 'traded', net, ...(against ? { against } : {}) }
           : { source, dir, where, at: bars[whyAt]?.time ?? 0, outcome: why ?? 'data', note: text });
       }
       const f = (funnel[source] ??= { reached: 0, confirmed: 0, refused: {} });
@@ -541,12 +542,13 @@ export async function compareRecordedSession(
       if (confirmed) f.confirmed += 1;
       if (confirmed && !traded) f.refused![why ?? 'data'] = (f.refused![why ?? 'data'] ?? 0) + 1;
     }
-    const trades = costed.map(({ trade, net }) => ({
+    const trades = costed.map(({ trade, net, cost }) => ({
       entry: bars[trade.entryIndex]!.time,
       exit: bars[trade.exitIndex!]!.time,
       side: trade.dir,
       outcome: trade.outcome,
       net,
+      cost,
       entryPrice: trade.entry,
       exitPrice: trade.exit ?? null,
       stop: trade.stop,

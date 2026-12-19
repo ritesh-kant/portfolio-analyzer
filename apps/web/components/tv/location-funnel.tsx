@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { RefusalKey } from '../../lib/tv/ar-strategy';
 import type { ConfirmedLocation, FunnelRow } from '../../lib/tv/recorded-futures';
 import type { LocationSource } from '../../lib/tv/ar-strategy';
-import { LocationTag } from './location-tag';
+import { CounterTag, LocationTag } from './location-tag';
 
 /** "20" with the share of the stage before it in grey beside it. */
 function Stage({ value, of }: { value: number; of?: number }) {
@@ -16,7 +16,7 @@ function Stage({ value, of }: { value: number; of?: number }) {
 }
 
 /** What stopped a confirmed location, in the words of the checks. */
-const REFUSALS: Record<RefusalKey, string> = {
+export const REFUSALS: Record<RefusalKey, string> = {
   stack: 'no stacked imbalance at the fill',
   trend: 'against the 4h / 1h trend',
   sideways: '4h sideways',
@@ -58,7 +58,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Lost', title: 'Taken trades that lost money (or broke even) after costs.' },
 ];
 
-const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)' };
+const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */
@@ -87,6 +87,7 @@ function WhyDialog({ location, when, onClose }: { location: ConfirmedLocation; w
         </div>
         <div className="mt-2 flex items-center gap-1.5">
           <LocationTag source={location.source} />
+          <CounterTag against={location.against} />
           <span className="text-[#9598a1]">{where}</span>
         </div>
         <div className="mt-3 rounded border border-[#2a2e39] bg-[#161a25] p-2.5">
@@ -238,7 +239,8 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                     <td className="max-w-[240px] px-2 py-1" title={l.where}>
                       <div className="flex items-center gap-1 whitespace-nowrap">
                         <LocationTag source={l.source} />
-                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level)\s*/, '')}</span>
+                        <CounterTag against={l.against} />
+                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level|value migration|stacked value)\s*/, '')}</span>
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">

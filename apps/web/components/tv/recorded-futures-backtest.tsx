@@ -3,14 +3,17 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import { CounterTag, LocationCounts, LocationTag, sourceCounts } from './location-tag';
-import { LocationFunnel } from './location-funnel';
+import { LocationFunnel, REFUSALS } from './location-funnel';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import {
   type ConfirmedLocation,
+  type DropStage,
+  type FunnelRow,
   type RecordedComparison,
   type RecordedInventory,
   type RecordedSession,
   type RecordedTrade,
+  recordedDropOff,
   recordedFunnel,
   recordedLocations,
   recordedPairs,
@@ -34,6 +37,9 @@ interface Backtest {
   /** The last finished run's results, shown (dimmed) while a newer run replays. */
   previous?: RecordedComparison[];
 }
+
+/** A run that shows no sign of life for this long is aborted and reported (the slowest normal gap is ~5 s). */
+const STALL_MS = 30_000;
 
 /** Days replayed by default. */
 export const DEFAULT_DAYS = 60;
@@ -82,10 +88,23 @@ export function useRecordedFuturesBacktest() {
     const { signal } = controller;
     const previous = last.current;
     setBacktest({ completed: 0, settings, settingsKey, previous });
+    // Stall guard: a request that goes quiet (dev server recompiling, dropped connection) would leave the progress bar
+    // frozen for ever. Every sign of life re-arms the timer; STALL_MS of silence aborts the run and shows an error.
+    let stalled = false;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        stalled = true;
+        controller.abort();
+      }, STALL_MS);
+    };
+    arm();
     try {
       // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
       const which = kindRef.current;
       if (refresh || !inventoryRef.current[which]) inventoryRef.current[which] = await fetch(inventoryUrl(which), { signal }).then(json);
+      arm();
       const everything = inventoryRef.current[which]!;
       const days = everything.sessions.map((session) => session.day);
       setBounds(days.length ? { first: days.reduce((a, b) => (a < b ? a : b)), last: days.reduce((a, b) => (a > b ? a : b)) } : null);
@@ -105,11 +124,13 @@ export function useRecordedFuturesBacktest() {
         signal,
       });
       if (!response.ok || !response.body) throw new Error('Backtest request failed');
+      arm();
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = '';
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        arm();
         buffer += value;
         const lines = buffer.split('\n');
         buffer = lines.pop()!;
@@ -134,7 +155,18 @@ export function useRecordedFuturesBacktest() {
       last.current = comparisons;
       setBacktest({ inventory, completed: sessions.length, comparisons, settings, settingsKey });
     } catch {
-      if (!signal.aborted) setBacktest({ completed: 0, error: `Could not open the recorded ${kindRef.current} backtest.`, settings, settingsKey });
+      if (stalled && active.current === controller) {
+        setBacktest({
+          completed: 0,
+          error: `The backtest stopped responding for ${STALL_MS / 1000} seconds. Click "Run again" to retry.`,
+          settings,
+          settingsKey,
+        });
+      } else if (!signal.aborted) {
+        setBacktest({ completed: 0, error: `Could not open the recorded ${kindRef.current} backtest.`, settings, settingsKey });
+      }
+    } finally {
+      clearTimeout(watchdog);
     }
   }
 
@@ -163,8 +195,12 @@ const shortDay = (day: string) =>
 type Stats = ReturnType<typeof recordedStats>;
 
 /** One headline number: the variant's value large, the chart's beside it, and the change. */
-function Card({ name, a, b, format, change, better = 'higher', hint, detail }: {
+function Card({ name, a, b, format, change, better = 'higher', hint, detail, single, weak }: {
   name: string;
+  /** The variant is the chart: no second number to compare with. */
+  single?: boolean;
+  /** Too few trades for this number to mean anything: shown muted, with these words under it. */
+  weak?: string;
   /** Under the number: the variant's trades by location technique. */
   detail?: ReactNode;
   a: number | null;
@@ -179,7 +215,7 @@ function Card({ name, a, b, format, change, better = 'higher', hint, detail }: {
     <div className="min-w-[150px] flex-1 rounded border border-[#2a2e39] bg-[#161a25] px-3 py-2" title={hint}>
       <div className="text-[11px] text-[#787b86]">{name}</div>
       <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-        <span className="text-[16px] font-semibold text-[#d1d4dc]">{b == null ? '–' : format(b)}</span>
+        <span className={`text-[16px] font-semibold ${weak ? 'text-[#787b86]' : 'text-[#d1d4dc]'}`}>{b == null ? '–' : format(b)}</span>
         {delta != null && delta !== 0 && (
           <span className={`text-[12px] ${better === 'higher' ? tone(delta) : 'text-[#b2b5be]'}`}>
             {signed(delta, change ?? format)}
@@ -187,14 +223,18 @@ function Card({ name, a, b, format, change, better = 'higher', hint, detail }: {
         )}
       </div>
       {detail}
-      <div className="text-[11px] tabular-nums text-[#787b86]">chart {a == null ? '–' : format(a)}</div>
+      {weak && <div className="text-[11px] text-[#f5a623]">{weak}</div>}
+      {!single && <div className="text-[11px] tabular-nums text-[#787b86]">chart {a == null ? '–' : format(a)}</div>}
     </div>
   );
 }
 
+/** Under this many trades a win rate or a median is a hint, not a result. */
+const SMALL_SAMPLE = 20;
+
 function verdict(a: Stats, b: Stats) {
   const delta = b.net - a.net;
-  if (Math.abs(delta) < 1) return { text: 'The variant made the same as the chart settings.', tone: 'neutral' as const };
+  if (Math.abs(delta) < 1) return { text: 'The variant changed some trades but made the same after costs as the chart settings.', tone: 'neutral' as const };
   const more = delta > 0;
   const sample = a.count + b.count < 60 ? ` Only ${b.count} variant trades, so treat this as a hint, not a result.` : '';
   const top3 = b.count > 3 && b.withoutTop3 < 0 ? ' Without its best 3 trades the variant still loses money.' : '';
@@ -247,7 +287,52 @@ interface TradeLinks {
   onSelect: (id: string) => void;
 }
 
-function Results({ comparisons, open, setOpen, links }: {
+const DROP_HINT: Record<DropStage['key'], string> = {
+  reached: '',
+  confirmed: 'the footprint never confirmed them (Confirmation settings)',
+  market: 'the market read refused them (Market settings: trend, sideways, choppy, volume)',
+  path: 'there was no room or reward to a target (Path settings)',
+  entry: 'the entry did not happen (stack, trade window, unfilled order or already in a trade)',
+};
+
+/** The variant's locations as one funnel through his steps, with the step that drops the most marked. */
+function DropOff({ rows, sessions }: { rows: FunnelRow[]; sessions: number }) {
+  const funnel = recordedDropOff(rows);
+  if (!funnel) return null;
+  const { stages, biggest } = funnel;
+  const reached = stages[0]!.left;
+  const last = stages[stages.length - 1]!;
+  return (
+    <div className="mt-3 max-w-[720px]">
+      <h4 className="text-[12px] font-semibold">From location to trade</h4>
+      <ol className="mt-1 flex flex-wrap items-stretch gap-1 tabular-nums" aria-label="Locations left after each step">
+        {stages.map((stage, i) => {
+          const worst = stage === biggest;
+          return (
+            <li key={stage.key}
+              title={i === 0 ? `Locations price got to in ${sessions} sessions, each counted once a session` : `${stage.dropped} dropped here, by the check that refused them last`}
+              className={`min-w-[104px] flex-1 rounded border px-2 py-1.5 ${worst ? 'border-[#f5a623]/60 bg-[#f5a623]/10' : 'border-[#2a2e39] bg-[#161a25]'}`}>
+              <div className="text-[11px] text-[#787b86]">{i === stages.length - 1 ? 'Entry → traded' : stage.name}</div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-[15px] font-semibold text-[#d1d4dc]">{stage.left}</span>
+                {stage.dropped > 0 && <span className={`text-[11px] ${worst ? 'text-[#f5a623]' : 'text-[#787b86]'}`}>−{stage.dropped}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-1 text-[11px] text-[#9598a1]">
+        {reached === 0 ? `Price reached no location in ${sessions} sessions.` : biggest ? (
+          <>Of {reached} locations reached in {sessions} sessions, {last.left} were traded. Biggest drop: {biggest.dropped}, because {DROP_HINT[biggest.key]}.</>
+        ) : `All ${reached} locations reached were traded.`}
+      </p>
+    </div>
+  );
+}
+
+function Results({ comparisons, open, setOpen, links, matches }: {
+  /** The variant has the chart's settings, so there is nothing to compare. */
+  matches: boolean;
   comparisons: RecordedComparison[];
   open: string[];
   setOpen: (markets: string[]) => void;
@@ -269,11 +354,19 @@ function Results({ comparisons, open, setOpen, links }: {
       ...pair, day: item.session.day, contract: item.session.key, session: item.session,
     }))).sort((x, y) => x.trade.entry - y.trade.entry);
     const changes = trades.filter((pair) => !pair.same);
-    return { market, sessions: items.length, a, b, changes, trades };
+    const drop = recordedDropOff(recordedFunnel(items));
+    const reached = drop?.stages[0]!.left ?? 0;
+    const confirmed = drop?.stages[1]!.left ?? 0;
+    const blocker = !drop ? '' : !reached ? 'price reached no location'
+      : !confirmed ? `${reached} reached, none confirmed by the footprint`
+      : `${reached} reached, ${confirmed} confirmed${drop.top ? `, mostly stopped by ${REFUSALS[drop.top]}` : ''}`;
+    return { market, sessions: items.length, a, b, changes, trades, blocker };
   }).sort((x, y) => Math.abs(y.b.net - y.a.net) - Math.abs(x.b.net - x.a.net) || x.market.localeCompare(y.market));
   if (!covered.length) return <p className="py-2">No recorded sessions could be replayed.</p>;
   const changed = rows.filter((row) => row.changes.length > 0 || row.b.net !== row.a.net);
   const same = rows.filter((row) => !changed.includes(row));
+  // nothing differs: one set of numbers, not two identical columns
+  const single = changed.length === 0;
   const sum = (list: typeof rows, side: 'a' | 'b', field: 'count' | 'net') => list.reduce((t, row) => t + row[side][field], 0);
   // Every replayed symbol is in the table, so the total visibly adds up: changed ones first, then the unchanged
   // ones that traded (muted), then one line naming those that never traded.
@@ -325,12 +418,14 @@ function Results({ comparisons, open, setOpen, links }: {
       </td>
       <td />
       <td className="px-1 py-1 text-right">{cellButton('Chart', chart)}</td>
-      <td className="px-1 py-1 text-right">{cellButton('Variant', variant)}</td>
-      <td className={`px-2 py-1 text-right ${same ? '' : tone(net)}`}>{same ? 'Same' : signed(net, money)}</td>
+      {!single && <td className="px-1 py-1 text-right">{cellButton('Variant', variant)}</td>}
+      {!single && <td className={`px-2 py-1 text-right ${same ? '' : tone(net)}`}>{same ? 'Same' : signed(net, money)}</td>}
     </tr>
   );
 };
   const summary = verdict(a, b);
+  const small = b.count < SMALL_SAMPLE;
+  const funnelRows = recordedFunnel(covered);
   const days = covered.map((item) => item.session.day).sort();
   return (
     <>
@@ -343,23 +438,40 @@ function Results({ comparisons, open, setOpen, links }: {
           </span>
         )}
       </p>
-      <p className={`mt-2 rounded border-l-2 bg-[#161a25] px-3 py-2 ${
-        summary.tone === 'good' ? 'border-[#26a69a]' : summary.tone === 'bad' ? 'border-[#f23645]' : 'border-[#363a45]'
-      }`}>{summary.text}</p>
+      {single ? !matches && (
+        <p className="mt-2 rounded border-l-2 border-[#363a45] bg-[#161a25] px-3 py-2">
+          The variant&apos;s settings changed no trade: it took the same {b.count} as the chart settings.
+        </p>
+      ) : (
+        <p className={`mt-2 rounded border-l-2 bg-[#161a25] px-3 py-2 ${
+          summary.tone === 'good' ? 'border-[#26a69a]' : summary.tone === 'bad' ? 'border-[#f23645]' : 'border-[#363a45]'
+        }`}>{summary.text}</p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <Card name="Net after costs" a={a.net} b={b.net} format={money} />
-        <Card name="Median / trade" a={a.count ? a.median : null} b={b.count ? b.median : null} format={money}
-          hint="The typical trade: half made more, half made less" />
-        <Card name="Win rate" a={a.count ? a.winRate : null} b={b.count ? b.winRate : null} format={percent} change={points} />
-        <Card name="Trades" a={a.count} b={b.count} format={String} better="none"
+        <Card name="Net after costs" a={a.net} b={b.net} format={money} single={single}
+          hint="What the trades made before charges and slippage, what those took, and what is left"
+          detail={b.gross != null && b.costs != null && b.count > 0 && (
+            <div className="text-[11px] tabular-nums text-[#9598a1]">gross {money(b.gross)} − costs {money(b.costs)}</div>
+          )} />
+        <Card name="Trades" a={a.count} b={b.count} format={String} better="none" single={single}
+          weak={small ? `under ${SMALL_SAMPLE}: too few to judge` : undefined}
           detail={<LocationCounts counts={sourceCounts(covered.flatMap((item) => item.b))} />}
           hint="The variant's trades, by the technique that found each location (Fib zone, gamma level, previous-session level)" />
-        <Card name="Net without best 3" a={a.count > 3 ? a.withoutTop3 : null} b={b.count > 3 ? b.withoutTop3 : null}
-          format={money} hint="Net after removing the 3 most profitable trades: does the result depend on a few lucky ones?" />
+        <Card name="Median / trade" a={a.count ? a.median : null} b={b.count ? b.median : null} format={money} single={single}
+          weak={small && b.count ? `of ${b.count} trades` : undefined}
+          hint="The typical trade: half made more, half made less" />
+        <Card name="Win rate" a={a.count ? a.winRate : null} b={b.count ? b.winRate : null} format={percent} change={points} single={single}
+          weak={small && b.count ? `${Math.round(b.winRate * b.count)} of ${b.count} trades` : undefined} />
+        {(a.count > 3 || b.count > 3) && (
+          <Card name="Net without best 3" a={a.count > 3 ? a.withoutTop3 : null} b={b.count > 3 ? b.withoutTop3 : null} single={single}
+            format={money} hint="Net after removing the 3 most profitable trades: does the result depend on a few lucky ones?" />
+        )}
       </div>
 
+      <DropOff rows={funnelRows} sessions={covered.length} />
+
       <LocationFunnel
-        rows={recordedFunnel(covered)}
+        rows={funnelRows}
         locations={recordedLocations(covered)}
         when={(location) => `${shortDay(location.session.day)} ${clock.format(location.at * 1000)}`}
         onOpen={(location) => links.onShowTrade?.(locationFocus(location))}
@@ -367,7 +479,7 @@ function Results({ comparisons, open, setOpen, links }: {
 
       <div className="mb-1 mt-4 flex max-w-[720px] items-center justify-between">
         <h4 className="text-[12px] font-semibold">By symbol</h4>
-        {expandable.length > 0 && (
+        {expandable.length > 1 && (
           <button
             type="button"
             onClick={() => setOpen(allOpen ? [] : expandable)}
@@ -377,15 +489,14 @@ function Results({ comparisons, open, setOpen, links }: {
           </button>
         )}
       </div>
-      {changed.length === 0 && <p className="mb-1 text-[#9598a1]">No trade changed on any symbol.</p>}
       {(
         <table className="w-full max-w-[720px] tabular-nums">
           <thead><tr className="text-[12px] text-[#9598a1]">
             <th scope="col" className="px-2 py-1 text-left font-normal">Symbol</th>
             <th scope="col" className="px-2 py-1 text-right font-normal">Trades</th>
-            <th scope="col" className="px-2 py-1 text-right font-normal">Chart</th>
-            <th scope="col" className="px-2 py-1 text-right font-normal">Variant</th>
-            <th scope="col" className="px-2 py-1 text-right font-normal">Change</th>
+            <th scope="col" className="px-2 py-1 text-right font-normal">{single ? 'Net after costs' : 'Chart'}</th>
+            {!single && <th scope="col" className="px-2 py-1 text-right font-normal">Variant</th>}
+            {!single && <th scope="col" className="px-2 py-1 text-right font-normal">Change</th>}
           </tr></thead>
           <tbody>
             {changed.map(({ market, sessions, a, b, changes, trades }) => {
@@ -416,7 +527,7 @@ function Results({ comparisons, open, setOpen, links }: {
                 {expanded && trades.map(tradeRow)}
               </Fragment>;
             })}
-            {unchangedTraded.length > 0 && (
+            {unchangedTraded.length > 0 && !single && (
               <tr className="border-t border-[#2a2e39]">
                 <td colSpan={5} className="px-2 pb-1 pt-3 text-[12px] text-[#9598a1]">Unchanged by the variant</td>
               </tr>
@@ -424,7 +535,7 @@ function Results({ comparisons, open, setOpen, links }: {
             {unchangedTraded.map(({ market, sessions, a, trades }) => {
               const expanded = open.includes(market);
               return <Fragment key={market}>
-                <tr className="text-[#b2b5be] hover:bg-[#1e222d]">
+                <tr className={`hover:bg-[#1e222d] ${single ? 'border-t border-[#2a2e39]' : 'text-[#b2b5be]'}`}>
                   <th scope="row" className="px-2 py-1 text-left font-normal">
                     <button
                       type="button"
@@ -439,17 +550,25 @@ function Results({ comparisons, open, setOpen, links }: {
                   </th>
                   <td className="px-2 py-1 text-right">{a.count}</td>
                   <td className="px-2 py-1 text-right">{money(a.net)}</td>
-                  <td className="px-2 py-1 text-right">{money(a.net)}</td>
-                  <td className="px-2 py-1 text-right">Same</td>
+                  {!single && <td className="px-2 py-1 text-right">{money(a.net)}</td>}
+                  {!single && <td className="px-2 py-1 text-right">Same</td>}
                 </tr>
                 {expanded && trades.map(tradeRow)}
               </Fragment>;
             })}
             {neverTraded.length > 0 && (
+              <tr className="border-t border-[#2a2e39]">
+                <td colSpan={5} className="px-2 pb-1 pt-3 text-[12px] text-[#9598a1]">{single ? 'No trades, and why' : 'No trades either way, and why'}</td>
+              </tr>
+            )}
+            {neverTraded.some((row) => row.blocker) ? neverTraded.map((row) => (
+              <tr key={row.market} className="text-[12px] text-[#9598a1]" title={`${row.sessions} sessions`}>
+                <th scope="row" className="py-0.5 pl-7 pr-2 text-left font-normal text-[#b2b5be]">{row.market}</th>
+                <td colSpan={4} className="px-2 py-0.5 text-left">{row.blocker}</td>
+              </tr>
+            )) : neverTraded.length > 0 && (
               <tr className="text-[12px] text-[#9598a1]">
-                <td colSpan={5} className="py-1 pl-7 pr-2">
-                  No trades either way: {neverTraded.map((row) => row.market).join(', ')}
-                </td>
+                <td colSpan={5} className="py-1 pl-7 pr-2">{neverTraded.map((row) => row.market).join(', ')}</td>
               </tr>
             )}
           </tbody>
@@ -458,10 +577,12 @@ function Results({ comparisons, open, setOpen, links }: {
               <th scope="row" className="py-1.5 pl-7 pr-2 text-left font-[inherit]">Total · {rows.length} symbols</th>
               <td className="px-2 py-1.5 text-right">{total.ta === total.tb ? total.ta : `${total.ta} → ${total.tb}`}</td>
               <td className="px-2 py-1.5 text-right">{money(total.na)}</td>
-              <td className="px-2 py-1.5 text-right">{money(total.nb)}</td>
-              <td className={`px-2 py-1.5 text-right ${tone(total.nb - total.na)}`}>
-                {total.nb !== total.na ? signed(total.nb - total.na, money) : 'Same'}
-              </td>
+              {!single && <td className="px-2 py-1.5 text-right">{money(total.nb)}</td>}
+              {!single && (
+                <td className={`px-2 py-1.5 text-right ${tone(total.nb - total.na)}`}>
+                  {total.nb !== total.na ? signed(total.nb - total.na, money) : 'Same'}
+                </td>
+              )}
             </tr>
           </tfoot>
         </table>
@@ -476,7 +597,7 @@ export function RecordedFuturesBacktest({ recorded, onShowTrade }: {
 }) {
   const backtest = recorded.backtest!;
   const links: TradeLinks = { onShowTrade, selected: recorded.selected, onSelect: recorded.setSelected };
-  const resultsProps = { open: recorded.expanded, setOpen: recorded.setExpanded, links };
+  const resultsProps = { open: recorded.expanded, setOpen: recorded.setExpanded, links, matches: backtest.settings.length === 0 };
   const { inventory, completed, comparisons, error } = backtest;
   const skipped = useMemo(() => comparisons?.filter((item) => 'skipped' in item) ?? [], [comparisons]);
   const total = inventory?.sessions.length ?? 0;

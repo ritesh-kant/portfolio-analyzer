@@ -1,5 +1,5 @@
-import type { LocationSource, RefusalKey } from './ar-strategy';
-import { median } from './strategy-tester';
+import type { LocationSource, RefusalKey } from './ar-strategy.ts';
+import { median } from './strategy-tester.ts';
 
 export interface RecordedSession {
   day: string;
@@ -21,6 +21,8 @@ export interface RecordedTrade {
   side: 'long' | 'short';
   outcome: string;
   net: number;
+  /** Charges and slippage already taken off `net` (absent in results from before they were sent). */
+  cost?: number;
   /** Prices, so the chart can draw the trade (absent in results from before they were sent). */
   entryPrice?: number;
   exitPrice?: number | null;
@@ -48,6 +50,8 @@ export interface FunnelLocation {
   outcome: 'traded' | RefusalKey;
   /** Traded: net after costs, all its trades. */
   net?: number;
+  /** Traded against the 4h trend: the trend and why it was allowed (`ArTrade.against`). */
+  against?: string;
   /** The checklist's words for the refusal. */
   note?: string;
 }
@@ -75,7 +79,7 @@ export interface FunnelRow {
  */
 export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: SourceFunnel } }[]): FunnelRow[] {
   if (!items.length || items.some((item) => !item.funnel)) return [];
-  return (['fib', 'gamma', 'session', 'ib'] as const)
+  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack'] as const)
     .map((source) => {
       let reached = 0;
       let confirmed = 0;
@@ -94,6 +98,48 @@ export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: Source
     .filter((row) => row.reached > 0);
 }
 
+/** His steps after a location is reached, and the refusals that belong to each. */
+export const DROP_STEPS = [
+  { key: 'market', name: 'Market read', checks: ['trend', 'sideways', 'choppy', 'volume', 'data'] },
+  { key: 'path', name: 'Path', checks: ['location', 'room', 'reward'] },
+  { key: 'entry', name: 'Entry', checks: ['stack', 'time', 'order', 'busy'] },
+] as const satisfies readonly { key: string; name: string; checks: readonly RefusalKey[] }[];
+
+export interface DropStage {
+  key: 'reached' | 'confirmed' | (typeof DROP_STEPS)[number]['key'];
+  name: string;
+  /** Locations still alive after this step. */
+  left: number;
+  /** Locations this step dropped. */
+  dropped: number;
+}
+
+/**
+ * All techniques together as one funnel of locations: reached, footprint confirmed, then what is left after each
+ * group of checks; the last stage is the locations that were traded. A confirmed location that was not traded is
+ * dropped at the check that refused it last, so the stages add up exactly. Null without funnel counts.
+ */
+export function recordedDropOff(rows: FunnelRow[]): { stages: DropStage[]; biggest: DropStage | null; top: RefusalKey | null } | null {
+  if (!rows.length) return null;
+  const reached = rows.reduce((sum, row) => sum + row.reached, 0);
+  const confirmed = rows.reduce((sum, row) => sum + row.confirmed, 0);
+  const refused: Partial<Record<RefusalKey, number>> = {};
+  for (const row of rows) for (const [key, n] of Object.entries(row.refused) as [RefusalKey, number][]) refused[key] = (refused[key] ?? 0) + n;
+  const stages: DropStage[] = [
+    { key: 'reached', name: 'Location reached', left: reached, dropped: 0 },
+    { key: 'confirmed', name: 'Footprint confirmed', left: confirmed, dropped: reached - confirmed },
+  ];
+  let left = confirmed;
+  for (const step of DROP_STEPS) {
+    const dropped = step.checks.reduce((sum, check) => sum + (refused[check] ?? 0), 0);
+    left -= dropped;
+    stages.push({ key: step.key, name: step.name, left, dropped });
+  }
+  const biggest = stages.reduce<DropStage | null>((best, stage) => (stage.dropped > (best?.dropped ?? 0) ? stage : best), null);
+  const top = (Object.entries(refused) as [RefusalKey, number][]).sort((x, y) => y[1] - x[1])[0];
+  return { stages, biggest, top: top && top[1] > 0 ? top[0] : null };
+}
+
 export interface ConfirmedLocation extends FunnelLocation {
   session: RecordedSession;
 }
@@ -109,8 +155,12 @@ export function recordedStats(trades: RecordedTrade[]) {
   const values = trades.map((trade) => trade.net).sort((a, b) => b - a);
   const net = values.reduce((sum, value) => sum + value, 0);
   const count = values.length;
+  // gross and costs only when every trade carries its cost: a partial sum would not add up to the net
+  const costs = trades.every((trade) => trade.cost != null) ? trades.reduce((sum, trade) => sum + trade.cost!, 0) : null;
   return {
     net,
+    costs,
+    gross: costs == null ? null : net + costs,
     count,
     winRate: count ? values.filter((value) => value > 0).length / count : 0,
     average: count ? net / count : 0,

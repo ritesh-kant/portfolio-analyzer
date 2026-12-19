@@ -11,7 +11,7 @@ import type {
 import type { Bar } from '../../lib/tv/types';
 import { type VpSettings, VP_DEFAULTS, withAlpha } from '../../lib/tv/drawings';
 import { type VolumeProfile, profileOver } from '../../lib/tv/volume-profile';
-import { hvnPrices, lvnLevels } from '../../lib/tv/ar-strategy';
+import { hvnPrices, lvnLevels, stackedEdges, VS_SESSIONS, type ValueArea } from '../../lib/tv/ar-strategy';
 import { logicalX } from './coords';
 
 export interface SvpOptions {
@@ -123,6 +123,37 @@ export class SessionProfilePrimitive implements ISeriesPrimitive<Time> {
     let x1 = logicalX(chart, b + 0.5);
     if (si === this.sessions.length - 1) x1 = w;
     if (x0 == null || x1 == null || x1 < 0 || x0 > w) return;
+    // the strategy's `valueStack`: the last three full sessions' value-area highs (lows) clustering, as a box
+    if (vp.priorStack) {
+      const areas: ValueArea[] = [];
+      for (let k = si - 1; k >= 0 && areas.length < VS_SESSIONS; k--) {
+        const [x, z] = this.sessions[k]!;
+        if (this.bars[z]!.time + secs - this.bars[x]!.time < 3 * 3600) continue;
+        const p = this.profileOf(x, z, rows, valueArea);
+        if (!p || p.maxRow <= 0) break;
+        areas.unshift({ vah: p.vah, val: p.val, poc: p.pocPrice });
+      }
+      const read = stackedEdges(areas);
+      ctx.save();
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      for (const [name, edge] of [['Stacked VAH', read?.ceiling], ['Stacked VAL', read?.floor]] as const) {
+        if (!edge) continue;
+        const yTop = series.priceToCoordinate(edge.hi);
+        const yBottom = series.priceToCoordinate(edge.lo);
+        if (yTop == null || yBottom == null) continue;
+        const left = Math.max(0, x0);
+        ctx.fillStyle = 'rgba(206, 147, 216, 0.18)';
+        ctx.fillRect(left, yTop, x1 - left, Math.max(1, yBottom - yTop));
+        ctx.strokeStyle = '#ce93d8';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(left, yTop, x1 - left, Math.max(1, yBottom - yTop));
+        ctx.fillStyle = '#ce93d8';
+        ctx.fillText(`${name} ${edge.lo.toFixed(decimals)}–${edge.hi.toFixed(decimals)}`, left + 4, yTop - 2);
+      }
+      ctx.restore();
+    }
     let hi = -Infinity;
     let lo = Infinity;
     for (let j = pa; j <= pb; j++) {
@@ -165,7 +196,7 @@ export class SessionProfilePrimitive implements ISeriesPrimitive<Time> {
     const rows = this.opts.rows > 0 ? this.opts.rows : 24;
     const fromRight = vp.placement === 'right';
 
-    const carry = vp.priorLevels === true || vp.priorHighLow === true || vp.priorLvn === true || vp.priorHvn === true;
+    const carry = vp.priorLevels === true || vp.priorHighLow === true || vp.priorLvn === true || vp.priorHvn === true || vp.priorStack === true;
     for (let si = 0; si < this.sessions.length; si++) {
       const [a, b] = this.sessions[si]!;
       if (carry && si > 0) this.paintPrior(ctx, w, si, rows, vp.valueArea / 100, decimals);

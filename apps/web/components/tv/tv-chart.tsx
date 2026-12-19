@@ -3542,7 +3542,8 @@ export function TvChart({
   const testerContract = useMemo(() => (lotSize ? { lotSize, tickSize } : undefined), [lotSize, tickSize]);
   const runStrat = arState?.runStrat;
   const runVariant = useCallback(
-    (arStrat: Partial<ArStrategyCfg>) => (runStrat ? runStrat(arStrat) : null),
+    // the same gamma rule as the chart's own run, so a variant equal to the chart gives the chart's result
+    (arStrat: Partial<ArStrategyCfg>) => (runStrat ? runStrat(dropGamma(arStrat)) : null),
     [runStrat],
   );
   useEffect(() => {

@@ -275,6 +275,11 @@ export interface VpSettings {
   priorHighLow?: boolean;
   priorLvn?: boolean;
   priorHvn?: boolean;
+  /**
+   * The box around the last three full sessions' value-area highs (and lows) when they cluster: the strategy's
+   * `valueStack` ceiling / floor (`stackedEdges`), drawn across the next session. Off when missing.
+   */
+  priorStack?: boolean;
 }
 
 /** TradingView's look: width 30% of the box, rows blue (up) / yellow (down), value area brighter, red POC and blue VAH/VAL. */
