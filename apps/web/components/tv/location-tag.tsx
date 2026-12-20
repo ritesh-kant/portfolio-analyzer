@@ -8,6 +8,7 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   ib: { text: 'IB', name: 'First-hour range (initial balance)', color: '#4db6ac' },
   value: { text: 'Value mig.', name: 'Value migration (edge of prior value)', color: '#f48fb1' },
   stack: { text: 'Stacked VA', name: 'Stacked value-area highs (multi-session ceiling)', color: '#ce93d8' },
+  fvg: { text: 'FVG', name: 'Thin fair value gap (its low-volume node)', color: '#81c784' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {

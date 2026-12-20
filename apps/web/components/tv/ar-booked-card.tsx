@@ -7,7 +7,7 @@ const DOWN = '#f23645';
 
 /** IST clock of a unix-seconds moment, "11:10" (NSE futures: the trader books in IST). */
 const ist = (s: number | null | undefined) => (s == null ? '—' : new Date((s + 19_800) * 1000).toISOString().slice(11, 16));
-const RULE: Record<string, string> = { mid: 'pull-back limit', close: 'at the close', lvn: 'LVN limit', stack: 'stack retest limit' };
+const RULE: Record<string, string> = { mid: 'pull-back limit', close: 'at the close', lvn: 'LVN limit', stack: 'stack retest limit', level: 'low-candle level limit' };
 
 /**
  * The booked AR auto trade a chart was opened on (/ar-auto → "Open in /chart", or the trading panel's AR account):

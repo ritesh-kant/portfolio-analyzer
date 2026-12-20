@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, migrationBias, migrationNote, runArStrategy, valueBiasOf, valueMigrationAt, vaStep } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, migrationBias, migrationNote, runArStrategy, valueBiasOf, valueFlipOf, valueMigrationAt, vaStep } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, traderPart } from './ar-shared.ts';
 
 // `valueMigration` (eFWFD_fpW1Q 10:02–13:16): weekly + session value areas stepping up / down / overlapping; the edge
@@ -311,4 +311,91 @@ test('the value bias never blocks the valueMigration location: it has no setting
   const both = run({ valueMigration: true, ...Object.fromEntries(BIAS_KEYS.map((k) => [k, 'block'])) });
   assert.ok(both.trades.every((t) => t.valueBias !== 'against'));
   assert.ok(both.trades.every((t) => t.dir === 'short' || t.source === 'value'));
+});
+
+// `…ValueFlip` (eFWFD_fpW1Q 12:44–13:07): "hold above prior value … if we accept below prior value and build value down
+// here … we may consolidate or even move lower". While today's POC is back inside the previous session's value area, the
+// morning read counts as sideways. Off by default.
+const FLIP_KEYS = ['fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip'];
+
+test('each location has its own value flip: off by default, chart-only, a preset without the keys resolves to off', () => {
+  for (const k of FLIP_KEYS) {
+    assert.equal(AR_STRATEGY_DEFAULTS[k], false, k);
+    assert.ok(CHART_ONLY_KEYS.includes(k), k);
+    assert.equal(k in traderPart({ [k]: true }), false, k);
+  }
+  const d = arStrategyDefaults(TZ);
+  const legs = [{ noun: 'swing' }, { noun: 'gamma level' }, { noun: 'session level' }, { noun: 'session level', vs: true }, { noun: 'ib level' }, { noun: 'session level', vm: true }];
+  assert.deepEqual(legs.map((l) => valueFlipOf(d, l)), [false, false, false, false, false, false]);
+  // each location reads its own switch only
+  legs.forEach((l, k) => assert.deepEqual(legs.map((m) => valueFlipOf({ ...d, [FLIP_KEYS[k]]: true }, m)), legs.map((_, j) => j === k), FLIP_KEYS[k]));
+});
+
+test('value flip: value up, but today builds value below the previous VAH — the read is sideways, so no tag', () => {
+  // rising: the previous session's value is 300–310; today trades 50–205, so its POC is far below that VAH
+  const run = biasScenario(rising);
+  const off = run({});
+  const tag = run({ fibValueBias: 'tag' });
+  assert.ok(tag.trades.every((t) => t.valueBias === 'with'));
+  const flip = run({ fibValueBias: 'tag', fibValueFlip: true });
+  assert.deepEqual(flip.trades, off.trades);
+  assert.deepEqual(flip.skips, off.skips);
+  // another location's flip leaves the Fib zone on the morning read
+  assert.ok(run({ fibValueBias: 'tag', gammaValueFlip: true, sessionValueFlip: true, valueStackValueFlip: true, ibValueFlip: true, valueMigrationFlip: true }).trades.every((t) => t.valueBias === 'with'));
+});
+
+test('value flip: value down and today holds below prior value — the block stands', () => {
+  // falling: the previous session's value is 200–210; today's POC stays below its VAL
+  const run = biasScenario(falling);
+  const block = run({ fibValueBias: 'block', fibValueFlip: true });
+  assert.equal(block.trades.length, 0);
+  assert.ok(block.skips.some((s) => /^against value migration \(value is stepping down\): no long/.test(s.reason)));
+});
+
+test('value flip: value down but today builds value back above the previous VAL — the long is no longer blocked', () => {
+  // the earlier sessions step down to 40–50; today's POC (80–120 region) is back above that VAL
+  const fell = Array.from({ length: 11 }, (_, d) => [240 - d * 20, 250 - d * 20]);
+  const run = biasScenario(fell);
+  const off = run({});
+  assert.ok(off.trades.length >= 1);
+  assert.ok(run({ fibValueBias: 'tag' }).trades.every((t) => t.valueBias === 'against'), 'the morning read is value down');
+  assert.equal(run({ fibValueBias: 'block' }).trades.length, 0);
+  const flip = run({ fibValueBias: 'block', fibValueFlip: true });
+  assert.deepEqual(flip.trades, off.trades);
+});
+
+test('value flip on the value-migration location: the location line says the read flipped', () => {
+  const run = biasScenario(rising);
+  const on = JSON.stringify(run({ valueMigration: true, valueMigrationFlip: true }).reads);
+  assert.match(on, /flipped: today's POC [\d.]+ is back inside prior value \(at or below pVAH [\d.]+\)/);
+  assert.doesNotMatch(JSON.stringify(run({ valueMigration: true }).reads), /flipped: today/);
+});
+
+test('migrationNote: holding, flipped, and too early', () => {
+  const vm = { week: 'up', weeks: ['up'], session: 'up', bias: 'up', composite: null };
+  const c = { state: 'pass', text: 'loc' };
+  assert.match(migrationNote(c, vm, 120, { bias: 'up', morning: 'up', poc: 118, edge: 110 }).text, /holding: today's POC 118\.00 is above pVAH 110\.00/);
+  assert.match(migrationNote(c, vm, 105, { bias: 'balance', morning: 'up', poc: 104, edge: 110 }).text, /flipped: today's POC 104\.00 is back inside prior value/);
+  assert.match(migrationNote(c, vm, 105, { bias: 'up', morning: 'up', poc: null, edge: 110 }).text, /today's POC read from 30 minutes in/);
+  assert.doesNotMatch(migrationNote(c, vm, 105).text, /POC/);
+});
+
+test('value flip latches: once today accepted back inside prior value, a later POC above pVAH does not bring value up back', () => {
+  // earlier sessions step up to 300–310 (pVAH ≈ 310); today: three heavy hours at ~250 (POC there: accepted back
+  // inside prior value), then a long, heavier stretch at ~400 that pulls today's POC above pVAH again
+  const H = 3600;
+  const T0 = Date.parse('2026-11-02T00:00:00-05:00') / 1000;
+  const bars = [];
+  rising.forEach(([lo, hi], d) => {
+    const day = T0 - (rising.length - d + 2) * 86400;
+    for (let k = 0; k < 6; k++) bars.push({ time: day + k * H, open: lo + (hi - lo) * (k % 2), high: hi, low: lo, close: lo + (hi - lo) / 2, volume: 100 });
+  });
+  let t = T0;
+  for (let k = 0; k < 3; k++, t += H) bars.push({ time: t, open: 250, high: 251, low: 249, close: 250, volume: 500 });
+  for (let k = 0; k < 12; k++, t += H) bars.push({ time: t, open: 400, high: 401, low: 399, close: 400, volume: 500 });
+  const r = runArStrategy(bars, { timeZone: 'America/New_York', chartSecs: H, cfg: { windowStart: 0, windowEnd: 1440, flatAt: 99999, valueMigration: true, valueMigrationFlip: true } });
+  const today = r.reads.filter((x) => bars[x.index].time >= T0).map((x) => JSON.stringify(x.checks.location));
+  assert.equal(today.length, 15);
+  // flipped from the first candle (today's POC 250 ≤ pVAH) and still flipped at the end, when the POC is ~400
+  assert.ok(today.every((s) => /flipped: today's POC 2\d\d\.\d\d is back inside prior value/.test(s)), today[today.length - 1]);
 });

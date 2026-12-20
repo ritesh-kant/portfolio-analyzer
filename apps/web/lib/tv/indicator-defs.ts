@@ -262,7 +262,8 @@ export const CATALOG: CatalogEntry[] = [
     name: 'AR Strategy',
     description: 'His 4-step checklist on every candle, with entries, stops, targets and skipped setups marked',
     where: 'overlay',
-    defaults: { type: 'arstrat', length: 0 },
+    // a new AR Strategy starts on the nested location model; settings saved before it keep theirs (`migrateLocations`)
+    defaults: { type: 'arstrat', length: 0, arStrat: { locVersion: 2 } },
     group: 'AR Model',
   },
   {

@@ -60,7 +60,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Lost', title: 'Taken trades that lost money (or broke even) after costs.' },
 ];
 
-const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area' };
+const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */

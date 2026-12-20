@@ -9,6 +9,7 @@ import {
   type Check,
   type StepKey,
   arStrategyDefaults,
+  migrateLocations,
   runArStrategy,
 } from '../lib/tv/ar-strategy.ts';
 import type { RawTick } from '../lib/tv/bigtrades.ts';
@@ -118,10 +119,11 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, kee
   const { gamma: _old, ...rest } = saved ?? {};
   void _old;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
-  // 'range' is a chart-only test rule (2026-12-02): the trader keeps the decision tree
+  // 'range' and its v2 'range2' are chart-only test rules (2026-12-02 / 12-20): the trader keeps the decision tree
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
-  const flowRule = rest.flowRule === 'range' && !keepFlowRule ? 'tree' : rest.flowRule;
-  return { ...arStrategyDefaults(NSE_TZ), ...rest, ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
+  const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2') && !keepFlowRule ? 'tree' : rest.flowRule;
+  // a control or preset saved before the nested location model (2026-12-19) keeps its old locations (`migrateLocations`)
+  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
 }
 
 export interface Run {

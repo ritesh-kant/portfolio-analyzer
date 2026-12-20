@@ -1,4 +1,4 @@
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS } from './ar-strategy.ts';
 
 /**
  * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
@@ -41,7 +41,7 @@ export function traderPart(cfg: Cfg | undefined): Cfg {
 }
 
 /** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
-export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'valueStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio'];
+export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'locVersion'];
 
 /**
  * The settings of a preset the trader has not run live before (chart-only tests set to something other than their
@@ -49,9 +49,11 @@ export const CHART_ONLY_KEYS: readonly string[] = ['continuation', 'contRows', '
  * runs the continuation test, whatever the preset says.
  */
 export function untestedLive(cfg: Cfg): string[] {
-  const defaults = AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>;
-  const own = cfg as Record<string, unknown>;
-  const keys = CHART_ONLY_KEYS.filter((k) => !k.startsWith('cont') && own[k] !== undefined && JSON.stringify(own[k]) !== JSON.stringify(defaults[k]));
+  // the trader has only ever run the location settings as they were before the nested model (`LEGACY_LOCATIONS`), so
+  // those are compared with their old values, whatever today's defaults say; the model's stamp is never listed
+  const defaults = { ...AR_STRATEGY_DEFAULTS, ...LEGACY_LOCATIONS } as unknown as Record<string, unknown>;
+  const own = { ...LEGACY_LOCATIONS, ...(cfg.locVersion != null ? AR_STRATEGY_DEFAULTS : {}), ...cfg } as unknown as Record<string, unknown>;
+  const keys = CHART_ONLY_KEYS.filter((k) => !k.startsWith('cont') && k !== 'locVersion' && own[k] !== undefined && JSON.stringify(own[k]) !== JSON.stringify(defaults[k]));
   if (cfg.flowRule !== undefined && !TRADER_FLOW_RULES.includes(cfg.flowRule)) keys.push('flowRule');
   return keys;
 }

@@ -7,7 +7,7 @@ import { NSE_TZ, type Contract, type SessionData, istDay, prepareRun, priorSteps
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { equityByKey, futureContracts, type FutureContract } from '../broker/upstox-instruments';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, type LocationSource, type RefusalKey } from './ar-strategy';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, type LocationSource, migrateLocations, type RefusalKey } from './ar-strategy';
 import { dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
 import { autoStep } from './footprint';
@@ -349,7 +349,7 @@ async function loadSession(session: RecordedSession): Promise<Loaded> {
 
 type Replayed = { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] };
 
-const resolveSettings = (settings: Partial<ArStrategyCfg>): ArStrategyCfg => ({ ...arStrategyDefaults(NSE_TZ), ...dropGamma(settings), footprint: 'ticks' });
+const resolveSettings = (settings: Partial<ArStrategyCfg>): ArStrategyCfg => ({ ...arStrategyDefaults(NSE_TZ), ...migrateLocations(dropGamma(settings)), footprint: 'ticks' });
 const tradeId = (session: RecordedSession, cfg: ArStrategyCfg) => `${sessionId(session)}|${JSON.stringify(cfg)}`;
 
 /**

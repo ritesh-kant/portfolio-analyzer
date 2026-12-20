@@ -1525,6 +1525,41 @@ test("flowRule 'range': an equal low is the low holding, not a new low (double b
   assert.match(reads[low + 1].checks.confirmation.text, /held the low 110\.00, then .* delta \+/);
 });
 
+test("flowRule 'range2': selling that kept moving price is not absorption; the shift must close past the low candle", () => {
+  const bars = segments(50, UP);
+  const low = W + 39;
+  // v1 confirms on the first candle after the low, whatever it took to get there
+  const v1 = run(bars, { entry: 'close', flowRule: 'range' });
+  assert.equal(v1.trades.length, 1);
+  // a cap of 0: the low candle closed below its own open, so its selling was rewarded and nothing is absorbed
+  const strict = run(bars, { entry: 'close', flowRule: 'range2', range2Move: 0 });
+  assert.equal(strict.trades.length, 0);
+  assert.match(strict.reads[low + 1].checks.confirmation.text, /still being rewarded.*no absorption yet/);
+  // a wide cap counts the selling, and the confirming candle is green and closes above the low candle's high
+  const wide = run(bars, { entry: 'close', flowRule: 'range2', range2Move: 100 });
+  assert.equal(wide.trades.length, 1, wide.reads.slice(low, low + 4).map((r) => r.checks.confirmation.text).join(' | '));
+  const t = wide.trades[0];
+  assert.ok(t.confirmIndex >= v1.trades[0].confirmIndex);
+  assert.ok(bars[t.confirmIndex].close > bars[t.flow.absorbIndex].high && bars[t.confirmIndex].close > bars[t.confirmIndex].open);
+  assert.match(wide.reads[t.confirmIndex].checks.confirmation.text, /moved price only .* closed past/);
+});
+
+test("range2Entry 'level': the order rests at the low candle's high, and a rally that never pulls back leaves it unfilled", () => {
+  const bars = segments(50, UP);
+  const cfg = { flowRule: 'range2', range2Move: 100 };
+  const close = run(bars, { ...cfg, entry: 'close' });
+  assert.equal(close.trades.length, 1);
+  const t = close.trades[0];
+  const low = bars[t.flow.absorbIndex];
+  // the confirming close is above the low candle's high, so the limit has to wait for a pull-back to it
+  assert.ok(t.entry > low.high);
+  const level = run(bars, { ...cfg, entry: 'close', range2Entry: 'level' });
+  // these candles rally straight on: no pull-back, so the order at the level is never filled
+  assert.equal(level.trades.length, 0);
+  const why = level.skips.find((k) => k.index >= t.confirmIndex && k.step === 'entry');
+  assert.ok(why && why.reason.includes(`pull-back to ${low.high.toFixed(2)} never came`), JSON.stringify(level.skips.slice(-2)));
+});
+
 test('"recorded ticks" only when every candle the read summed had recorded ticks (estimates on, mixed stretch)', () => {
   // the pull-back touches the zone (115.4) at 111.6, falls two more candles to 108, then turns: the read sums three
   // candles of selling (touch, middle, low) before the confirming one

@@ -8,6 +8,7 @@ import {
   STEPS,
   arStrategyDefaults,
   arSummary,
+  migrateLocations,
 } from '../../lib/tv/ar-strategy';
 import { arMarket } from '../../lib/tv/ar';
 import { dropGamma, sharedPart, untestedLive } from '../../lib/tv/ar-shared';
@@ -152,6 +153,9 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   flipPastAgg: 'Tree: flip closes past the failed candle',
   rangeShare: 'Range: buying after the low ≥ × selling into it',
   rangePast: 'Range: close past the low candle',
+  range2Share: 'Stretches v2: buying after the low ≥ × absorbed selling',
+  range2Move: 'Stretches v2: absorbed selling moved price at most (× ATR)',
+  range2Entry: 'Stretches v2: entry',
   continuation: 'Continuation entry (stacked imbalance)',
   contRows: 'Continuation: stack rows',
   contClose: 'Continuation: stack candle close (share of range)',
@@ -169,6 +173,12 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   ibFillRatio: 'First-hour range: stacked imbalance ratio',
   fibZones: 'Location: Fib zones',
   gammaLocations: 'Location: gamma levels',
+  gammaInsideFib: 'Gamma levels: only inside the Fib zone',
+  sessionInsideFib: 'Previous-session levels: only inside the Fib zone',
+  valueMigrationInsideFib: 'Value migration: only inside the Fib zone',
+  valueStackInsideFib: 'Stacked value area: only inside the Fib zone',
+  ibInsideFib: 'First-hour range: only inside the Fib zone',
+  locVersion: 'Location model',
   parallelZones: 'Locations side by side',
   swing4hMult: '4h swing size',
   structTf: 'Trend read on (candles)',
@@ -200,8 +210,18 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   sessionValueBias: 'Previous-session: trades against value migration',
   valueStackValueBias: 'Stacked value-area highs: trades against value migration',
   ibValueBias: 'First-hour range: trades against value migration',
+  fibValueFlip: 'Fib zone: value read flips during the session',
+  gammaValueFlip: 'Gamma: value read flips during the session',
+  sessionValueFlip: 'Previous-session: value read flips during the session',
+  valueStackValueFlip: 'Stacked value-area highs: value read flips during the session',
+  ibValueFlip: 'First-hour range: value read flips during the session',
+  valueMigrationFlip: 'Value migration: read flips during the session',
   valueMigration: 'Value migration: the edge of prior value as a location',
   valueStack: 'Stacked value-area highs as a location',
+  fvg: 'Thin fair value gaps as a location',
+  fvgRequireOutside: 'Thin FVGs: zone outside the previous value area',
+  fvgRequireStack: 'Thin FVGs: fill in a stacked-imbalance zone',
+  fvgFillRatio: 'Thin FVGs: stacked imbalance ratio',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
@@ -260,10 +280,12 @@ const settingText = (k: keyof ArStrategyCfg, v: unknown) =>
 
 function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined, b: Partial<ArStrategyCfg>) {
   // gamma is fixed (saved values are ignored by every run), so it is never a difference
-  const fa = { ...defaults, ...dropGamma(a) };
-  const fb = { ...defaults, ...dropGamma(b) };
+  // settings saved before the nested location model read as they run (`migrateLocations`); the model's stamp itself
+  // is not a difference
+  const fa = { ...defaults, ...migrateLocations(dropGamma(a)) };
+  const fb = { ...defaults, ...migrateLocations(dropGamma(b)) };
   return (Object.keys(SETTING) as (keyof ArStrategyCfg)[])
-    .filter((k) => fa[k] !== fb[k])
+    .filter((k) => k !== 'locVersion' && fa[k] !== fb[k])
     .map((k) => `${SETTING[k]} ${settingText(k, fa[k])} → ${settingText(k, fb[k])}`);
 }
 
@@ -464,7 +486,7 @@ export function StrategyTesterPanel(p: Props) {
           changed={changes(defaults, p.cfg.arStrat, b)}
           money={money}
           chartSettings={p.cfg.arStrat}
-          variantSettings={{ ...defaults, ...b }}
+          variantSettings={{ ...defaults, ...migrateLocations(b) }}
           timeZone={p.timeZone}
           onLoadPreset={setVariant}
           onSavedPreset={(settings) => {

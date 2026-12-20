@@ -1112,7 +1112,8 @@ operator's choice and stays, independent of it.
   refuses trades by it; "reacting to what we're seeing, not necessarily predicting", 17:36), so 'tag' is the closer mode.
   **Not built, and differs from him:** his read is conditional during the day (12:44–13:07): after the break higher, value
   should "hold above prior value"; if price "accepts below prior value and we build value down here … we may consolidate
-  or we may even move lower". Here the read is fixed at the session's start and never flips during the session.
+  or we may even move lower". Built afterwards as the per-location `…ValueFlip` switch (next section); off, the read is
+  fixed at the session's start.
 - Tests (`lib/tv/ar-value-migration.test.mjs`): default off and chart-only, each location reads its own setting
   (another location's leaves a Fib trade alone); value up tags with and refuses nothing; value
   down tags against (tag keeps the trade) and refuses it in block with the reason and the funnel key; no read / sideways
@@ -1136,6 +1137,234 @@ Re-run after the split into per-location settings (all five 'tag' / all five 'bl
 By location, from the 'tag' run (the live settings trade Fib zones and gamma levels only): Fib with value 6 trades
 +₹42, Fib against 4 trades −₹4,392 (all four refused trades), Fib on sideways value 11 trades −₹5,742, gamma with
 value 1 trade −₹2,639. So only `fibValueBias` changed anything here.
+
+### Value migration flips during the session — `…ValueFlip` (built 2026-12-20, off by default, not adopted)
+
+His condition after a break higher (`eFWFD_fpW1Q` 12:44–13:07; the same idea at 6:02–6:47): "if we are going to be
+successful in searching for value higher … then we would realistically want to hold above prior value. In the event
+that we actually accept below prior value and we build value down here, we build participation down here, then we may
+consolidate or we may even move lower."
+
+- One switch per location, beside its bias: `fibValueFlip`, `gammaValueFlip`, `sessionValueFlip`,
+  `valueStackValueFlip`, `ibValueFlip`, and `valueMigrationFlip` for the value-migration location. Default false,
+  chart-only (`CHART_ONLY_KEYS`). Off, the morning read holds all session, exactly as before.
+- On: from `VM_FLIP_MINUTES` (30) into the session, the first candle whose close sees today's developing POC (from the
+  session's finished candles) at or below the previous session's VAH turns a value-up read **sideways for the rest of
+  the session**; for a value-down read, the POC at or above the previous session's VAL. Sideways means the bias tags and
+  blocks nothing; the value-migration location adds no new zone and refuses a confirmed one (skip step `environment`,
+  reason "against value migration: today's POC … is back inside prior value …", funnel key `'value'`). With the
+  value-migration location the Location line says "holding: today's POC … above pVAH …" or "flipped: …".
+- Matches him: what triggers it (value built back inside prior value) and what it means (consolidation or lower, so
+  sideways, not down). It latches because he gives no way back.
+- **Ours:** the POC as "built value"; the previous session's value area as "prior value" (his is the ceiling of several
+  sessions' VAHs, 5:45–6:02); the 30-minute wait; the value-down mirror (he shows only the move up); and applying it to
+  the bias. He says it of a location ("that's how the location is determined using volume profiles", 13:16), so the
+  value-migration location is its closest use.
+- Tests (`lib/tv/ar-value-migration.test.mjs`): defaults off and chart-only, each location reads its own switch; value
+  up with today's POC below pVAH drops the tag; value down holding below pVAL keeps the block; value down with today's
+  POC back above pVAL lifts it; the location line says flipped; the flip latches when today's POC later rises above pVAH.
+
+**Replay** (2026-12-20, same 155 recorded `live` session × future, live control settings, 1 lot, `tradeMoney` charges;
+the flip on for all five bias locations, or for the value-migration location):
+
+| Variant | Trades | Winners | Net ₹ | Median net ₹ | Net ₹ drop top 1 | vs the same without the flip |
+| --- | --- | --- | --- | --- | --- | --- |
+| off | 22 | 5 | −12,730 | −514 | −15,755 | — |
+| tag + flip | 22 | 5 | −12,730 | −514 | −15,755 | same trades; 7 of the 22 lose their tag (read sideways) |
+| block + flip | 20 | 5 | −8,152 | −439 | −11,178 | 2 of the 4 refused come back: BANKNIFTY long 3 Dec +₹774, BHARTIARTL short 18 Dec −₹589 |
+| location + flip | 22 | 5 | −12,730 | −514 | −15,755 | all 3 location trades gone (RELIANCE short 3 Dec +₹1,497, TCS long 9 Dec +₹3,307, RELIANCE short 10 Dec −₹2,092): identical to off |
+
+With the flip the value-migration location traded nothing: on each of its three days today's POC was already back
+inside prior value when price came to the edge. A retest of pVAH from above usually happens on a day that has traded
+inside prior value, so on these sessions the flip and the location almost exclude each other. Too few trades to judge
+either way; **not adopted**.
+
+## Location within location: levels only inside the Fib zone (built 2026-12-19, the new default)
+
+Source: premium & discount (`y11pylpC-5M` 4:38–10:02, 11:29–15:05) and the condensed course (`WEHgjZhg5bI`
+19:30–24:05). His order is a funnel:
+1. bias;
+2. premium or discount, meaning past the value area of the range's own profile **and** in the Fib 0.705–0.886, drawn
+   one side only in the bias direction ("a location filter, not a signal");
+3. the levels stacked **inside** that zone (weekly / session VAH-POC-VAL, call or put wall, composite, value
+   migration);
+4. the footprint decides.
+
+The target is the range's other end, his draw on liquidity. A close past 0.886 cancels the zone.
+
+**Settings** (chart: Location; each location card has its own "Only inside the Fib zone (premium / discount)" box):
+- `gammaInsideFib`, `sessionInsideFib`, `valueMigrationInsideFib`, `valueStackInsideFib`, `ibInsideFib`. When true:
+  - The level counts only while it lies inside a live Fib zone of the same direction: the week range and/or the
+    swing, as `range` says; known by then; not cancelled or run past; `requireOutsideValue` honoured.
+  - Price reaching the level itself is the touch.
+  - The Fib zone closing past 0.886 cancels a setup at a level inside it (skip: "… is no longer live").
+  - The target is the Fib leg's end, then gamma's take-profit-early rule as for a Fib zone. It is never the level the
+    trade is taken at.
+  - A level reached outside any Fib zone is marked once a session ("not inside a premium Fib zone") and skipped.
+  - The trade carries `insideFib` (e.g. "the swing premium zone 170.50–188.60").
+- `fibZones` now only means "also trade a Fib zone by itself". The Fib card stays open as the frame while any location
+  is nested.
+- `requireOutsideValue` is the outside-value half of his premium/discount.
+- **New defaults** (`locVersion: 2`): `fibZones: false`, every `…InsideFib: true`, `requireOutsideValue: true`, and
+  `range: 'week'`. The week range is his hourly "most active range" (`[C 17:59–18:59]`); the intraday swing that
+  'both' adds is ours.
+
+**Old settings are unchanged.** Presets, chart settings and the trader's control doc saved before have no `locVersion`.
+- `migrateLocations` gives each missing key in `LEGACY_LOCATIONS` its old value: `fibZones: true`, `…InsideFib: false`,
+  `requireOutsideValue: false`, `range: 'both'`.
+- It runs wherever saved settings meet the defaults: the engine, `resolveCfg` (trader), the recorded replay, NQ, the
+  dialog and Compare.
+- An edit in the dialog first writes those old values out (`stampLocations`), so editing a different setting changes
+  nothing here.
+- The new keys are chart-only (`CHART_ONLY_KEYS`), so chart edits never reach the trader.
+- A preset is "untested live" only where it leaves the old values.
+- A new AR Strategy indicator, or "Reset to his defaults", starts on the new model.
+- Old settings show a "Use his model" button in the Location group. It does not change `requireOutsideValue` or
+  `range`, which the live trader shares.
+
+**Replay, every recorded live session (155 sessions, 30 Nov–18 Dec, 12 futures, recorded ticks).**
+
+*Backward compatibility:* the trader's control and all 6 saved presets, on the committed code and on this change,
+give byte-identical trades (1,084 session runs).
+
+*Old vs new model,* on the trader's control settings with the decision tree:
+
+| | Trades | Net ₹ | Median ₹ | Winners | Net without best |
+|---|---|---|---|---|---|
+| Old (Fib zone by itself, levels on their own) | 12 | +13,103 | +841 | 7 | +6,163 |
+| New defaults (levels inside the Fib zone, outside value required, week range) | 0 | 0 | — | — | — |
+| New + previous-session levels | 0 | | | | |
+| New, outside value only warns | 2 | +3,692 | +1,846 | 1 | −3,248 |
+| New, gamma on its own (others nested) | 6 | +8,844 | +1,435 | 4 | +1,903 |
+| Fib zone by itself on + levels nested | 0 | | | | |
+
+*Why the Fib zone hardly trades, even before this change* (control settings, Fib zones switched on, levels off):
+- Old rules (week + swing, outside value only warns): **1 trade in 155 sessions**.
+- Of the Fib setups price reached, 155 were confirmed by the footprint. Every one of them except that trade was then
+  refused:
+
+  | Refused by | Setups |
+  |---|---|
+  | 4h sideways = no trade | 45 |
+  | volume floor | 33 |
+  | against the 4h trend | 21 |
+  | reward ÷ risk under 1.5 | 20 |
+  | fill not in a stacked imbalance | 19 |
+  | outside the trade window | 13 |
+  | choppy | 4 |
+
+- 173 more setups were never confirmed.
+- So the binding filters are the live settings' own: sideways block, `requireStack` and the volume floor.
+- Week range only: 0 trades. Requiring outside value: 0.
+- The week zone was fully outside its range's value area in 67 of 155 sessions (at 10:15). The test works; it just
+  removes the few setups the other filters leave.
+- The trader's control has `fibZones: false` (from its live preset). On Compare, Fib zones therefore show as
+  "reached" but never confirmed.
+
+**Not adopted for the trader.** Zero trades over 155 sessions is no evidence either way. The new model is the
+chart's default; the trader keeps its settings.
+
+Tests: `lib/tv/ar-location-nest.test.mjs` (7). The existing suites are unchanged (ar-strategy 91, value-stack 14,
+value-migration 19, trader 25, …).
+
+## Thin fair value gaps as a location — `fvg` (built 2026-12-20, off by default, not adopted)
+
+**What existed before:** the chart already had a *volumetric FVG indicator* (`lib/tv/fvg.ts`, right-rail panel
+"Fair value gaps (volumetric)", after Flux Charts: 3-candle gaps filtered by ATR size or by candle volume). It is a
+drawing only: nothing in `ar-strategy.ts`, `ar-trader/` or `research/backtests/btlab/plugins.py` used gaps, and nothing
+anywhere read the volume *inside* the gap's candle.
+
+**What he says** (`34MhSJsRF_M` "You Are Trading the Wrong Fair Value Gaps", read 2026-12-20, transcript + frames at
+4:25, 5:52, 11:20):
+- A gap is "a three candle pattern, the gap between candle one and candle three" (0:00, 1:08). Most are noise:
+  "displacement does not automatically mean that it's an inefficiency" (1:47).
+- High quality (4:12–6:04, frame 4:25 / 5:52: an NQ footprint, one big down candle with almost no volume in its
+  middle, circled): price "displaces very quickly … no rotation … no acceptance"; "volume is very thin within this
+  candle … parts of this candle where it looks like volume barely exists"; "a low volume node, thin participation in the
+  move, strong initiative buying or selling, and often stacked … imbalances near the low volume area". Stacked
+  imbalances: "they're not required, but you'll typically find them here" (5:05).
+- Low quality (6:12–8:13): "volume is present through the entire move … two-sided participation … no true low volume
+  nodes": "displacement with acceptance", "much less reason for price to … come back and rebalance".
+- "Markets do not rebalance candlestick patterns. They rebalance inefficiency" (8:47).
+- Order flow "does not create entries, it just is going to filter the bad ones" (9:49); better trades: "price might
+  return into that low volume zone … participation is going to build on that revisit … stacked or clustered imbalances"
+  (10:05).
+- **The 50 % line (CE)** (10:21–11:54, frame 11:20: a bearish gap, CE line, the footprint's thin middle): "not special
+  on its own … it's only going to matter if it actually aligns with a low volume node, if it sits inside of the
+  inefficient part of the move, and if order flow is going to confirm"; "it just so happens that the middle of this fair
+  value gap is where this low volume node is sitting". He gives **no distance** for "aligns".
+- Not in this video, from the channel notes: "the first presented FVG" of a range gets priority (`_tzRTlR0Nxs` 2:21,
+  re-read 2026-12-20: "the first presented fair value gap of the range that we have marked out … whatever time frame
+  you're on … I just pay a little bit more attention to these"; the range is his session-range box: Asia, London, NY or
+  a custom time slot); a 5m FVG price closes through invalidates the idea (`k41nIqVZaTg` 12:02).
+- **He does not say:** a timeframe in this video (his footprint candles look like 1–5 minutes; `_tzR` says "whatever
+  time frame you're on"), a target, or how thin "thin" is.
+
+**Built** (`fvg: 'off' | 'first' | 'all'`, `lib/tv/ar-strategy.ts`: `fvgGapAt`, `thinFvg`, `makeFvgLeg`, location
+source `'fvg'`, tag "FVG"):
+- Gap: on the strategy's own candles (5 minutes on NSE), c1.high < c3.low (bullish) or c1.low > c3.high (bearish), all
+  three candles **finished and in today's session** (ours: the overnight gap is not an auction gap). Known at c3's
+  close; a touch counts from the next candle.
+- Thin: the **recorded-tick footprint of c2** (the displacement candle, finished before c3 exists, so no look-ahead)
+  has an **air pocket inside the gap**: a run of its price rows, rows it skipped counted as 0, each at most
+  `FVG_POCKET` (0.1, **ours**) of the candle's busiest row ("volume barely exists"); the candle's first and last rows
+  never count. No tick footprint = not judged, no location (with `footprint: 'estimates'` the estimate is read).
+- The location is **that pocket** (the one nearest the CE when several): "price returning into that low volume zone".
+  Touch = price back at the pocket's near edge; the footprint confirms as at every location; a candle closing past the
+  gap's far edge cancels ("if price breaks below this fair value gap and it inverses this fair value gap on the five
+  minute then our trade setup is invalid", `k41n` 12:02). The CE is not a filter: the label says whether it is inside
+  the pocket ("thin 875.30–875.50, CE 875.95 0.45 outside it").
+- Long in a bullish gap, short in a bearish one.
+- `'first'`: only the session's first gap in each direction, and only when that gap is thin (his priority read
+  strictly; **ours**: the range = today's session, NSE has no Asia/London). `'all'`: every thin gap.
+- Target (**ours**, he gives none): the move's high (low) since the gap's c1, when past the entry; else the next
+  previous-session level, else today's high / low. One test per gap (no re-arming, ours). Not nested in a Fib zone.
+- Own filters: `fvgRequireOutside` (previous session's value area, ours), `fvgRequireStack`, `fvgFillRatio` (0 =
+  `stackRatio`), like the other locations.
+- Settings → Location → "Thin fair value gaps (test)"; strategy-tester labels; funnel and location tag. No chart
+  drawing of the qualifying gaps (the existing FVG panel still draws all gaps).
+- Backward compatible: default 'off'; a missing key, `true` or any other value reads as off (`fvgMode`); no existing
+  default changed; chart-only (`CHART_ONLY_KEYS`: the chart's edits never reach the trader). Test
+  `lib/tv/ar-fvg.test.mjs` (13 tests, including his low-quality profile shape and the touch inside the pocket; gap/thin rules, 'first' vs 'all', overnight, and "no keys = same trades, skips,
+  reads and ends" for keys absent, 'off' with filters set, `fvg: true`, and an old preset).
+
+**Validation against the videos (2026-12-20, same day, frames re-read at 4:10, 5:30, 6:06, 6:25, 7:00, 8:25,
+10:12, 11:40, 12:40; `k41nIqVZaTg` 10:04–13:30 re-read):**
+
+| His rule | Where | Built | Verdict |
+| --- | --- | --- | --- |
+| Gap = c1 and c3 wicks do not overlap | 34Mh 1:08 | `fvgGapAt` | as he says |
+| 5-minute gap ("a 5 minute fair value gap") | k41n 10:19 | strategy's 5m candles | as he says |
+| High quality: "a clear low volume node inside the candle body … thin participation through part of the move" (slide); "volume barely exists" (4:29) | 34Mh 4:29, 5:38 | air pocket ≤ 10 % of the busiest row, inside the gap | **corrected**: v1 took any single-row dip ≤ 60 % of its neighbours, which his own low-quality frame (6:19, lumpy profile all through the move) would pass; it passed 59 % of all recorded gaps. Now 45 %. The 10 % is ours |
+| Low quality: "heavy volume throughout the candle, two-sided trade inside the move, signs of absorption … no clean air pocket" (slide) | 34Mh 6:12–8:13 | no pocket = not a location | as he says (two-sided / absorption not read separately) |
+| "Strong initiative buying or selling" (slide) | 34Mh 5:38 | not read | not built: listed under "often show", like the stacks; c2's delta points the gap's way in 83 % of recorded gaps anyway |
+| Stacked imbalances near the LVN: "not required" | 34Mh 5:05 | optional `fvgRequireStack` (at the fill) | as he says (optional) |
+| "Price returning into that low volume zone" | 34Mh 10:05 (slide) | touch at the pocket's near edge | **corrected**: v1 needed price to reach the pocket's single thinnest row |
+| CE matters only if it "aligns with the low volume node / sits inside the inefficient part" | 34Mh 10:29 (slide) | CE not used; label shows CE inside / outside the pocket | as he says; no distance given |
+| Order flow confirms ("participation building on the revisit") | 34Mh 10:05; k41n 10:34–13:30 | the strategy's footprint confirmation | as he says |
+| Direction: rejection "if the bias was still for price to go down" | 34Mh 11:28 | long in an up gap / short in a down gap; the 4h environment step as for every level | as he says |
+| Close through the gap ("inverses this FVG on the five minute") invalidates | k41n 12:02 | close past the far edge cancels | as he says |
+| "First presented FVG of the range" gets more attention | _tzR 2:21 | 'first' = only that gap (and only if thin) | **ours, stricter**: he says priority, not exclusivity; 'all' is the other reading |
+| Target: "a minimum of a one to two risk reward" | k41n 10:41 | the move's extreme since the gap, else a previous-session level; the strategy's `minRR` 1.5 | **ours**: his is a minimum RR, not a level |
+
+Limits: on stock futures a 5-minute candle has few prints per tick row, so near-empty rows are common; 45 % of gaps
+still pass. His NQ footprints are far denser. He gives no number to tune this against.
+
+**Replay** (2026-12-20, corrected rule; every recorded live session: 155 session × future, 30 Nov–18 Dec, the trader's
+live preset from the control doc via `resolveCfg(controlCfg(ctl))`, ticks, charges from `tradeMoney`, 1 lot):
+
+| Variant | Trades | Winners | Net ₹ | Median net ₹ | Net without best ₹ | FVG trades (net ₹) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 10 | 10 | 28,222 | 2,783 | 22,796 | — |
+| First | 13 | 10 | 20,016 | 1,878 | 14,589 | 3 (−8,206) |
+| All | 18 | 12 | 18,567 | 1,323 | 13,141 | 8 (−9,655) |
+
+- The 10 trades of Off are unchanged in both variants; FVG only adds trades. 'First' read a thin gap in 59 sessions,
+  'all' in 138; most reached gaps were never confirmed (185 / 863 funnel ends).
+- 'First': 0 of 3 won (DIVISLAB 8 Dec −5,600, HDFCBANK −1,286, RELIANCE −1,321). 'All': 2 of 8 won.
+- First version (single-row LVN, touch at that row), for the record: First 14 trades / +28,432 (FVG 4, +210), All 22 /
+  +20,940 (FVG 12, −7,282).
+- Not adopted: 3 and 8 trades are too few to judge, and both lose after charges.
 
 ## Whole-model calculation audit (2026-12-09)
 
@@ -1236,3 +1465,36 @@ touch 3 hours old; re-touched at 12:30, it confirmed at 13:30 into a choppy hour
 - **Pre-existing, not from these fixes:** replay-check 30 Nov and 1 Dec differ from the live bookings. 30 Nov is
   the live feed's frame loss until 10:05. On 1 Dec the live booking differs from the replay. Breakeven moved one candle
   later in replay, then trailed. Committed HEAD shows the same difference.
+
+## Stretch rule v2, `flowRule: 'range2'` (built 2026-12-20, chart-only, not adopted)
+
+Why: checked against the video again (`eFWFD_fpW1Q` 17:36–22:04), `flowRule: 'range'` (v1) does what its text says but
+(1) counts ALL selling from the touch to the low as absorbed, also the selling that was moving price down ("rewarded"),
+and (2) never asks whether the buyers got a result unless `rangePast` is ticked. v1 is unchanged.
+
+v2 (`range2Read`), long side, shorts mirror:
+- **Absorption:** the stretch ends at the lowest low since the touch and starts at the earliest candle from whose open
+  price closed, at the low candle, at most `range2Move` × ATR 14 lower. Its summed delta must be selling. If even the
+  low candle alone closed further down, there is no absorption yet.
+- **Shift:** delta summed after the low ≥ `range2Share` × that selling, on a candle that closes green AND above the low
+  candle's high.
+- `range2Move` 0.5 and `range2Share` 0.25 are OURS; he gives no numbers.
+
+Replay, 155 recorded sessions (30 Nov–17 Dec, ticks, live settings, `confirmWithin` 10 for the stretch rules), net of charges:
+
+| Rule | Trades | R | Net ₹ | Median net ₹ | Net winners | Stops | Net without the best trade |
+|---|---|---|---|---|---|---|---|
+| tree (live) | 22 | +1.82 | −12,730 | −514 | 5 | 7 | −15,755 |
+| v1 (share 0.25) | 12 | +8.95 | +9,510 | +370 | 7 | 2 | +6,154 |
+| v1 + close past the low candle | 8 | +3.98 | +8,121 | +911 | 5 | 2 | +4,765 |
+| v2 move 0.25 / share 0.25 | 5 | +2.50 | +1,454 | −396 | 2 | 1 | −1,569 |
+| **v2 move 0.5 / share 0.25 (default)** | 7 | +3.30 | +3,974 | −135 | 3 | 2 | +667 |
+| v2 move 0.5 or 1 / share 0.5 | 5 | +4.07 | +5,501 | +1,101 | 3 | 1 | +2,195 |
+| v2 move 1 / share 0.25 | 6 | +3.07 | +4,369 | +483 | 3 | 2 | +1,063 |
+| v2 move 2 / share 0.25 | 8 | +4.10 | +8,072 | +724 | 5 | 2 | +4,716 |
+
+v2 is closer to his words and did worse than v1 here. At the default it keeps one v1 trade as it was (ICICIBANK 15 Dec),
+confirms four one candle later (two then stop out or earn less: NIFTY 2 Dec +2.58R → +0.93R), drops seven (among them
+RELIANCE 1 Dec +3.87R and DIVISLAB +0.67R) and adds two (TCS 9 Dec +1.69R, NIFTY 16 Dec +0.23R). Waiting for the close
+past the low candle costs entry price; the stricter absorption removes winners and losers alike. 5–12 trades per arm
+and 11 arms: nothing here is decided. Not adopted; re-test as recorded days accumulate.

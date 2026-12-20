@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { avrDays, dailyAtrByDay, sessionBoxes } from '../lib/tv/ar.ts';
 import { dropGamma, sharedPart } from '../lib/tv/ar-shared.ts';
-import { type ArStrategyCfg, arStrategyDefaults, runArStrategy } from '../lib/tv/ar-strategy.ts';
+import { type ArStrategyCfg, arStrategyDefaults, migrateLocations, runArStrategy } from '../lib/tv/ar-strategy.ts';
 import { autoStep, buildFootprints } from '../lib/tv/footprint.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
@@ -138,7 +138,7 @@ function run(inp: Inputs, cfg: ArStrategyCfg, nowS: number): Run {
 function cfgFrom(shared: Partial<ArStrategyCfg> | undefined): ArStrategyCfg {
   // NQ's own per-market defaults (trade window, flat time, breakeven in points) + every chart's shared settings;
   // gamma fixed ('levels'); and only recorded ticks confirm, whatever the chart's exploration switch says
-  return { ...arStrategyDefaults(TZ), ...sharedPart(dropGamma(shared)), footprint: 'ticks' };
+  return { ...arStrategyDefaults(TZ), ...migrateLocations(sharedPart(dropGamma(shared))), footprint: 'ticks' };
 }
 
 async function main(): Promise<number> {
