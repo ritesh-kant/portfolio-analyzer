@@ -977,7 +977,16 @@ export function ArStrategyFields({
     <div className={`mb-2.5 mt-1 rounded-md border border-[#363a45] px-3 pb-1.5 pt-2 ${toggle && !toggle.on ? 'bg-transparent' : 'bg-[#1a1e2a]'}`}>
       <SubHead title={title} changed={keys.filter(differs).length} changedLabel={baseline?.label ?? 'changed'} toggle={toggle} reset={resetOf(keys)} />
       {toggle && !toggle.on ? <div className="pb-1 text-[11px] leading-snug text-[#787b86]">{toggle.offNote}</div> : null}
-      {!toggle || toggle.on || toggle.showWhenOff ? children : null}
+      {!toggle || toggle.on ? (
+        children
+      ) : toggle.showWhenOff ? (
+        // switched off but still the frame of a level: its settings stay one click away, folded, so turning a level on
+        // does not open the whole Fib card
+        <details className="pb-1">
+          <summary className="cursor-pointer select-none py-1 text-[12px] text-[#2962ff]">Frame settings</summary>
+          {children}
+        </details>
+      ) : null}
     </div>
   );
   // "Only inside the Fib zone": one switch per location (his "location within location")
