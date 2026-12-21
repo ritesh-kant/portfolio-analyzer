@@ -517,6 +517,8 @@ body:has(.ar-review) > div > header :focus-visible {
 
 .ar-daily {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   align-content: start;
   gap: 12px;
   padding: 18px;
@@ -915,4 +917,35 @@ button.ar-cal-cell:hover {
   .ar-dot {
     transition: r 120ms ease;
   }
+}
+
+/* the old daily table, on the dark page: scrolls inside its card instead of widening it */
+.ar-daily > * {
+  min-width: 0;
+}
+
+.ar-daily-scroll {
+  border: 1px solid var(--ar-border);
+  border-radius: 10px;
+  background: var(--ar-surface);
+}
+
+.ar-daily-scroll table {
+  min-width: 640px;
+  border-collapse: collapse;
+}
+
+.ar-daily-scroll thead,
+.ar-daily-scroll tfoot {
+  background: var(--ar-surface) !important;
+}
+
+.ar-daily-scroll th[scope='col'] {
+  white-space: nowrap;
+  border-bottom: 1px solid var(--ar-border-strong);
+}
+
+.ar-daily-scroll th,
+.ar-daily-scroll td {
+  padding: 9px 10px;
 }

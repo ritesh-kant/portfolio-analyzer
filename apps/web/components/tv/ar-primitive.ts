@@ -70,6 +70,12 @@ const AVR_STYLE: Record<string, { fill: string; line: string }> = {
   max: { fill: 'rgba(183, 28, 28, 0.25)', line: 'rgba(183, 28, 28, 0.8)' },
 };
 
+/** Thin FVG trades: the gap box, its air pocket and the CE. */
+const FVG_STYLE = {
+  bull: { fill: 'rgba(129, 199, 132, 0.14)', dim: 'rgba(129, 199, 132, 0.07)', edge: 'rgba(129, 199, 132, 0.6)', pocket: 'rgba(171, 71, 188, 0.35)', ce: 'rgba(209, 212, 220, 0.75)', text: '#a5d6a7' },
+  bear: { fill: 'rgba(239, 154, 154, 0.14)', dim: 'rgba(239, 154, 154, 0.07)', edge: 'rgba(239, 154, 154, 0.6)', pocket: 'rgba(171, 71, 188, 0.35)', ce: 'rgba(209, 212, 220, 0.75)', text: '#ef9a9a' },
+};
+
 const ZONE_FILL = 'rgba(255, 152, 0, 0.18)';
 const ZONE_DIM = 'rgba(120, 123, 134, 0.12)';
 /**
@@ -348,11 +354,45 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
   private paintTradesBack(ctx: CanvasRenderingContext2D, w: number) {
     for (const t of this.state.trades) {
       if (this.state.focusTrade != null && this.state.focusTrade !== t.id && t.outcome !== 'open') continue;
+      if (t.fvg) this.paintFvg(ctx, w, t);
       const x = this.span(t.entryIndex, t.exitIndex ?? this.state.lastIndex, w, t.exitIndex == null);
       if (!x) continue;
       const focus = this.state.focusTrade === t.id;
       this.band(ctx, x, Math.min(t.entry, t.target), Math.max(t.entry, t.target), focus ? 'rgba(8, 153, 129, 0.14)' : TRADE_WIN);
       this.band(ctx, x, Math.min(t.entry, t.stop), Math.max(t.entry, t.stop), focus ? 'rgba(242, 54, 69, 0.14)' : TRADE_RISK);
+    }
+  }
+
+  /**
+   * A thin-FVG trade's gap: the box from c1 to the trade's exit (gap edges), the air pocket the location was built on,
+   * and the CE (50 % line) dashed. c1 and c3 are marked, so the three-candle pattern can be read on the chart.
+   */
+  private paintFvg(ctx: CanvasRenderingContext2D, w: number, t: ArTrade) {
+    const g = t.fvg!;
+    const x = this.span(g.c1, t.exitIndex ?? this.state.lastIndex, w, t.exitIndex == null);
+    if (!x) return;
+    const st = g.bullish ? FVG_STYLE.bull : FVG_STYLE.bear;
+    const focus = this.state.focusTrade === t.id;
+    this.band(ctx, x, g.bottom, g.top, focus ? st.fill : st.dim);
+    this.hline(ctx, x, g.top, st.edge);
+    this.hline(ctx, x, g.bottom, st.edge);
+    this.band(ctx, x, g.pocket.lo, g.pocket.hi, st.pocket);
+    this.hline(ctx, x, g.ce, st.ce, [5, 4]);
+    if (!focus) return;
+    const fmt = (p: number) => p.toFixed(this.state.decimals);
+    ctx.textAlign = 'left';
+    this.labelNow(ctx, `${g.bullish ? 'Bullish' : 'Bearish'} FVG ${fmt(g.bottom)}–${fmt(g.top)}`, x[0], g.bullish ? g.top : g.bottom, st.text, g.bullish);
+    this.labelNow(ctx, `thin ${fmt(g.pocket.lo)}–${fmt(g.pocket.hi)}`, x[0], g.pocket.lo, st.text, false);
+    this.labelNow(ctx, `CE ${fmt(g.ce)}`, x[0], g.ce, st.ce, true);
+    // c1 / c3 tags under (bullish) or over (bearish) their candles
+    ctx.textAlign = 'center';
+    for (const [k, name] of [[0, 'c1'], [1, 'c2'], [2, 'c3']] as const) {
+      const cx = this.x(g.c1 + k);
+      const cy = this.y(g.bullish ? g.bottom : g.top);
+      if (cx == null || cy == null || cx < -10 || cx > w + 10) continue;
+      ctx.fillStyle = st.text;
+      ctx.textBaseline = g.bullish ? 'top' : 'bottom';
+      ctx.fillText(name, cx, g.bullish ? cy + 14 : cy - 14);
     }
   }
 

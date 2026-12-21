@@ -316,14 +316,13 @@ function DailyTable({ groups, total, closed }: { groups: (readonly [string, Book
   const td = 'whitespace-nowrap px-3 py-2 text-right first:text-left';
   return (
     <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 pb-2 pt-3">
-        <h3 className="font-semibold">Daily P&amp;L</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pb-2">
         <p className="ar-muted text-sm">
           {groups.length} {groups.length === 1 ? 'session' : 'sessions'}
           {closed.length ? ` · ${pts(points)} total points · Median ${pts(medianR)}R` : ''}
         </p>
       </div>
-      <div className="max-h-[28rem] overflow-auto" role="region" aria-label="Daily P&L table, scroll for more columns" tabIndex={0}>
+      <div className="ar-daily-scroll max-h-[28rem] overflow-auto" role="region" aria-label="Daily P&L table, scroll for more columns" tabIndex={0}>
         <table className="w-full text-sm tabular-nums">
           <thead className="sticky top-0 bg-panel text-xs font-bold uppercase tracking-wide text-ink/50">
             <tr>

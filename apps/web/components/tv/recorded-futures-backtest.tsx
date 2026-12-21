@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type SetStateAction, useMemo, useSyncExternalStore } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import { CounterTag, LocationCounts, LocationTag, sourceCounts } from './location-tag';
 import { LocationFunnel, REFUSALS } from './location-funnel';
@@ -50,130 +50,203 @@ export function defaultRange(now = Date.now()): { from: string; to: string } {
   return { from: ist(now - DEFAULT_DAYS * 86_400_000), to: ist(now) };
 }
 
-export function useRecordedFuturesBacktest() {
-  const [backtest, setBacktest] = useState<Backtest | null>(null);
-  const active = useRef<AbortController | null>(null);
-  const last = useRef<RecordedComparison[] | undefined>(undefined);
-  const inventoryRef = useRef<Partial<Record<RecordedKind, RecordedInventory>>>({});
-  const [kind, setKindState] = useState<RecordedKind>('futures');
-  const kindRef = useRef(kind);
-  const setKind = (next: RecordedKind) => {
-    // the other kind's results are not "the previous run" of this one
-    if (next !== kindRef.current) last.current = undefined;
-    kindRef.current = next;
-    setKindState(next);
-  };
-  // The days to replay (YYYY-MM-DD, inclusive; '' leaves that end open) and the span of everything recorded.
-  // Default: the last 60 days up to today (IST), so a new session is included without touching the dates.
-  const [range, setRangeState] = useState(defaultRange);
-  const rangeRef = useRef(range);
-  const [bounds, setBounds] = useState<{ first: string; last: string } | null>(null);
-  const setRange = (next: { from: string; to: string }) => {
-    rangeRef.current = next;
-    setRangeState(next);
-  };
-  useEffect(() => () => active.current?.abort(), []);
+/**
+ * A session that is still running (or closed under 10 minutes ago, 15:40 IST): its data keeps growing, so the server
+ * can never cache it and each run reloads it from Mongo (~40 s per session). Left out unless "Live" is ticked.
+ */
+export function isLiveDay(day: string, now = Date.now()): boolean {
+  const ist = new Date(now + 19_800_000);
+  return day === ist.toISOString().slice(0, 10) && ist.getUTCHours() * 60 + ist.getUTCMinutes() < 15 * 60 + 40;
+}
 
-  function close() {
-    active.current?.abort();
-    active.current = null;
-    last.current = undefined;
-    setBacktest(null);
-  }
+/**
+ * The recorded-futures run lives in a module-level store, not in React state. The strategy tester is rendered (through a
+ * portal) by whichever chart of a multi-chart layout is active, so clicking the other chart unmounts it and mounts a new
+ * one: with the state inside the component, that threw the results away and restarted the whole replay (60 days of
+ * sessions) on every click. Here the results, the chosen kind, the day range and the expanded rows survive the re-mount;
+ * a mounting panel whose settings are unchanged just shows them, and one whose settings differ re-runs as before.
+ */
+interface StoreState {
+  backtest: Backtest | null;
+  kind: RecordedKind;
+  /** The days to replay (YYYY-MM-DD, inclusive; '' leaves that end open). Default: the last 60 days up to today (IST). */
+  range: { from: string; to: string };
+  /** The span of everything recorded. */
+  bounds: { first: string; last: string } | null;
+  live: boolean;
+  expanded: string[];
+  selected: string | null;
+}
 
-  async function start(chart: Settings, variant: Settings, settings: string[], settingsKey: string, refresh = false) {
-    active.current?.abort();
-    const controller = new AbortController();
-    active.current = controller;
-    const { signal } = controller;
-    const previous = last.current;
-    setBacktest({ completed: 0, settings, settingsKey, previous });
-    // Stall guard: a request that goes quiet (dev server recompiling, dropped connection) would leave the progress bar
-    // frozen for ever. Every sign of life re-arms the timer; STALL_MS of silence aborts the run and shows an error.
-    let stalled = false;
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    const arm = () => {
-      clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        stalled = true;
-        controller.abort();
-      }, STALL_MS);
-    };
-    arm();
-    try {
-      // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
-      const which = kindRef.current;
-      if (refresh || !inventoryRef.current[which]) inventoryRef.current[which] = await fetch(inventoryUrl(which), { signal }).then(json);
-      arm();
-      const everything = inventoryRef.current[which]!;
-      const days = everything.sessions.map((session) => session.day);
-      setBounds(days.length ? { first: days.reduce((a, b) => (a < b ? a : b)), last: days.reduce((a, b) => (a > b ? a : b)) } : null);
-      const { from, to } = rangeRef.current;
-      const sessions = everything.sessions.filter((session) => (!from || session.day >= from) && (!to || session.day <= to));
-      const inventory = { ...everything, sessions };
-      if (signal.aborted) return;
-      setBacktest({ inventory, completed: 0, settings, settingsKey, previous });
-      const order = new Map(sessions.map((session, index) => [`${session.key}:${session.day}`, index]));
-      const comparisons: RecordedComparison[] = new Array(sessions.length);
-      let completed = 0;
-      let shown = 0;
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessions, chart, variant }),
-        signal,
-      });
-      if (!response.ok || !response.body) throw new Error('Backtest request failed');
-      arm();
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        arm();
-        buffer += value;
-        const lines = buffer.split('\n');
-        buffer = lines.pop()!;
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const item = JSON.parse(line) as RecordedComparison;
-          const index = order.get(`${item.session.key}:${item.session.day}`);
-          if (index == null || comparisons[index]) continue;
-          comparisons[index] = item;
-          completed += 1;
-        }
-        // one re-render per network chunk, not per session
-        if (completed !== shown && !signal.aborted) {
-          shown = completed;
-          setBacktest({ inventory, completed, settings, settingsKey, previous });
-        }
-      }
-      if (signal.aborted) return;
-      sessions.forEach((session, index) => {
-        comparisons[index] ??= { session, skipped: 'Could not replay this session' };
-      });
-      last.current = comparisons;
-      setBacktest({ inventory, completed: sessions.length, comparisons, settings, settingsKey });
-    } catch {
-      if (stalled && active.current === controller) {
-        setBacktest({
-          completed: 0,
-          error: `The backtest stopped responding for ${STALL_MS / 1000} seconds. Click "Run again" to retry.`,
-          settings,
-          settingsKey,
-        });
-      } else if (!signal.aborted) {
-        setBacktest({ completed: 0, error: `Could not open the recorded ${kindRef.current} backtest.`, settings, settingsKey });
-      }
-    } finally {
-      clearTimeout(watchdog);
+let state: StoreState = {
+  backtest: null,
+  kind: 'futures',
+  range: defaultRange(),
+  bounds: null,
+  live: false,
+  expanded: [],
+  selected: null,
+};
+const listeners = new Set<() => void>();
+const run: {
+  active: AbortController | null;
+  last: RecordedComparison[] | undefined;
+  inventory: Partial<Record<RecordedKind, RecordedInventory>>;
+  idle: ReturnType<typeof setTimeout> | undefined;
+} = { active: null, last: undefined, inventory: {}, idle: undefined };
+
+function patch(next: Partial<StoreState>) {
+  state = { ...state, ...next };
+  listeners.forEach((notify) => notify());
+}
+const setBacktest = (backtest: Backtest | null) => patch({ backtest });
+const setBounds = (bounds: StoreState['bounds']) => patch({ bounds });
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  clearTimeout(run.idle);
+  return () => {
+    listeners.delete(notify);
+    // A re-mount (the other chart became active) subscribes again within the same tick, and the run goes on. Only when
+    // nothing is listening any more (the tester closed, the page left) is the run dropped, as it was when the state
+    // lived in the component: the recordings grow, so reopening Compare replays them afresh.
+    if (listeners.size === 0) {
+      run.idle = setTimeout(() => {
+        if (listeners.size === 0) closeBacktest();
+      }, 2_000);
     }
-  }
+  };
+}
+const getSnapshot = () => state;
 
-  // Kept here, with the results, so they survive the tester re-mounting while the chart loads another symbol.
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  return { backtest, start, close, expanded, setExpanded, selected, setSelected, range, setRange, bounds, kind, setKind };
+function setKind(next: RecordedKind) {
+  // the other kind's results are not "the previous run" of this one
+  if (next !== state.kind) run.last = undefined;
+  patch({ kind: next });
+}
+const setRange = (range: { from: string; to: string }) => patch({ range });
+const setLive = (live: boolean) => patch({ live });
+const setExpanded = (next: SetStateAction<string[]>) =>
+  patch({ expanded: typeof next === 'function' ? next(state.expanded) : next });
+const setSelected = (selected: string | null) => patch({ selected });
+
+function closeBacktest() {
+  run.active?.abort();
+  run.active = null;
+  run.last = undefined;
+  setBacktest(null);
+}
+
+export async function startBacktest(chart: Settings, variant: Settings, settings: string[], settingsKey: string, refresh = false, fresh = false) {
+  run.active?.abort();
+  const controller = new AbortController();
+  run.active = controller;
+  const { signal } = controller;
+  const previous = run.last;
+  setBacktest({ completed: 0, settings, settingsKey, previous });
+  // Stall guard: a request that goes quiet (dev server recompiling, dropped connection) would leave the progress bar
+  // frozen for ever. Every sign of life re-arms the timer; STALL_MS of silence aborts the run and shows an error.
+  let stalled = false;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      stalled = true;
+      controller.abort();
+    }, STALL_MS);
+  };
+  arm();
+  try {
+    // The list of recorded sessions only changes when a new one is recorded: reuse it for live updates.
+    const which = state.kind;
+    if (refresh || !run.inventory[which]) run.inventory[which] = await fetch(inventoryUrl(which), { signal }).then(json);
+    arm();
+    const everything = run.inventory[which]!;
+    const days = everything.sessions.map((session) => session.day);
+    setBounds(days.length ? { first: days.reduce((a, b) => (a < b ? a : b)), last: days.reduce((a, b) => (a > b ? a : b)) } : null);
+    const { from, to } = state.range;
+    const sessions = everything.sessions.filter(
+      (session) => (!from || session.day >= from) && (!to || session.day <= to) && (state.live || !isLiveDay(session.day)),
+    );
+    const inventory = { ...everything, sessions };
+    if (signal.aborted) return;
+    setBacktest({ inventory, completed: 0, settings, settingsKey, previous });
+    const order = new Map(sessions.map((session, index) => [`${session.key}:${session.day}`, index]));
+    const comparisons: RecordedComparison[] = new Array(sessions.length);
+    let completed = 0;
+    let shown = 0;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessions, chart, variant, ...(fresh ? { fresh: true } : {}) }),
+      signal,
+    });
+    if (!response.ok || !response.body) throw new Error('Backtest request failed');
+    arm();
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      arm();
+      buffer += value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const item = JSON.parse(line) as RecordedComparison;
+        const index = order.get(`${item.session.key}:${item.session.day}`);
+        if (index == null || comparisons[index]) continue;
+        comparisons[index] = item;
+        completed += 1;
+      }
+      // one re-render per network chunk, not per session
+      if (completed !== shown && !signal.aborted) {
+        shown = completed;
+        setBacktest({ inventory, completed, settings, settingsKey, previous });
+      }
+    }
+    if (signal.aborted) return;
+    sessions.forEach((session, index) => {
+      comparisons[index] ??= { session, skipped: 'Could not replay this session' };
+    });
+    run.last = comparisons;
+    setBacktest({ inventory, completed: sessions.length, comparisons, settings, settingsKey });
+  } catch {
+    if (stalled && run.active === controller) {
+      setBacktest({
+        completed: 0,
+        error: `The backtest stopped responding for ${STALL_MS / 1000} seconds. Click "Run again" to retry.`,
+        settings,
+        settingsKey,
+      });
+    } else if (!signal.aborted) {
+      setBacktest({ completed: 0, error: `Could not open the recorded ${state.kind} backtest.`, settings, settingsKey });
+    }
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+
+export function useRecordedFuturesBacktest() {
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return {
+    backtest: snapshot.backtest,
+    start: startBacktest,
+    close: closeBacktest,
+    expanded: snapshot.expanded,
+    setExpanded,
+    selected: snapshot.selected,
+    setSelected,
+    range: snapshot.range,
+    setRange,
+    live: snapshot.live,
+    setLive,
+    bounds: snapshot.bounds,
+    kind: snapshot.kind,
+    setKind,
+  };
 }
 
 function json(response: Response) {
@@ -264,6 +337,7 @@ function focusFor(session: RecordedSession, trade: RecordedTrade, side: 'Chart' 
     target: trade.target ?? null,
     label: `${side} ${trade.side} ${session.market} · ${shortDay(session.day)} ${clock.format(trade.entry * 1000)} · ${trade.outcome} ${money(trade.net)}`,
     strategy: { which: side },
+    ...(trade.fvg ? { fvg: trade.fvg } : {}),
   };
 }
 
@@ -676,6 +750,10 @@ export function SessionRange({ recorded, bounds: own }: { recorded: RecordedFutu
       {!range.from && !range.to && (
         <button type="button" onClick={() => setRange(defaultRange())} className="text-[#7ea4ff] hover:underline">Last {DEFAULT_DAYS} days</button>
       )}
+      <label className="flex items-center gap-1 pl-1" title="Today's session is still running, so it cannot be cached and adds about 40 s per session to every run. Off: only settled sessions are replayed.">
+        <input type="checkbox" checked={recorded.live} onChange={(e) => recorded.setLive(e.target.checked)} className="accent-[#2962ff]" />
+        <span>Live</span>
+      </label>
     </div>
   );
 }

@@ -105,6 +105,37 @@ test('ar-trader book: order → fill → stop moves → exit, P&L = points × lo
   assert.equal(v.closed, 1);
 });
 
+test('ar-trader book: a flat-time exit on the still-forming candle is not booked (or alerted) until that candle closes', () => {
+  // TCS 2026-12-21: alerted WON +₹151 at 15:21 on a forming candle, settled −₹52 at its close
+  const book = new Book();
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };
+  book.apply(fakeRun({ n: 3, pending }), ctx());
+  const time = (exit, points) => trade({ exitIndex: 5, exit, outcome: 'time', points, r: points / 2 });
+  // candle 5 is forming and has reached the flat time: its last price is not its close yet
+  let r = book.apply(fakeRun({ n: 6, formingLast: true, trades: [time(102.3, 2.3)] }), ctx());
+  const t = book.list()[0];
+  assert.equal(t.status, 'open');
+  assert.equal(t.exit, null);
+  assert.equal(t.pnl, null);
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['fill']);
+  // the price moves, still forming: still nothing booked
+  r = book.apply(fakeRun({ n: 6, formingLast: true, trades: [time(101.2, 1.2)] }), ctx());
+  assert.equal(t.status, 'open');
+  assert.ok(!r.changes.flatMap((c) => c.events).some((e) => e.kind === 'exit'));
+  // the candle closed: booked once, at its final close
+  r = book.apply(fakeRun({ n: 6, trades: [time(101.4, 1.4)] }), ctx());
+  assert.equal(t.status, 'closed');
+  assert.equal(t.exit, 101.4);
+  assert.equal(t.outcome, 'time');
+  assert.equal(t.pnl, 1.4 * 65);
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['exit']);
+  // a stop is real the moment price touches it, even on a forming candle
+  const b2 = new Book();
+  b2.apply(fakeRun({ n: 3, pending }), ctx());
+  b2.apply(fakeRun({ n: 6, formingLast: true, trades: [trade({ exitIndex: 5, exit: 98, outcome: 'stop', points: -2, r: -1 })] }), ctx());
+  assert.equal(b2.list()[0].status, 'closed');
+});
+
 test('ar-trader book: declines trades confirmed before the start or with the switch off; cancels an order that never filled', () => {
   const book = new Book();
   const pending = { dir: 'short', limit: 100, stop: 102, target: 94, confirmIndex: 2, until: 5, rule: 'mid', warnings: [] };

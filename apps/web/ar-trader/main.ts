@@ -238,7 +238,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   feed.start();
   const started = store ? await store.readControl().catch(() => null) : null;
   void notifier?.say(
-    `🤖 <b>AR auto trader started</b> · ${all.length} futures · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}` +
+    `🤖 <b>AR auto trader started</b> · ${all.length} futures${stocks ? ` · ${stocks.keys.length} stocks recording` : ''} · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}` +
       ` · settings: ${started?.live ? `preset ${started.live.name.replace(/&/g, '&amp;').replace(/</g, '&lt;')}` : 'the chart’s'}`,
   );
 

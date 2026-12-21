@@ -3,6 +3,19 @@
  * (multi-chart layout, other tabs) switches to its symbol, centres on its entry and pins the gamma levels known then.
  * Times are unix seconds (UTC), prices in the chart symbol's units.
  */
+/** A thin fair value gap behind a trade (`ArTrade.fvg`), by the time of its first candle so any chart's candles can place it. */
+export interface TradeGap {
+  /** Open time of c1 (c2 and c3 follow it). */
+  time: number;
+  bullish: boolean;
+  top: number;
+  bottom: number;
+  /** The 50 % line. */
+  ce: number;
+  /** The air pocket the location was built on. */
+  pocket: { lo: number; hi: number };
+}
+
 export interface TradeFocus {
   /** Chart symbol ("NIFTY1!.NFO", "RELIANCE.NS"). */
   symbol: string;
@@ -32,6 +45,8 @@ export interface TradeFocus {
    * It falls back to the paper-trade review when the chart's run has no such trade.
    */
   strategy?: { which: 'Chart' | 'Variant'; cfg?: Partial<import('./ar-strategy').ArStrategyCfg> };
+  /** Taken at a thin fair value gap: drawn with the trade. */
+  fvg?: TradeGap;
 }
 
 /** The booked AR auto trade behind a TradeFocus (ar-trader/ BookedTrade, trimmed to what the chart shows). */

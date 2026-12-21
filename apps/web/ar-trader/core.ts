@@ -216,8 +216,11 @@ export function prepareRun(
   const nse = data.contract.currency == null || data.contract.currency === '₹';
   const costCfg = { instrument: nse ? 'NSEFUT' : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
   /** `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`). */
+  // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
+  const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
   const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps']) => runArStrategy(bars, {
     costPoints: priceCost,
+    minutes: closedMinutes,
     timeZone: NSE_TZ,
     displayTimeZone: NSE_TZ,
     chartSecs: CANDLE_SECS,
@@ -480,6 +483,12 @@ export class Book {
         touch(t, { kind: 'order', price: tr.entry, text: `${tr.dir === 'long' ? 'buy' : 'sell'} ${t.qty} @ ${tr.entry.toFixed(2)} (${tr.entryRule})` });
       }
       const was = { status: t.status, exit: t.exit, outcome: t.outcome, moves: t.stopMoves.length };
+      // A flat-time exit is "the close of the candle that reaches the flat time". While that candle is still forming
+      // its last price is not its close: booking (and alerting) it would be provisional, and every later tick revises
+      // it (TCS 2026-12-21: alerted WON +₹151 at 2511.80, settled at 2510.90 = LOST −₹52). Stop and target exits are
+      // real the moment price touches them, so they are booked at once. So is a flat exit at the flat minute
+      // (`exitAt`): it is the close of a 1-minute candle that has already closed.
+      const settled = tr.outcome !== 'open' && !(tr.outcome === 'time' && tr.exitAt == null && run.formingLast && tr.exitIndex === bars.length - 1);
       t.flow = tr.flow;
       t.gamma = tr.gamma;
       t.warnings = tr.warnings;
@@ -490,14 +499,14 @@ export class Book {
       // a move decided at the close of the still-forming candle is not decided yet (and applies only from the next one)
       const moves = tr.stopMoves.filter((m) => m.index <= lastDone);
       t.stopMoves = moves.map((m) => ({ time: bars[m.index]!.time, price: m.price, why: m.why }));
-      t.stopNow = tr.outcome === 'open' ? (moves.at(-1)?.price ?? tr.stop) : tr.stopNow;
-      t.exitTime = timeAt(bars, tr.exitIndex);
-      t.exit = tr.exit;
-      t.outcome = tr.outcome;
-      t.points = tr.points;
-      t.r = tr.r;
-      t.pnl = tr.points == null ? null : tr.points * t.qty * (t.pointValue ?? 1);
-      t.status = tr.outcome === 'open' ? 'open' : 'closed';
+      t.stopNow = settled ? tr.stopNow : (moves.at(-1)?.price ?? tr.stop);
+      t.exitTime = settled ? (tr.exitAt ?? timeAt(bars, tr.exitIndex)) : null;
+      t.exit = settled ? tr.exit : null;
+      t.outcome = settled ? tr.outcome : 'open';
+      t.points = settled ? tr.points : null;
+      t.r = settled ? tr.r : null;
+      t.pnl = !settled || tr.points == null ? null : tr.points * t.qty * (t.pointValue ?? 1);
+      t.status = settled ? 'closed' : 'open';
       t.cancelReason = null;
       if (was.status === 'working' || (was.status !== 'open' && was.status !== 'closed')) {
         if (t.liveFillAt == null) t.liveFillAt = ctx.nowMs;

@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     if (request.sessions.length > 500 || !request.sessions.every(validRecordedSession) || !chart || !variant) {
       return NextResponse.json({ error: 'Invalid backtest sessions or settings' }, { status: 400 });
     }
-    return new Response(streamRecordedComparisons(request.sessions, chart, variant, req.signal), {
+    return new Response(streamRecordedComparisons(request.sessions, chart, variant, req.signal, request.fresh === true), {
       headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid backtest session or settings' }, { status: 400 });
   }
   try {
-    return NextResponse.json(await compareRecordedSession(request.session, chart, variant));
+    return NextResponse.json(await compareRecordedSession(request.session, chart, variant, request.fresh === true));
   } catch {
     return NextResponse.json({ session: request.session, skipped: 'Could not replay this session' });
   }

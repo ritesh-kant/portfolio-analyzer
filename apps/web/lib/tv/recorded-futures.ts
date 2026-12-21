@@ -35,6 +35,8 @@ export interface RecordedTrade {
   against?: string;
   /** With / against the day's value-migration read (`ArTrade.valueBias`). */
   valueBias?: 'with' | 'against';
+  /** A thin fair value gap trade: the gap, so the chart can draw it (`ArTrade.fvg`, with c1 as a time). */
+  fvg?: import('./trade-focus').TradeGap;
 }
 
 /** Per location technique: locations (a level or zone and its side, once per session) price reached, and how many the footprint confirmed at least once (traded ones count in both). */
@@ -83,7 +85,7 @@ export interface FunnelRow {
  */
 export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: SourceFunnel } }[]): FunnelRow[] {
   if (!items.length || items.some((item) => !item.funnel)) return [];
-  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg'] as const)
+  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly'] as const)
     .map((source) => {
       let reached = 0;
       let confirmed = 0;

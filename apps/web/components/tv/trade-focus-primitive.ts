@@ -31,6 +31,8 @@ export interface TradeFocusMark {
   /** Labels, already formatted. */
   fillText: string;
   exitText: string;
+  /** A thin fair value gap trade: the gap's first candle on this chart, its edges, CE and air pocket. */
+  fvg?: { c1Index: number; bullish: boolean; top: number; bottom: number; ce: number; pocketLo: number; pocketHi: number };
 }
 
 /**
@@ -75,6 +77,60 @@ export class TradeFocusPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate?.();
   }
 
+  /** The thin FVG behind the trade: the gap box (c1 to the exit), its air pocket, the CE dashed, and a label on top. */
+  private paintGap(ctx: CanvasRenderingContext2D, series: ISeriesApi<SeriesType, Time>, chart: IChartApi, x1: number, half: number, over: boolean) {
+    const g = this.mark?.fvg;
+    if (!g) return;
+    const xs = logicalX(chart, g.c1Index);
+    const yTop = series.priceToCoordinate(g.top);
+    const yBottom = series.priceToCoordinate(g.bottom);
+    const yPocketHi = series.priceToCoordinate(g.pocketHi);
+    const yPocketLo = series.priceToCoordinate(g.pocketLo);
+    const yCe = series.priceToCoordinate(g.ce);
+    if (xs == null || yTop == null || yBottom == null || yPocketHi == null || yPocketLo == null || yCe == null) return;
+    const x0 = xs - half;
+    const rgb = g.bullish ? '129, 199, 132' : '239, 154, 154';
+    if (!over) {
+      ctx.fillStyle = `rgba(${rgb}, 0.16)`;
+      ctx.fillRect(x0, Math.min(yTop, yBottom), x1 - x0, Math.abs(yBottom - yTop));
+      ctx.fillStyle = 'rgba(171, 71, 188, 0.4)';
+      ctx.fillRect(x0, Math.min(yPocketHi, yPocketLo), x1 - x0, Math.max(2, Math.abs(yPocketLo - yPocketHi)));
+      return;
+    }
+    ctx.strokeStyle = `rgba(${rgb}, 0.8)`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 0.5, Math.min(yTop, yBottom) + 0.5, x1 - x0 - 1, Math.abs(yBottom - yTop));
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(209, 212, 220, 0.8)';
+    ctx.beginPath();
+    ctx.moveTo(x0, yCe);
+    ctx.lineTo(x1, yCe);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = FONT;
+    ctx.fillStyle = `rgb(${rgb})`;
+    // labels at the right end of the box: the left end is under the chart's legend
+    const lx = x1 - 6;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = g.bullish ? 'bottom' : 'top';
+    ctx.fillText(`${g.bullish ? 'Bullish' : 'Bearish'} FVG ${g.bottom}–${g.top}`, lx, g.bullish ? Math.min(yTop, yBottom) - 3 : Math.max(yTop, yBottom) + 3);
+    ctx.fillStyle = 'rgba(209, 212, 220, 0.9)';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`CE ${g.ce}`, lx, yCe - 2);
+    ctx.fillStyle = 'rgb(206, 147, 216)';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`thin ${g.pocketLo}–${g.pocketHi}`, lx, Math.max(yPocketHi, yPocketLo) + 2);
+    // c1, c2, c3 under (bullish) or over (bearish) the gap
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgb(${rgb})`;
+    for (const [k, name] of [[0, 'c1'], [1, 'c2'], [2, 'c3']] as const) {
+      const cx = logicalX(chart, g.c1Index + k);
+      if (cx == null) continue;
+      ctx.textBaseline = g.bullish ? 'top' : 'bottom';
+      ctx.fillText(name, cx, g.bullish ? Math.max(yTop, yBottom) + 14 : Math.min(yTop, yBottom) - 14);
+    }
+  }
+
   private paint(ctx: CanvasRenderingContext2D, width: number, over: boolean) {
     const t = this.mark;
     const chart = this.chart;
@@ -102,9 +158,11 @@ export class TradeFocusPrimitive implements ISeriesPrimitive<Time> {
       if (yStop != null) box(yFill, yStop, LOSS, 0.1);
       if (yTarget != null) box(yFill, yTarget, WIN, 0.07);
       box(yFill, yExit, tone, 0.3);
+      this.paintGap(ctx, series, chart, x1, half, false);
       ctx.restore();
       return;
     }
+    this.paintGap(ctx, series, chart, x1, half, true);
     ctx.strokeStyle = `rgba(${tone}, 0.95)`;
     ctx.lineWidth = 1;
     ctx.strokeRect(x0 + 0.5, Math.min(yFill, yExit) + 0.5, x1 - x0 - 1, Math.max(1, Math.abs(yExit - yFill)));

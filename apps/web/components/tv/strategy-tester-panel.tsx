@@ -132,6 +132,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   windowStart: 'Window from',
   windowEnd: 'Window to',
   flatAt: 'Flat by',
+  flatExact: 'Flat at the exact minute',
   minRR: 'Min reward ÷ risk',
   swingMult: 'Swing size',
   confirmWithin: 'Confirm within',
@@ -156,6 +157,8 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   range2Share: 'Stretches v2: buying after the low ≥ × absorbed selling',
   range2Move: 'Stretches v2: absorbed selling moved price at most (× ATR)',
   range2Entry: 'Stretches v2: entry',
+  levelFailure: 'Level failure: trade through a level the defenders fail at',
+  levelFailureKey: 'Level failure: key levels and first touch only',
   continuation: 'Continuation entry (stacked imbalance)',
   contRows: 'Continuation: stack rows',
   contClose: 'Continuation: stack candle close (share of range)',
@@ -218,10 +221,16 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   valueMigrationFlip: 'Value migration: read flips during the session',
   valueMigration: 'Value migration: the edge of prior value as a location',
   valueStack: 'Stacked value-area highs as a location',
+  weeklyLevels: 'Weekly value-area levels (wVAH / wPOC / wVAL) as locations',
+  weeklyRequireOutside: 'Weekly levels: zone outside the 30-day composite value area',
+  weeklyRequireStack: 'Weekly levels: fill in a stacked-imbalance zone',
+  weeklyFillRatio: 'Weekly levels: stacked imbalance ratio',
+  weeklyInsideFib: 'Weekly levels: only inside the Fib zone',
   fvg: 'Thin fair value gaps as a location',
   fvgRequireOutside: 'Thin FVGs: zone outside the previous value area',
   fvgRequireStack: 'Thin FVGs: fill in a stacked-imbalance zone',
   fvgFillRatio: 'Thin FVGs: stacked imbalance ratio',
+  fvgTrade: 'Thin FVGs: how to trade them',
   valueRows: 'Value-area rows',
   envWindow: 'Environment window (1h candles)',
   envWindow4h: 'Environment window (4h candles)',
@@ -270,6 +279,8 @@ const settingText = (k: keyof ArStrategyCfg, v: unknown) =>
           ? 'order flow'
           : v === 'lvn'
             ? 'LVN'
+            : v === 'k41n'
+              ? 'his FVG entry (k41n)'
             : v === 'fib'
               ? '0.705–0.886'
               : v === 'decoder'
@@ -350,15 +361,18 @@ export function StrategyTesterPanel(p: Props) {
   });
   // Compare: B starts as a copy of the chart's settings.
   // The variant the user set survives a page refresh (`tv:testerVariant`); read after mount, before the copy below.
-  const [b, setB] = useState<Partial<ArStrategyCfg> | null>(() => tab === 'compare' ? { ...p.cfg?.arStrat } : null);
+  // The saved variant is read in the initialiser (the panel only mounts on the client, after the chart is ready), so a
+  // mounting panel replays the variant once: with the copy first and the saved one after, it replayed it twice, and it
+  // mounts again every time another chart of the layout becomes the active one.
+  const [b, setB] = useState<Partial<ArStrategyCfg> | null>(() => {
+    const saved = load<Partial<ArStrategyCfg> | null>('tv:testerVariant', null);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    return tab === 'compare' ? { ...p.cfg?.arStrat } : null;
+  });
   const setVariant = (next: Partial<ArStrategyCfg>) => {
     setB(next);
     save('tv:testerVariant', next);
   };
-  useEffect(() => {
-    const saved = load<Partial<ArStrategyCfg> | null>('tv:testerVariant', null);
-    if (saved && typeof saved === 'object' && !Array.isArray(saved)) setB(saved);
-  }, []);
   useEffect(() => {
     if (tab === 'compare') setB((current) => current ?? { ...p.cfg?.arStrat });
   }, [tab, p.cfg?.arStrat]);
@@ -898,7 +912,7 @@ function TradesTable({
                   ].filter(Boolean).join('\n')}
                 >
                   {`order flow${t.flow && t.flow.source !== 'ticks' ? ' (est.)' : ''}`}
-                  {t.entryRule === 'lvn' ? ' · LVN' : ''}
+                  {t.entryRule === 'lvn' ? ' · LVN' : t.entryRule === 'poc' ? ' · POC (k41n)' : ''}
                 </td>
                 <td
                   className={td}
@@ -1642,7 +1656,7 @@ function Compare({
   const [showDetails, setShowDetails] = useState(false);
   const { backtest, start, close } = recorded;
   const running = !!backtest && !backtest.comparisons && !backtest.error;
-  const runFutures = (refresh = false) => {
+  const runFutures = (refresh = false, fresh = false) => {
     const nse = arMarket(timeZone).key === 'nse';
     const settings = (cfg: Partial<ArStrategyCfg> | undefined): Partial<ArStrategyCfg> => ({
       ...(nse ? dropGamma(cfg) : sharedPart(cfg)),
@@ -1650,7 +1664,7 @@ function Compare({
     });
     const a = settings(chartSettings);
     const b = settings(variantSettings);
-    void start(a, b, changes(arStrategyDefaults('Asia/Kolkata'), a, b), JSON.stringify(variantSettings), refresh);
+    void start(a, b, changes(arStrategyDefaults('Asia/Kolkata'), a, b), JSON.stringify(variantSettings), refresh, fresh);
   };
   const variantKey = JSON.stringify(variantSettings);
   const stale = !!backtest && !backtest.error && backtest.settingsKey !== variantKey;
@@ -1682,7 +1696,7 @@ function Compare({
     return () => window.clearTimeout(timer);
   }, [stale, variantKey]);
   // A different date range replays the sessions inside it.
-  const rangeKey = `${recorded.range.from}|${recorded.range.to}`;
+  const rangeKey = `${recorded.range.from}|${recorded.range.to}|${recorded.live}`;
   const firstRange = useRef(rangeKey);
   useEffect(() => {
     if (firstRange.current === rangeKey) return;
@@ -1736,8 +1750,8 @@ function Compare({
           </button>
         )}
         {backtest && !running && !stale && (
-          <button type="button" onClick={() => runFutures(true)} className="text-[12px] text-[#7ea4ff] hover:underline"
-            title="Results update by themselves when you change a variant setting">
+          <button type="button" onClick={() => runFutures(true, true)} className="text-[12px] text-[#7ea4ff] hover:underline"
+            title="Replays every session from its recorded ticks, ignoring stored results. Results update by themselves when you change a variant setting.">
             Run again
           </button>
         )}

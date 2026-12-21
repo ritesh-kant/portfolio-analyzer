@@ -1825,9 +1825,13 @@ export function TvChart({
     const costPts = breakevenCosts ? (price: number) => testerCostPoints(breakevenCosts, price, contract) : undefined;
     const tapeCut = replayEnd == null ? Infinity : replayEnd * 1000;
     const tapeSteps = tickSteps.series.steps.length ? tickSteps.series.steps.filter((x) => x.t < tapeCut) : undefined;
+    // the closed 1-minute candles, for the flat-by exit at its exact minute (`flatExact`)
+    const nowS = replayEnd ?? Date.now() / 1000;
+    const minutes = (tf.secs <= 60 ? bars : subBars).filter((b) => b.time + 60 <= nowS);
     const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
       runArStrategy(bars, {
         costPoints: costPts,
+        minutes,
         timeZone,
         displayTimeZone: displayTz,
         chartSecs: tf.secs,
@@ -1958,6 +1962,7 @@ export function TvChart({
     meta?.tickSize,
     replayEnd,
     tickSteps.series,
+    subBars,
   ]);
 
   // ── gamma levels (GEX) ────────────────────────────────────────────────
@@ -3527,6 +3532,9 @@ export function TvChart({
         open,
         stop: f.stop ?? null,
         target: f.target ?? null,
+        ...(f.fvg && f.fvg.time >= (bars[0]!.time as number)
+          ? { fvg: { c1Index: lastBarAtOrBefore(bars, f.fvg.time), bullish: f.fvg.bullish, top: f.fvg.top, bottom: f.fvg.bottom, ce: f.fvg.ce, pocketLo: f.fvg.pocket.lo, pocketHi: f.fvg.pocket.hi } }
+          : {}),
         fillText: `${long ? '▲ Bought' : '▼ Sold'} ${fix(f.entry)} · ${clock(f.entryTime)}`,
         exitText: open
           ? `Open · now ${fix(exitPrice)}`

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
 
@@ -182,6 +182,60 @@ test('flat time: a confirmation by the candle that closes at the flat time takes
   assert.equal(reads[confirm].checks.confirmation.state, 'fail');
   // one candle earlier is still fine: the flat time after the confirmation candle's close leaves room
   assert.equal(run(bars, { entry: 'close', flatAt: closes + 60 }).trades.length, 1);
+});
+
+/** The 60 one-minute candles of `c`, moving straight from its open to its close (`dip`: minute → a low that far below it). */
+const minutesOf = (c, dip = {}) =>
+  Array.from({ length: 60 }, (_, k) => {
+    const o = c.open + ((c.close - c.open) * k) / 60;
+    const cl = c.open + ((c.close - c.open) * (k + 1)) / 60;
+    return bar(c.time + k * 60, o, Math.max(o, cl), Math.min(o, cl) - (dip[k] ?? 0), cl);
+  });
+
+test('flat time, exact (flatExact): the trade closes at the close of the minute ending at the flat time, not the candle close', () => {
+  const bars = segments(50, UP);
+  const t0 = run(bars, { entry: 'close' }).trades[0];
+  const e = t0.entryIndex + 1;
+  assert.ok(e < t0.exitIndex, 'the trade is still open on the candle after the fill');
+  const flatAt = nyMinute(bars[e].time) + 30;
+  const mins = minutesOf(bars[e]);
+  const go = (cfg, minutes) => runAr(bars, { timeZone: TZ, chartSecs: H, minutes, cfg: { ...ALL_DAY, entry: 'close', flatAt, flatExact: true, ...cfg } }).trades[0];
+  const exact = go({}, mins);
+  assert.equal(exact.outcome, 'time');
+  assert.equal(exact.exitIndex, e);
+  assert.equal(exact.exitAt, bars[e].time + 30 * 60, 'stamped with the flat minute');
+  assert.ok(Math.abs(exact.exit - mins[29].close) < 1e-9, `exit ${exact.exit} vs the 29th minute's close ${mins[29].close}`);
+  assert.notEqual(exact.exit, bars[e].close);
+  // switched off, or no minutes given: the close of the candle that reaches the flat time, as before
+  // off by default, too
+  assert.equal(AR_STRATEGY_DEFAULTS.flatExact, false);
+  for (const old of [go({ flatExact: false }, mins), go({}, undefined)]) {
+    assert.equal(old.outcome, 'time');
+    assert.equal(old.exit, bars[e].close);
+    assert.equal(old.exitAt, undefined);
+  }
+  // only the minutes up to the flat time count: a stop touched after it is not a stop-out …
+  const stopped = { ...bars[e], low: t0.stop - 1 };
+  const late = [...bars.slice(0, e), stopped, ...bars.slice(e + 1)];
+  const late1 = (cfg, minutes) => runAr(late, { timeZone: TZ, chartSecs: H, minutes, cfg: { ...ALL_DAY, entry: 'close', flatAt, flatExact: true, ...cfg } }).trades[0];
+  const after = minutesOf(stopped, { 40: stopped.close - (t0.stop - 1) });
+  assert.equal(late1({}, after).outcome, 'time', 'a stop-touch at minute 40 is after the 30-minute flat time');
+  assert.equal(late1({ flatExact: false }, after).outcome, 'stop', 'the old rule reads the whole candle');
+  // … but one before it is
+  const before = minutesOf(stopped, { 10: stopped.close - (t0.stop - 1) });
+  assert.equal(late1({}, before).outcome, 'stop');
+});
+
+test('flat time, exact: a flat minute whose candle is still forming waits for that minute to close', () => {
+  const bars = segments(50, UP);
+  const t0 = run(bars, { entry: 'close' }).trades[0];
+  const e = t0.entryIndex + 1;
+  const flatAt = nyMinute(bars[e].time) + 30;
+  const part = bars.slice(0, e + 1);
+  const mins = minutesOf(bars[e]);
+  const go = (minutes) => runAr(part, { timeZone: TZ, chartSecs: H, formingLast: true, minutes, cfg: { ...ALL_DAY, entry: 'close', flatAt, flatExact: true } }).trades[0];
+  assert.equal(go(mins.slice(0, 29)).outcome, 'open', 'minute 29 (ending at the flat time) has not closed');
+  assert.equal(go(mins.slice(0, 30)).outcome, 'time');
 });
 
 test('flat time: a resting pull-back order is cancelled, not filled, on a candle that closes at the flat time', () => {
@@ -1558,6 +1612,33 @@ test("range2Entry 'level': the order rests at the low candle's high, and a rally
   assert.equal(level.trades.length, 0);
   const why = level.skips.find((k) => k.index >= t.confirmIndex && k.step === 'entry');
   assert.ok(why && why.reason.includes(`pull-back to ${low.high.toFixed(2)} never came`), JSON.stringify(level.skips.slice(-2)));
+});
+
+test('levelFailure: a touched level that price closed through becomes the same band for the other side, stepped from the close', () => {
+  const bar = (i, o, h, l, c) => ({ time: 1_796_000_000 + i * 300, open: o, high: h, low: l, close: c, volume: 100 });
+  // price falls to a support at 100 (band 99.5–100.5), buyers bounce to 102 and fail, then it closes through at 98
+  const bars = [bar(0, 105, 106, 103, 104), bar(1, 104, 104.5, 100.4, 100.6), bar(2, 100.6, 102, 100, 101), bar(3, 101, 101.5, 99, 99.2), bar(4, 99.2, 99.4, 97.8, 98)];
+  const at = { index: 1, price: 100, kind: 'L', confirmedAt: 1 };
+  const up = {
+    key: 'sPDL|up|1', from: at, to: at, dir: 'up', zoneNear: 100.5, zoneFar: 99.5, farName: "PDL's band", noun: 'session level',
+    level: { name: 'PDL', price: 100, strike: 100, kind: 'session', labels: [] }, trades: 0, seen: 4, target: NaN, insideValue: null,
+    touchIndex: 1, extremeIndex: 1, flowNoData: false, dead: 'invalidated', deadAt: 4,
+  };
+  const m = makeFailureLeg(up, bars, 4);
+  assert.equal(m.dir, 'down');
+  assert.equal(m.fail, true);
+  // the band is the same, entered from below: near the bottom, cancelled above the top
+  assert.deepEqual([m.zoneNear, m.zoneFar], [99.5, 100.5]);
+  // the defence starts the candle after the touch; its extreme is the buyers' failure high (candle 2: 102)
+  assert.equal(m.touchIndex, 2);
+  assert.equal(m.extremeIndex, 2);
+  assert.equal(m.dead, null);
+  assert.equal(m.trades, 0);
+  assert.equal(m.seen, 4);
+  // a resistance broken upward mirrors to a long with the lowest low as its extreme
+  const down = { ...up, dir: 'down', zoneNear: 99.5, zoneFar: 100.5, touchIndex: 3, deadAt: 4 };
+  const l = makeFailureLeg(down, bars, 4);
+  assert.deepEqual([l.dir, l.zoneNear, l.zoneFar, l.touchIndex, l.extremeIndex], ['up', 100.5, 99.5, 4, 4]);
 });
 
 test('"recorded ticks" only when every candle the read summed had recorded ticks (estimates on, mixed stretch)', () => {

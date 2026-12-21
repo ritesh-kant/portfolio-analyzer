@@ -237,7 +237,7 @@ async function loadSettledSession(session: RecordedSession): Promise<Loaded> {
 
 // A running session's data grows, so it is not kept for long: a short reuse covers settings changed in quick succession.
 const runningLoads = new Map<string, { at: number; loading: Promise<Loaded> }>();
-const RUNNING_REUSE_MS = 20_000;
+const RUNNING_REUSE_MS = 60_000;
 
 function loadedSession(session: RecordedSession): Promise<Loaded> {
   if (inProgress(session.day)) {
@@ -275,10 +275,10 @@ async function priorTape(session: RecordedSession) {
   return undefined;
 }
 
-async function preparedSession(session: RecordedSession): Promise<Prepared> {
+async function preparedSession(session: RecordedSession, fresh = false): Promise<Prepared> {
   const id = sessionId(session);
   const live = inProgress(session.day);
-  const cached = live ? undefined : recent(preparedSessions, id);
+  const cached = live || fresh ? undefined : recent(preparedSessions, id);
   if (cached) return cached;
   const loaded = await loadedSession(session);
   if ('skipped' in loaded) return loaded;
@@ -462,11 +462,13 @@ export async function compareRecordedSession(
   session: RecordedSession,
   chart: Partial<ArStrategyCfg>,
   variant: Partial<ArStrategyCfg>,
+  /** "Run again": replay from the loaded ticks and candles, ignoring every stored result (memory and Mongo) and the prepared replay. */
+  fresh = false,
 ): Promise<RecordedComparison> {
   const cfgA = resolveSettings(chart);
   const cfgB = resolveSettings(variant);
   const settled = !inProgress(session.day);
-  if (settled) {
+  if (settled && !fresh) {
     // everything for this session already known: no need to load its ticks and candles at all
     const skip = recent(skipCache, skipId(session));
     if (skip) return { session, skipped: skip };
@@ -474,7 +476,7 @@ export async function compareRecordedSession(
     const b = recent(tradeCache, tradeId(session, cfgB));
     if (a && b) return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations };
   }
-  const loaded = await preparedSession(session);
+  const loaded = await preparedSession(session, fresh);
   if ('skipped' in loaded) {
     if (settled && lasting(loaded.skipped)) {
       skipCache.set(skipId(session), loaded.skipped);
@@ -490,7 +492,7 @@ export async function compareRecordedSession(
   const runSettings = (cfg: ArStrategyCfg) => {
     const id = tradeId(session, cfg);
     const running = inProgress(session.day);
-    const cached = running ? undefined : recent(tradeCache, id);
+    const cached = running || fresh ? undefined : recent(tradeCache, id);
     if (cached) return cached;
     const replayed = replay(cfg);
     if (running) return replayed;
@@ -545,7 +547,7 @@ export async function compareRecordedSession(
     }
     const trades = costed.map(({ trade, net, cost }) => ({
       entry: bars[trade.entryIndex]!.time,
-      exit: bars[trade.exitIndex!]!.time,
+      exit: trade.exitAt ?? bars[trade.exitIndex!]!.time,
       side: trade.dir,
       outcome: trade.outcome,
       net,
@@ -558,6 +560,7 @@ export async function compareRecordedSession(
       location: trade.location,
       ...(trade.against ? { against: trade.against } : {}),
       ...(trade.valueBias ? { valueBias: trade.valueBias } : {}),
+      ...(trade.fvg ? { fvg: { time: bars[trade.fvg.c1]!.time, bullish: trade.fvg.bullish, top: trade.fvg.top, bottom: trade.fvg.bottom, ce: trade.fvg.ce, pocket: trade.fvg.pocket } } : {}),
     }));
     return { trades, funnel, locations };
   };
@@ -577,6 +580,7 @@ export function streamRecordedComparisons(
   chart: Partial<ArStrategyCfg>,
   variant: Partial<ArStrategyCfg>,
   signal: AbortSignal,
+  fresh = false,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let cancelled = false;
@@ -585,14 +589,14 @@ export function streamRecordedComparisons(
       const stopped = () => cancelled || signal.aborted;
       streaming += 1;
       try {
-      await prefetchResults(sessions, [resolveSettings(chart), resolveSettings(variant)]);
+      if (!fresh) await prefetchResults(sessions, [resolveSettings(chart), resolveSettings(variant)]);
       let cursor = 0;
       const worker = async () => {
         while (cursor < sessions.length && !stopped()) {
           const session = sessions[cursor++]!;
           let line: RecordedComparison;
           try {
-            line = await compareRecordedSession(session, chart, variant);
+            line = await compareRecordedSession(session, chart, variant, fresh);
           } catch {
             line = { session, skipped: 'Could not replay this session' };
           }

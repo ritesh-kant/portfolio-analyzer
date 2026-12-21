@@ -26,7 +26,7 @@ import {
   weekPivots,
   weekRanges,
 } from './ar.ts';
-import { type FlowRule, type FlowSide, absorption, deltaFlip, failedAggression, lvnPrice, usualVolume } from './ar-orderflow.ts';
+import { type FlowRule, type FlowSide, absorption, deltaFlip, failedAggression, lvnPrice, pocPrice, usualVolume } from './ar-orderflow.ts';
 import {
   type GammaLevelInfo,
   type GammaRegime,
@@ -194,6 +194,13 @@ export interface ArStrategyCfg {
   windowEnd: number;
   /** Close any open trade at the close of the candle that ends at or after this minute (market's clock). */
   flatAt: number;
+  /**
+   * Close at the flat minute itself instead of the close of the candle that reaches it: at the close of the 1-minute
+   * candle ending at `flatAt` (a 15:22 flat on 5-minute candles: 15:22, not the 15:20 candle's close at 15:25). Stops and
+   * targets are then read only up to that minute. Needs the 1-minute candles (`minutes`); without them the candle's
+   * close is used, as before.
+   */
+  flatExact: boolean;
   /** Skip setups whose reward ÷ risk to the target is below this. */
   minRR: number;
   /**
@@ -249,6 +256,8 @@ export interface ArStrategyCfg {
   valueMigrationRequireOutside: boolean;
   /** Stacked value-area highs / lows (`valueStack`): the same, its own switch. */
   valueStackRequireOutside: boolean;
+  /** Weekly value-area levels (`weeklyLevels`): the zone must sit outside the 30-day composite's value area (OURS: the zone is the week's own value edge). */
+  weeklyRequireOutside: boolean;
   /** Take a setup even when a step only warns (never when one fails). */
   allowWarnings: boolean;
   /** Fib zone: only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
@@ -263,6 +272,8 @@ export interface ArStrategyCfg {
   valueMigrationRequireStack: boolean;
   /** Stacked value-area highs / lows (`valueStack`): the same stacked-imbalance fill filter, its own switch. */
   valueStackRequireStack: boolean;
+  /** Weekly value-area levels (`weeklyLevels`): the same stacked-imbalance fill filter, its own switch. */
+  weeklyRequireStack: boolean;
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -304,6 +315,22 @@ export interface ArStrategyCfg {
    * The stop stays beyond the low, so the risk is smaller than at the close.
    */
   range2Entry: 'entry' | 'level';
+  /**
+   * Level failure (OURS to test, 2026-12-20, from his real NQ short `KYzWjSurVqE` 10:00–12:20): when a gamma or
+   * previous-session level was touched and price then closed through its far edge, the defenders (buyers at a
+   * support) failed: instead of cancelling the idea, the same band becomes a location for the OTHER side, already
+   * touched, read by the usual confirmation. His words: buyers "step in, delta building, price isn't going
+   * anywhere", sellers "re-engage, push below the level": short there, stop above the buyers' failure, the idea is
+   * dead if price gets back above it. The attempt starts the candle after the touch; the stop goes beyond the
+   * failure's extreme as for any trade.
+   */
+  levelFailure: boolean;
+  /**
+   * `levelFailure`, his "one or two levels marked before the open" (OURS to test, 2026-12-20): only the key levels
+   * (PDH, PDL, pVAH, pPOC, pVAL and the gamma levels, never a low-volume node) and only the first touch of each in a
+   * session; a level tested again later is not a failed defence. Off: every touched level that is closed through.
+   */
+  levelFailureKey: boolean;
   /**
    * Creamer's stacked-imbalance continuation entry ("2 Continuation Entry Models", YouTube raCTiS4RNno 15:19–24:08) as a
    * second way to pass step 4, inside the same environment, location and path: a candle at the zone prints a same-side
@@ -357,6 +384,8 @@ export interface ArStrategyCfg {
   valueMigrationFillRatio: number;
   valueStackFillRatio: number;
   ibFillRatio: number;
+  /** Weekly value-area levels (`weeklyLevels`): its fill filter's ratio; 0 = `stackRatio`. */
+  weeklyFillRatio: number;
   /**
    * Fib zones (week range / intraday swing, `range`) as locations of their own. false: a Fib zone is not traded by
    * itself; the legs are still followed, so the week range still sets the trend and each level's "only inside the Fib
@@ -383,6 +412,8 @@ export interface ArStrategyCfg {
   valueMigrationInsideFib: boolean;
   valueStackInsideFib: boolean;
   ibInsideFib: boolean;
+  /** Weekly value-area levels (`weeklyLevels`): only inside a live Fib zone of the same direction (his weekly VAH in premium, `WEHgjZhg5bI` 19:45, 20:28). */
+  weeklyInsideFib: boolean;
   /**
    * Which location model the settings were saved under. 2 (default, 2026-12-19): Fib zones off by themselves, levels
    * inside the Fib zone. Absent (every preset, chart setting and trader control saved before): the keys of
@@ -495,6 +526,28 @@ export interface ArStrategyCfg {
    * next of these levels past the entry, else today's high / low so far (OURS). 'off' (default) = not locations.
    */
   sessionLevels: 'off' | 'on';
+  /**
+   * Weekly value-area levels as locations (2026-12-20). His words: the condensed course (`WEHgjZhg5bI` 19:45, 20:28)
+   * puts "the weekly value area high" and the 0DTE call wall inside premium as "levels that are beginning to stack"
+   * ("location within location"), and builds the map from "the volume profile levels for the electronic trading hours,
+   * the regular trading hours, the composite of the past 30 days, and the weekly profiles" (20:50–21:07, 23:50). In
+   * "Order Flow + DeepCharts" (`KYzWjSurVqE`) the profile on the right "is the weekly volume profile … where weekly
+   * value area high is sitting, where the POC is sitting, and … weekly value area low … this is a developing profile.
+   * It's the profile for this week" (2:01–2:18); his one level for the day, marked before the open, is the weekly VAH
+   * (6:34–9:01): "we'd want us to stay above weekly value area high … if we … can't actually hold outside of weekly
+   * value area high … we come back into the value area where we've been building value all week" (7:37–8:10). The
+   * footprint decides (buyers stepped in at it and failed: he shorted, 11:32; that is `levelFailure`), target ~1:1
+   * on a funded account (12:09).
+   * 'developing' (his DeepCharts profile): the current week's FINISHED sessions before today, as his profile stood at
+   * the open (no look-ahead: today's own candles are never in it); on the week's first session, with nothing finished
+   * yet, the last finished week (OURS). 'last': the last finished week (a week = `VM_WEEK_SESSIONS`, 3, full sessions,
+   * OURS, as `valueMigration` uses). Either way wVAH, wPOC and wVAL are zones as a previous-session level (`gammaBand`
+   * × ATR either side, OURS), the side price is on decides the idea (above = long if sellers fail there), a close
+   * through the band cancels it. Target (OURS: his is "back into the value area" / 1:1): the next weekly level past
+   * the entry, else as a previous-session level (the next of those, else today's high / low so far).
+   * 'off' (default, and any preset or trader control without the key) = not read, trades exactly as before. Chart only.
+   */
+  weeklyLevels: WeeklyMode;
   /**
    * Value migration (2026-12-19, `eFWFD_fpW1Q` 10:02–13:16: "the first thing that we're looking at is where is value
    * and how is it moving … value up structure, value down structure, value moving sideways"). THE READ is his:
@@ -611,10 +664,15 @@ export interface ArStrategyCfg {
    * long in a bullish gap (a short in a bearish one); a close through the gap's far edge cancels it ("inverses this fair
    * value gap on the five minute … our trade setup is invalid", `k41n` 12:02). (First version, same day: a single-row
    * valley at `LVN_DEPTH` 0.6 of the peaks either side; it passed 59 % of all recorded gaps and would pass his own
-   * low-quality example, so it was replaced.) 'first': only the session's
-   * first gap in each direction, used only when it is thin (his priority read strictly: OURS); 'all': every thin gap.
+   * low-quality example, so it was replaced.) 'first': only the first gap, either way, printed after the range
+   * completes (his indicator, `_tzR` 2:21; the range = the opening range `ibMinutes`, OURS for his Asia range), used only
+   * when it is thin (his priority read strictly: OURS); 'all': every thin gap. A touch counts only while the thin part is
+   * still thin, counting what traded there since the gap ("if price already traded heavily there … no mechanical basis
+   * for a rejection", 34Mh 9:34): else the gap is 'filled'. A later return is still watched (`raCTiS4RNno` 18:12), the
+   * gap re-arms like a level up to `legTrades` trades.
    * OURS: the target (he gives none) is the move's extreme since the gap formed, else a previous-session level's target;
-   * one test per gap (no re-arming); a gap needs a tick footprint (no footprint = not judged, not a location); not
+   * a gap needs a tick footprint (no footprint = not judged, not a location; a later candle in the thin part without one
+   * ends it, since its thinness can no longer be read); not
    * nested in a Fib zone; `fvgRequireOutside` reads the previous session's value area.
    * 'off' (default, and any preset without the key) = not read, so saved presets and the trader trade exactly as before.
    */
@@ -625,6 +683,27 @@ export interface ArStrategyCfg {
   fvgRequireStack: boolean;
   /** Thin FVGs (`fvg`): the stacked-imbalance ratio its fill filter reads; 0 = `stackRatio`. */
   fvgFillRatio: number;
+  /**
+   * How a trade at a thin FVG is taken. 'strategy' (default, and any other value): like every location (`flowRule`,
+   * `entry`, `targetR` / `minRR`, the stop below the extreme since the touch). 'k41n': his FVG entry model from
+   * `k41nIqVZaTg` (10:04–18:30, read 2026-12-21):
+   * - absorption candle in the gap: "the POC to be in the wick below the close of the candle" and "on the bid or the
+   *   left side" for a long (above the body, on the ask, for a short) (10:50–11:14); its colour is not a condition
+   *   (his is red, 13:38);
+   * - delta flip: "the Delta goes from being in the negative … to being in the positive" (11:22): the next candle closes
+   *   green with positive delta (13:30–13:55), or the absorption candle itself flipped it from the candle before
+   *   (19:44–20:07); the flip candle may not break the absorption candle ("breaks past this candle … invalid", 15:16);
+   * - entry: a limit "one or two points above the POC" of the absorption candle, waiting for the retest, no chasing
+   *   (14:12–14:53): here the top of its POC row (the bottom for a short);
+   * - stop "right below the candle that we are watching" (15:32), the usual `stopBuffer` below it;
+   * - target 1:2 ("we are only going to target a one to two on all these examples", 15:40): 2R, `minRR` / `targetR`
+   *   not used;
+   * - after the fill, a candle in the gap with buyer absorption (POC above its body, on the ask; mirrored for a short)
+   *   moves the stop to breakeven (16:05–16:54, 18:14).
+   * OURS: one footprint row for "one or two points"; `entryWait` for how long the order rests; the flip candle must be
+   * the next one; no size for the flip's "big difference in change".
+   */
+  fvgTrade: FvgTrade;
   /**
    * With `sessionLevels: 'on'`: also the previous session's low-volume nodes (LVNs) as locations (`0xc6IzoJ_Nc` 15:51,
    * "a location candidate", 13:19): every valley of its profile with a thicker peak on both sides (`lvnLevels`,
@@ -797,6 +876,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   windowStart: 9 * 60 + 30,
   windowEnd: 16 * 60,
   flatAt: 16 * 60,
+  flatExact: false,
   minRR: 1.5,
   targetR: 0,
   targetCap: false,
@@ -813,6 +893,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   sessionRequireOutside: false,
   valueMigrationRequireOutside: false,
   valueStackRequireOutside: false,
+  weeklyRequireOutside: false,
   sessionLvn: false,
   valueMigration: false,
   fibValueBias: 'off',
@@ -831,12 +912,14 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   fvgRequireOutside: false,
   fvgRequireStack: false,
   fvgFillRatio: 0,
+  fvgTrade: 'strategy',
   allowWarnings: true,
   requireStack: false,
   gammaRequireStack: false,
   sessionRequireStack: false,
   valueMigrationRequireStack: false,
   valueStackRequireStack: false,
+  weeklyRequireStack: false,
   ibRequireStack: false,
   absorbVol: 1.5,
   flipShare: 0.1,
@@ -848,6 +931,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   range2Share: 0.25,
   range2Move: 0.5,
   range2Entry: 'entry',
+  levelFailure: false,
+  levelFailureKey: false,
   continuation: 'off',
   contRows: 3,
   contClose: 0.7,
@@ -863,12 +948,14 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   valueMigrationFillRatio: 0,
   valueStackFillRatio: 0,
   ibFillRatio: 0,
+  weeklyFillRatio: 0,
   fibZones: false,
   gammaInsideFib: true,
   sessionInsideFib: true,
   valueMigrationInsideFib: true,
   valueStackInsideFib: true,
   ibInsideFib: true,
+  weeklyInsideFib: true,
   locVersion: 2,
   gammaLocations: true,
   parallelZones: false,
@@ -888,6 +975,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   gammaPlan: 2,
   gammaPositiveTarget: 'first',
   sessionLevels: 'off',
+  weeklyLevels: 'off',
   ibLevels: false,
   ibMinutes: 60,
   ibVwap: false,
@@ -932,6 +1020,7 @@ export const LEGACY_LOCATIONS = {
   valueMigrationInsideFib: false,
   valueStackInsideFib: false,
   ibInsideFib: false,
+  weeklyInsideFib: false,
 } as const satisfies Partial<ArStrategyCfg>;
 
 /**
@@ -1048,6 +1137,11 @@ export interface ArTrade {
   exit: number | null;
   /** 'breakeven' / 'trail': stopped out after the stop was moved (`stopMoves`); 'stop': at the initial stop. */
   outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'time' | 'open';
+  /**
+   * Unix seconds of a flat-time exit made at the flat minute (`flatExact`): the exit is the close of the 1-minute candle
+   * ending then. Absent for every other exit, which is at a candle (`exitIndex`).
+   */
+  exitAt?: number;
   /** The stop in force now (moves with breakeven and the trail); `stop` stays the initial one, which R is measured against. */
   stopNow: number;
   /** Every move of the stop: the candle whose close decided it (it applies from the next candle), the new price, why. */
@@ -1065,7 +1159,7 @@ export interface ArTrade {
    */
   stack: StackFlag | null;
   /** Where the order rested: mid-candle, the close, or the confirmation candle's LVN ('mid' when it had none). */
-  entryRule: 'mid' | 'close' | 'lvn' | 'stack' | 'level';
+  entryRule: 'mid' | 'close' | 'lvn' | 'stack' | 'level' | 'poc';
   /** The order-flow confirmation that took the trade. */
   flow: TradeFlow | null;
   /** Gamma regime when it was confirmed; null when no snapshot covers it (or the run had none). */
@@ -1080,13 +1174,36 @@ export interface ArTrade {
   against?: string;
   /** `…ValueBias` 'tag' / 'block' (its location's): with or against the value-migration read of the day (absent: off, or value sideways). */
   valueBias?: 'with' | 'against';
+  /** Taken at a thin fair value gap (`fvg`): the gap, its CE and the thin part, for the chart to draw. */
+  fvg?: TradeFvg;
+}
+
+/** A trade's thin fair value gap: c1's index (c2 = c1 + 1, c3 = c1 + 2), the gap's edges, its CE and the air pocket. */
+export interface TradeFvg {
+  c1: number;
+  bullish: boolean;
+  top: number;
+  bottom: number;
+  ce: number;
+  pocket: { lo: number; hi: number };
 }
 
 /** The four ways the strategy finds a location. */
-export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack' | 'fvg';
+export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack' | 'fvg' | 'weekly';
 
-/** `fvg`: off, the session's first gap per direction (if thin), or every thin gap. */
+/** `weeklyLevels`: off, the developing week (his), or the last finished week. */
+export type WeeklyMode = 'off' | 'developing' | 'last';
+/** `weeklyLevels` as a mode: anything but 'developing' / 'last' (absent, false, an old preset) is 'off'. */
+export const weeklyMode = (c: Partial<Pick<ArStrategyCfg, 'weeklyLevels'>>): WeeklyMode => (c.weeklyLevels === 'developing' || c.weeklyLevels === 'last' ? c.weeklyLevels : 'off');
+
+/** `fvg`: off, the first gap either way after the opening range (if thin), or every thin gap. */
 export type FvgMode = 'off' | 'first' | 'all';
+
+/** `fvgTrade`: how a trade at a thin FVG is taken (see the setting). */
+export type FvgTrade = 'strategy' | 'k41n';
+
+/** `fvgTrade: 'k41n'`: his FVG target, "a one to two" (k41n 15:40). */
+export const FVG_K41N_R = 2;
 
 export interface StopMove {
   index: number;
@@ -1194,8 +1311,17 @@ interface Leg {
   vm?: boolean;
   /** The `valueStack` location: the box around the clustered value-area highs (a long location). */
   vs?: boolean;
+  /** A `weeklyLevels` zone: wVAH, wPOC or wVAL. */
+  wk?: boolean;
   /** The `fvg` location: the thin gap it is built on (c1's index, edges, CE and the LVN the zone sits on). */
   fvg?: ThinFvg;
+  /**
+   * The `fvg` location: volume traded on each thin row (`fvg.rows`) since the gap formed, from the candles after c3,
+   * the touch candle's own included (so a later touch counts an earlier visit). Re-read at every touch (`fvgFilled`).
+   */
+  fvgSince?: number[];
+  /** The `fvg` location: the first candle after the gap that traded in its thin part with no footprint to measure. */
+  fvgBlind?: number;
   /**
    * "Only inside the Fib zone" (`gammaInsideFib` …): the live Fib zone (week range or swing leg) this level lies in at
    * the latest candle, else undefined. Its end is the target.
@@ -1203,6 +1329,8 @@ interface Leg {
   fibHost?: Leg;
   /** An IB zone (`ibLevels`): today's first-hour range and the session VWAP at the latest candle. */
   ib?: { hi: number; lo: number; mid: number; vwap: number | null };
+  /** A level-failure zone (`levelFailure`): the mirror of a touched level that price closed through. */
+  fail?: boolean;
   /** The level this zone is built on (a gamma or previous-session level): its name, chart price, strike and labels. */
   level?: { name: string; price: number; strike: number; kind: LevelKind; labels: string[] };
   /** Trades taken on it (the week range allows `legTrades`). */
@@ -1224,7 +1352,8 @@ interface Leg {
   extremeIndex: number | null;
   /** Order flow: the last check lacked a footprint. */
   flowNoData: boolean;
-  dead: 'invalidated' | 'extended' | 'used' | 'expired' | null;
+  /** 'filled': a thin gap whose thin part has been traded through since it formed (`fvgFilled`). */
+  dead: 'invalidated' | 'extended' | 'used' | 'expired' | 'filled' | null;
   /** Candle at which it died. */
   deadAt: number | null;
 }
@@ -1251,7 +1380,7 @@ interface LegCtx {
 }
 
 /** A gamma level's kind, or 'session': a previous-session level (`sessionLevels`). */
-type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'session stack' | 'ib' | 'fvg';
+type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'session stack' | 'ib' | 'fvg' | 'weekly';
 const KIND_WORD: Record<LevelKind, string> = {
   flip: 'gamma flip',
   wall: 'wall',
@@ -1264,6 +1393,7 @@ const KIND_WORD: Record<LevelKind, string> = {
   'session stack': 'stacked value-area edges',
   ib: 'first-hour range',
   fvg: 'thin fair value gap',
+  weekly: 'weekly value area',
 };
 /** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
 const levelName = (l: { name: string; price: number; kind: LevelKind; labels: string[] }) => {
@@ -1271,6 +1401,8 @@ const levelName = (l: { name: string; price: number; kind: LevelKind; labels: st
   if (l.kind === 'session stack') return `${l.name} ${l.labels[0] ?? l.price.toFixed(2)}${l.labels[1] ? ` (${l.labels[1]})` : ''}`;
   // `fvg`: "FVG LVN 25860.00 (bearish gap 25850.00–25875.00, CE 25862.50, 2.50 from the LVN)"
   if (l.kind === 'fvg') return `${l.name} ${l.price.toFixed(2)}${l.labels[0] ? ` (${l.labels[0]})` : ''}`;
+  // `weeklyLevels`: "wVAH 25890.00 (weekly value area, developing week of 12-15, 3 sessions)"
+  if (l.kind === 'weekly') return `${l.name} ${l.price.toFixed(2)} (weekly value area${l.labels[0] ? `, ${l.labels[0]}` : ''})`;
   const what = l.kind === 'wall' ? (l.name.startsWith('C') ? 'call wall' : 'put wall') : KIND_WORD[l.kind];
   const extra = l.kind !== 'stack' ? l.labels.filter((x) => x !== l.name && x !== 'HVL') : [];
   return `${l.name} ${l.price.toFixed(2)} (${what}${extra.length ? `, also ${extra.join('·')}` : ''})`;
@@ -1322,29 +1454,29 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
  * The stacked-imbalance ratio a leg's fill reads: its location's own `…FillRatio`, or `stackRatio` when that is 0.
  * Which location a leg belongs to is the same test `stackSkip` uses.
  */
-export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): number {
-  const own = leg.fvg ? (cfg.fvgFillRatio ?? 0) : leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
+export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): number {
+  const own = leg.fvg ? (cfg.fvgFillRatio ?? 0) : leg.wk ? (cfg.weeklyFillRatio ?? 0) : leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
   return own > 0 ? own : cfg.stackRatio;
 }
 
 /** The value-migration bias a leg's location uses (`fibValueBias` …); the value-migration location has none. */
-export function valueBiasOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): ValueBiasMode {
-  const m = leg.fvg ? 'off' : leg.vs ? cfg.valueStackValueBias : leg.vm ? 'off' : leg.noun === 'gamma level' ? cfg.gammaValueBias : leg.noun === 'session level' ? cfg.sessionValueBias : leg.noun === 'ib level' ? cfg.ibValueBias : cfg.fibValueBias;
+export function valueBiasOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): ValueBiasMode {
+  const m = leg.fvg || leg.wk ? 'off' : leg.vs ? cfg.valueStackValueBias : leg.vm ? 'off' : leg.noun === 'gamma level' ? cfg.gammaValueBias : leg.noun === 'session level' ? cfg.sessionValueBias : leg.noun === 'ib level' ? cfg.ibValueBias : cfg.fibValueBias;
   return m === 'tag' || m === 'block' ? m : 'off';
 }
 
 /** Does a leg's location re-read value migration during the session (`fibValueFlip` …, `valueMigrationFlip`)? */
-export function valueFlipOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): boolean {
-  const f = leg.fvg ? false : leg.vs ? cfg.valueStackValueFlip : leg.vm ? cfg.valueMigrationFlip : leg.noun === 'gamma level' ? cfg.gammaValueFlip : leg.noun === 'session level' ? cfg.sessionValueFlip : leg.noun === 'ib level' ? cfg.ibValueFlip : cfg.fibValueFlip;
+export function valueFlipOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): boolean {
+  const f = leg.fvg || leg.wk ? false : leg.vs ? cfg.valueStackValueFlip : leg.vm ? cfg.valueMigrationFlip : leg.noun === 'gamma level' ? cfg.gammaValueFlip : leg.noun === 'session level' ? cfg.sessionValueFlip : leg.noun === 'ib level' ? cfg.ibValueFlip : cfg.fibValueFlip;
   return f === true;
 }
 
 /** A leg's noun as written in the checklist and on a trade: a `valueMigration` zone says so. */
-const nounOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): string => (l.fvg ? 'thin FVG' : l.vs ? 'stacked value' : l.vm ? 'value migration' : l.noun);
-const sourceOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): LocationSource => (l.fvg ? 'fvg' : l.vs ? 'stack' : l.vm ? 'value' : l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
+const nounOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): string => (l.fvg ? 'thin FVG' : l.wk ? 'weekly level' : l.vs ? 'stacked value' : l.vm ? 'value migration' : l.noun);
+const sourceOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): LocationSource => (l.fvg ? 'fvg' : l.wk ? 'weekly' : l.vs ? 'stack' : l.vm ? 'value' : l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
 
 /** Does this leg's location count only inside a Fib zone ("location within location", `gammaInsideFib` …)? */
-export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg'>): boolean {
+export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk'>): boolean {
   const src = sourceOf(leg);
   return src === 'gamma'
     ? cfg.gammaInsideFib
@@ -1356,7 +1488,9 @@ export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | '
           ? cfg.valueStackInsideFib
           : src === 'ib'
             ? cfg.ibInsideFib
-            : false;
+            : src === 'weekly'
+              ? cfg.weeklyInsideFib !== false
+              : false;
 }
 
 /** "the week range discount zone 25610.40–25702.10": a Fib zone in words. */
@@ -1552,20 +1686,30 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
     sessionLevels: sess && c.sessionLevels === 'on' ? 'on' : 'off',
     valueMigration: sess && c.valueMigration === true,
     valueStack: sess && c.valueStack === true,
+    weeklyLevels: sess ? weeklyMode(c) : 'off',
     ibLevels: ib,
     fvg: fvg ? c.fvg : 'off',
+    levelFailure: false,
     parallelZones: false,
   });
   const sources: Partial<ArStrategyCfg>[] = [];
   if (c.fibZones) sources.push(only(true, false, false));
   if (c.gamma === 'levels' && c.gammaLocations) sources.push(only(false, true, false));
-  if (c.sessionLevels === 'on' || c.valueMigration === true || c.valueStack === true) sources.push(only(false, false, true));
+  if (c.sessionLevels === 'on' || c.valueMigration === true || c.valueStack === true) sources.push({ ...only(false, false, true), weeklyLevels: 'off' });
+  // the weekly levels are their own location: bundled with the previous-session levels they displaced those trades (one location at a time per run)
+  if (weeklyMode(c) !== 'off') sources.push({ ...only(false, false, false), weeklyLevels: weeklyMode(c) });
   if (c.ibLevels) sources.push(only(false, false, false, true));
   if (fvgMode(c) !== 'off') sources.push(only(false, false, false, false, true));
+  // `levelFailure`: its own run, so its zones never compete with another location's (the levels it reads are not traded in it)
+  const gammaOn = c.gamma === 'levels' && c.gammaLocations;
+  // weekly levels fail as previous-session levels do (his DeepCharts short at the weekly VAH is exactly that)
+  const sessOrWeek = c.sessionLevels === 'on' || weeklyMode(c) !== 'off';
+  const failure = c.levelFailure && (gammaOn || sessOrWeek);
+  if (failure) sources.push({ ...only(false, gammaOn, sessOrWeek), valueMigration: false, valueStack: false, levelFailure: true });
   if (sources.length < 2) return runArStrategyOne(bars, opts);
   return mergeZoneRuns(
     bars,
-    sources.map((p) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p } })),
+    sources.map((p, k) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1 })),
   );
 }
 
@@ -1654,6 +1798,12 @@ function runArStrategyOne(
     avr?: AvrDay[];
     /** The last candle is still forming (live): it may not confirm anything yet. */
     formingLast?: boolean;
+    /**
+     * `levelFailure` as its own run of the side-by-side locations: the gamma and previous-session levels are followed
+     * only to see which were touched and closed through; only their failure zones are traded, so they cannot displace
+     * another location's setup.
+     */
+    failureOnly?: boolean;
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
     stacks?: { zones: StackZone[]; covered: boolean[] };
     /**
@@ -1693,6 +1843,11 @@ function runArStrategyOne(
      */
     fineBars?: Bar[];
     /**
+     * COMPLETE 1-minute candles of the day (oldest first), for `flatExact`: the flat-time exit is read from the minute
+     * ending at `flatAt`. A candle still forming must not be in it.
+     */
+    minutes?: Bar[];
+    /**
      * Volume per update of the day(s) before the first candle's session, for `sessionProfile: 'ticks'` when `tape`
      * starts at today (the trader and the recorded replay hold only today's ticks). The chart's `tape` already
      * spans days and needs none.
@@ -1711,6 +1866,7 @@ function runArStrategyOne(
   // …but times written in the checklist are on the chart's clock
   const shownTz = opts.displayTimeZone ?? tz;
   const avr = opts.avr ?? [];
+  const minuteAt = cfg.flatExact && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
   const reads: ArRead[] = [];
   const trades: ArTrade[] = [];
   /** The leg each trade was taken on (`swingRearm`). */
@@ -1718,7 +1874,7 @@ function runArStrategyOne(
   const skips: ArSkip[] = [];
   const ends: ArSetupEnd[] = [];
   /** A location in words: a trade on it carries the same text, so setups and trades on one location can be matched. */
-  const locName = (l: Leg): string => (l.level ? `${nounOf(l)} ${levelName(l.level)}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
+  const locName = (l: Leg): string => (l.level ? `${nounOf(l)} ${levelName(l.level)}${l.fail ? ' (failed defence)' : ''}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
   if (bars.length < 3) return { reads, trades, skips };
 
   const pivots = swings(bars, cfg.swingMult).pivots;
@@ -1815,6 +1971,10 @@ function runArStrategyOne(
   /** `sessionLevels`: the previous session's levels, by the start of the session they apply to; their zones by level and side. */
   const sLevels = new Map<number, SessionLevel[]>();
   const sLegs = new Map<string, Leg>();
+  /** `levelFailure`: the mirror zones, by the key of the level zone they came from. */
+  const failLegs = new Map<string, Leg>();
+  /** `levelFailureKey`: the zone that first touched each level in a session. */
+  const firstTouch = new Map<string, string>();
   /** `ibLevels`: the zones on today's first-hour range, by session and setup. */
   const ibLegMap = new Map<string, Leg>();
   /** `gammaPlan`: the strikes picked from the session's first fresh snapshot, by session start. */
@@ -1854,7 +2014,7 @@ function runArStrategyOne(
     return zoneAt(set.zones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null, leg: Leg) =>
-    !(leg.fvg ? cfg.fvgRequireStack === true : leg.vs ? cfg.valueStackRequireStack : leg.vm ? cfg.valueMigrationRequireStack : leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
+    !(leg.fvg ? cfg.fvgRequireStack === true : leg.wk ? cfg.weeklyRequireStack === true : leg.vs ? cfg.valueStackRequireStack : leg.vm ? cfg.valueMigrationRequireStack : leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -1950,6 +2110,28 @@ function runArStrategyOne(
     if (m && (dir === 'long' ? m.high > from : m.low < from))
       return { name: `${m.sessions}-session ${dir === 'long' ? 'high' : 'low'} (monthly ${dir === 'long' ? 'ceiling' : 'floor'})`, price: dir === 'long' ? m.high : m.low };
     return sessionTarget(levelsAt(sessionStart), dir, from, bars, sessionStart, i, skip);
+  };
+  const wkMode = weeklyMode(cfg);
+  const wkOn = wkMode !== 'off';
+  /** `weeklyLevels`: the week's value area read for the session starting at `ss`, from finished sessions only (memoised). */
+  const weekVas = new Map<number, WeeklyLevels | null>();
+  const weekAt = (ss: number): WeeklyLevels | null => {
+    if (!weekVas.has(ss)) weekVas.set(ss, wkOn ? weeklyLevelsAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows, wkMode) : null);
+    return weekVas.get(ss)!;
+  };
+  /**
+   * `weeklyLevels` target (OURS): the next weekly level past `from` (wPOC from wVAH going down: "back into the value
+   * area where we've been building value all week"), else a previous-session level's target.
+   */
+  const weeklyTarget = (dir: 'long' | 'short', from: number, i: number, skip?: number): { name: string; price: number } | null => {
+    const long = dir === 'long';
+    let best: { name: string; price: number } | null = null;
+    for (const l of weekAt(sessionStart)?.levels ?? []) {
+      if (skip != null && Math.abs(l.price - skip) < 1e-9) continue;
+      if (long ? l.price <= from : l.price >= from) continue;
+      if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
+    }
+    return best ?? sessionTarget(sessionStart > 0 ? levelsAt(sessionStart) : [], dir, from, bars, sessionStart, i, skip);
   };
   const fvgOn = fvgMode(cfg) !== 'off';
   /** `fvg`: every thin-gap zone made so far, and the sessions/directions whose first gap was already seen ('first'). */
@@ -2075,8 +2257,31 @@ function runArStrategyOne(
       const long = open.dir === 'long';
       // the stop in force: moved only by candles before this one
       const stopPx = open.stopNow;
-      const hitStop = long ? b.low <= stopPx : b.high >= stopPx;
-      const hitTarget = long ? b.high >= open.target : b.low <= open.target;
+      // `flatExact`: on the candle that holds the flat minute the trade closes at that minute's close, and only the
+      // minutes up to it count for the stop and the target; the rest of the candle is after the flat time
+      let hi = b.high;
+      let lo = b.low;
+      let flatPx: number | null = null;
+      let flatTime: number | null = null;
+      let flatWait = false;
+      if (minuteAt && closesAt >= cfg.flatAt && minute < cfg.flatAt) {
+        const last = b.time + (cfg.flatAt - 1 - minute) * 60;
+        const m = minuteAt.get(last);
+        if (m) {
+          flatPx = m.close;
+          flatTime = last + 60;
+          let h = -Infinity;
+          let l = Infinity;
+          for (let t = b.time; t <= last; t += 60) {
+            const k = minuteAt.get(t);
+            if (k) [h, l] = [Math.max(h, k.high), Math.min(l, k.low)];
+          }
+          if (h >= l) [hi, lo] = [h, l];
+        } else if (opts.formingLast && i === bars.length - 1) flatWait = true; // that minute has not closed yet
+      }
+      const flatNow = closesAt >= cfg.flatAt && !flatWait;
+      const hitStop = long ? lo <= stopPx : hi >= stopPx;
+      const hitTarget = long ? hi >= open.target : lo <= open.target;
       const onEntryBar = i === open.entryIndex;
       let exit: number | null = null;
       if (hitStop) {
@@ -2095,19 +2300,20 @@ function runArStrategyOne(
             open.stopNow = to;
             open.stopMoves.push({ index: i, price: to, why: 'trail' });
           }
-          if (closesAt >= cfg.flatAt) {
-            exit = b.close;
+          if (flatNow) {
+            exit = flatPx ?? b.close;
             open.outcome = 'time';
           }
         } else {
           exit = long ? Math.max(open.target, b.open) : Math.min(open.target, b.open);
           open.outcome = 'target';
         }
-      } else if (closesAt >= cfg.flatAt) {
-        exit = b.close;
+      } else if (flatNow) {
+        exit = flatPx ?? b.close;
         open.outcome = 'time';
       }
       if (exit != null) {
+        if (open.outcome === 'time' && flatTime != null) open.exitAt = flatTime;
         closeTrade(open, i, exit, open.outcome as ArTrade['outcome']);
         open = null;
       } else if (i > open.entryIndex) {
@@ -2194,10 +2400,26 @@ function runArStrategyOne(
           }
         }
         const wasDead = l.dead != null;
+        const fvgUntouched = l.fvg != null && !wasDead && l.touchIndex == null;
         stepLeg(l, bars, j);
+        if (l.fvg && !wasDead) {
+          // "checking whether this area is actually inefficient or if price already traded heavily there" (34Mh 9:25):
+          // a touch counts only while the thin part is still thin, counting what traded there since the gap formed
+          if (fvgUntouched && l.touchIndex === j && !l.dead) {
+            const why = fvgFilled(l);
+            if (why) {
+              l.dead = 'filled';
+              l.deadAt = j;
+              l.touchIndex = null;
+              l.extremeIndex = null;
+              skips.push({ index: j, price: bars[j]!.close, dir: l.dir === 'up' ? 'long' : 'short', step: 'location', reason: why });
+            }
+          }
+          if (!l.dead) fvgAdd(l, j);
+        }
         // a touched location that price then closed through (accepted beyond its far edge) was reached and is over:
         // the funnel counts it (it used to vanish, 2026-12-19: stacked value reached on 3 of 155 recorded sessions, 0 shown)
-        if (!wasDead && l.dead === 'invalidated' && l.touchIndex != null && l.trades === 0) {
+        if (!wasDead && l.dead === 'invalidated' && l.touchIndex != null && l.trades === 0 && !(opts.failureOnly && !l.fail)) {
           ends.push({ index: j, dir: l.dir === 'up' ? 'long' : 'short', source: sourceOf(l), where: locName(l), flipped: false });
         }
       }
@@ -2206,6 +2428,34 @@ function runArStrategyOne(
       // (2026-12-09: a swing zone touched 7 Dec stayed "reached" and became the location on 8 Dec, 316 points above it)
       if (l !== active && !l.dead && l.touchIndex != null && i - l.touchIndex > cfg.confirmWithin) retire(l, 'expired', i);
     };
+    /** `fvg`: add candle j's volume on the gap's thin rows (a candle that traded there with no footprint is noted). */
+    function fvgAdd(l: Leg, j: number) {
+      const g = l.fvg!;
+      const b = bars[j]!;
+      if (b.low > g.pocket.hi || b.high < g.pocket.lo) return;
+      const f = fps?.[j];
+      if (!f) {
+        l.fvgBlind ??= j;
+        return;
+      }
+      const since = (l.fvgSince ??= g.rows.map(() => 0));
+      for (const r of f.levels) {
+        const x = g.rows.findIndex((row) => row.key === Math.round(r.price / g.step));
+        if (x >= 0) since[x]! += r.ask + r.bid;
+      }
+    }
+    /** `fvg`: why the thin part no longer counts at this touch (filled since the gap, or unmeasured), else null. */
+    function fvgFilled(l: Leg): string | null {
+      const g = l.fvg!;
+      const where = `the thin part ${g.pocket.lo.toFixed(2)}–${g.pocket.hi.toFixed(2)} of ${locName(l)}`;
+      if (l.fvgBlind != null)
+        return `${where}: the ${fmtTime(bars[l.fvgBlind]!.time, shownTz)} candle traded there with no recorded ticks, so whether it is still thin cannot be read; not a location (ours)`;
+      const since = l.fvgSince ?? g.rows.map(() => 0);
+      if (g.rows.some((r, x) => r.vol + since[x]! <= g.cut)) return null;
+      const traded = since.reduce((a, v) => a + v, 0);
+      const busiest = g.cut / FVG_POCKET;
+      return `${where} has filled since the gap: ${Math.round(traded)} traded there (${(traded / busiest).toFixed(1)}× the gap candle's busiest row), "if price already traded heavily there, then there's really no mechanical basis for a rejection" (34Mh 9:34)`;
+    }
     let weekLeg: Leg | null = null;
     if (weeks) {
       const r = weeks[i];
@@ -2406,14 +2656,47 @@ function runArStrategyOne(
         sessLegs.push(s);
       }
     }
+    // ── weekly value-area levels (`weeklyLevels`): wVAH, wPOC, wVAL, each a zone as a previous-session level ──
+    const wk = wkOn && sessionStart > 0 && sBand > 0 ? weekAt(sessionStart) : null;
+    if (wk) {
+      const side = (p: number) => (b.close > p + sBand ? 'up' : b.close < p - sBand ? 'down' : null);
+      for (const l of wk.levels) {
+        for (const dir of ['up', 'down'] as const) {
+          const key = `w${sessionStart}|${l.name}|${dir}`;
+          let s = sLegs.get(key) ?? null;
+          const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
+          if ((!s || again) && side(l.price) === dir) {
+            const made = makeSessionLeg(l, dir, sBand, i);
+            made.wk = true;
+            made.level = { ...made.level!, kind: 'weekly', labels: [wk.label] };
+            if (cfg.weeklyRequireOutside === true) made.insideValue = insideComposite(made.zoneNear, made.zoneFar);
+            made.trades = s?.trades ?? 0;
+            s = made;
+            sLegs.set(key, s);
+          }
+          if (!s || s.dead) continue;
+          if (s.touchIndex == null) {
+            s.zoneNear = dir === 'up' ? l.price + sBand : l.price - sBand;
+            s.zoneFar = dir === 'up' ? l.price - sBand : l.price + sBand;
+          }
+          const t = weeklyTarget(dir === 'up' ? 'long' : 'short', l.price, i, l.price);
+          [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
+          sessLegs.push(s);
+        }
+      }
+    }
     // ── thin fair value gaps (`fvg`): a gap completed by this candle, thin when the displacement candle has an LVN in it ──
     const fvgLegs: Leg[] = [];
     if (fvgOn) {
       const gap = i - 2 >= sessionStart ? fvgGapAt(bars, i) : null;
-      if (gap) {
-        const firstKey = `${sessionStart}|${gap.bullish ? 'up' : 'down'}`;
-        const counts = fvgMode(cfg) === 'all' || !fvgFirstSeen.has(firstKey);
-        fvgFirstSeen.add(firstKey);
+      // 'first': the first gap printed after the range completes, either way (his indicator: `sessionComplete and not
+      // fvgDetected and time >= endTime`, `_tzR` 2:21); the range here is the opening range (`ibMinutes`), the NSE
+      // stand-in for his Asia range (ours). 'all': every thin gap from the open.
+      const first = fvgMode(cfg) === 'first';
+      if (gap && (!first || (ibRange != null && i > ibRange.doneAt))) {
+        const firstKey = `${sessionStart}`;
+        const counts = !first || !fvgFirstSeen.has(firstKey);
+        if (first) fvgFirstSeen.add(firstKey);
         const thin = counts ? thinFvg(gap, fps?.[i - 1]) : null;
         if (thin) {
           const made = makeFvgLeg(thin, i);
@@ -2475,8 +2758,29 @@ function runArStrategyOne(
         ibLegs.push(l);
       }
     }
-    const allLevelLegs = [...gammaLegs, ...sessLegs, ...ibLegs, ...fvgLegs];
-    for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg, ...allLevelLegs])) if (l) bring(l);
+    const baseLevelLegs = [...gammaLegs, ...sessLegs, ...ibLegs, ...fvgLegs];
+    // a failure-only run trades no level itself: its zones are followed to see which were closed through
+    const allLevelLegs = opts.failureOnly ? [] : [...baseLevelLegs];
+    if (cfg.levelFailure) for (const m of failLegs.values()) if (!m.dead) allLevelLegs.push(m);
+    for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg, ...baseLevelLegs, ...allLevelLegs])) if (l) bring(l);
+    // `levelFailure`: a level touched and closed through this candle, after at least one candle of defence, becomes
+    // a location for the other side (the defenders failed)
+    if (cfg.levelFailure) {
+      for (const l of [...gammaLegs, ...sessLegs]) {
+        if (l.level && l.touchIndex != null && !l.fail) {
+          const lk = `${sessionStart}|${l.noun}|${l.level.name}`;
+          if (!firstTouch.has(lk)) firstTouch.set(lk, l.key);
+        }
+      }
+      for (const l of [...gammaLegs, ...sessLegs]) {
+        if (cfg.levelFailureKey && l.level && (l.level.name.startsWith('pLVN') || firstTouch.get(`${sessionStart}|${l.noun}|${l.level.name}`) !== l.key)) continue;
+        if (l.dead !== 'invalidated' || l.deadAt !== i || l.touchIndex == null || l.touchIndex >= i) continue;
+        if (l.trades > 0 || !l.level || l.vm || l.vs || l.fvg || l.fail || failLegs.has(`${l.key}|fail`)) continue;
+        const m = makeFailureLeg(l, bars, i);
+        failLegs.set(m.key, m);
+        allLevelLegs.push(m);
+      }
+    }
     // ── "location within location" (`gammaInsideFib` …): such a level counts only inside a live Fib zone of its
     // direction (premium for a short, discount for a long), and aims at that zone's leg end, his draw on liquidity ──
     const fibHosts = [cfg.range !== 'swing' ? weekLeg : null, cfg.range !== 'week' ? swingLeg : null];
@@ -2554,7 +2858,8 @@ function runArStrategyOne(
     // Fib zone, the nearest
     if (!keepActive && levelLegs.length && !(active && !active.dead && active.touchIndex != null)) {
       const near = (l: Leg) => Math.abs(b.close - l.zoneNear);
-      const byNear = levelLegs.filter((l) => !l.dead).sort((x, y) => near(x) - near(y));
+      // a level-failure zone yields to any other location price has reached (it is an extra, not a replacement)
+      const byNear = levelLegs.filter((l) => !l.dead).sort((x, y) => (x.fail ? 1 : 0) - (y.fail ? 1 : 0) || near(x) - near(y));
       const hit = byNear.find((l) => l.touchIndex != null);
       if (hit) active = hit;
       else if ((!active || active.dead) && byNear[0]) active = byNear[0];
@@ -2562,7 +2867,7 @@ function runArStrategyOne(
     // `gamma: 'levels'`, "the place to trade is the one price is in now": a location price reached and has since left,
     // while this candle trades in another live zone that price has reached, gives way to that one (26 Nov: the HVL
     // short stayed the location for an hour after price had dropped into the Fib zone and the put wall)
-    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || vmOn || vsOn || cfg.ibLevels || fvgOn) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
+    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || vmOn || vsOn || wkOn || cfg.ibLevels || fvgOn) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
       const others = [...(cfg.fibZones ? [weekLeg, swingLeg] : []), ...levelLegs].filter(
         (l): l is Leg => l != null && l !== active && !l.dead && l.touchIndex != null && inZone(l, b),
       );
@@ -2688,11 +2993,17 @@ function runArStrategyOne(
         const buffer = (a14[i] ?? Math.abs(ext.high - ext.low)) * cfg.stopBuffer;
         // continuation: the stop goes past the stack candle, the entry is the retest's close or the stack's edge
         const cont = read.cont;
-        const stop = cont ? (long ? cont.ext - buffer : cont.ext + buffer) : long ? ext.low - buffer : ext.high + buffer;
+        // `fvgTrade: 'k41n'`: limit at the absorption candle's POC row edge, stop past that candle, 2R (see the setting)
+        const k41n = !cont && leg.fvg != null && fvgTradeOf(cfg) === 'k41n' && flow != null && fps?.[flow.absorbIndex] != null;
+        const absBar = k41n ? bars[flow!.absorbIndex]! : null;
+        const stop = cont ? (long ? cont.ext - buffer : cont.ext + buffer) : absBar ? (long ? absBar.low - buffer : absBar.high + buffer) : long ? ext.low - buffer : ext.high + buffer;
         const lvn = !cont && cfg.entry === 'lvn' ? lvnPrice(b, fps?.[i], side) : null;
         // `range2Entry: 'level'`: a limit at the low candle's high (a short: its low), the level the shift closed past
         const lowCandle = !cont && cfg.flowRule === 'range2' && cfg.range2Entry === 'level' && flow ? bars[flow.absorbIndex] : null;
-        const rule: ArTrade['entryRule'] = cont
+        const absFp = k41n ? fps![flow!.absorbIndex]! : null;
+        const rule: ArTrade['entryRule'] = k41n
+          ? 'poc'
+          : cont
           ? cfg.contEntry === 'stack'
             ? 'stack'
             : 'close'
@@ -2704,7 +3015,7 @@ function runArStrategyOne(
               ? 'lvn'
               : 'mid';
         const entryPx =
-          rule === 'close' ? b.close : rule === 'stack' ? cont!.edge : rule === 'level' ? (long ? lowCandle!.high : lowCandle!.low) : (lvn ?? (b.high + b.low) / 2);
+          rule === 'poc' ? (long ? pocPrice(absFp!) + absFp!.step / 2 : pocPrice(absFp!) - absFp!.step / 2) : rule === 'close' ? b.close : rule === 'stack' ? cont!.edge : rule === 'level' ? (long ? lowCandle!.high : lowCandle!.low) : (lvn ?? (b.high + b.low) / 2);
         // gamma: the regime at this close, and the target (levels only from a fresh snapshot)
         const snap = snapFor(i);
         const g = readOf(snap, b.close);
@@ -2714,9 +3025,18 @@ function runArStrategyOne(
         if (leg.noun === 'ib level') {
           // an IB zone: its target was set with it (the middle for a failed auction, the far edge for a continuation)
           target = leg.target;
+        } else if (k41n) {
+          // his FVG target: 1:2 (k41n 15:40)
+          target = long ? entryPx + FVG_K41N_R * (entryPx - stop) : entryPx - FVG_K41N_R * (stop - entryPx);
+          leg.targetName = `${FVG_K41N_R}R (k41n)`;
         } else if (leg.fvg) {
           // a thin FVG: the move's extreme since the gap past the entry (OURS), else as a previous-session level
           const t = fvgTarget(leg, dir, entryPx, i);
+          target = t ? t.price : NaN;
+          leg.targetName = t?.name;
+        } else if (leg.wk && leg.level) {
+          // a weekly level: the next weekly level past the entry, else as a previous-session level (OURS)
+          const t = weeklyTarget(dir, entryPx, i, leg.level.price);
           target = t ? t.price : NaN;
           leg.targetName = t?.name;
         } else if (leg.vs && leg.level) {
@@ -2778,7 +3098,7 @@ function runArStrategyOne(
         } else if (long ? target <= entryPx : target >= entryPx) {
           // a target the entry is already past (rr measures the distance either way): nothing left to aim at
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'path', reason: `target ${target.toFixed(2)} is ${long ? 'below' : 'above'} the entry ${entryPx.toFixed(2)}: no trade` });
-        } else if (rr < cfg.minRR) {
+        } else if (!k41n && rr < cfg.minRR) {
           const why = gamma?.level
             ? ` (target ${gamma.level} ${target.toFixed(2)}: ${gamma.regime} gamma)`
             : leg.noun === 'session level' && leg.targetName
@@ -2797,7 +3117,7 @@ function runArStrategyOne(
             if (vBias) open.valueBias = vBias;
           }
         } else {
-          if (cfg.targetR > 0) target = fixedTarget(dir, entryPx, stop, target);
+          if (cfg.targetR > 0 && !k41n) target = fixedTarget(dir, entryPx, stop, target);
           pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + cfg.entryWait, warnings: decision.warnings, rule, flow, gamma, touch, against: checks.environment.counter, ...(vBias ? { valueBias: vBias } : {}) };
         }
         // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
@@ -2833,6 +3153,67 @@ function runArStrategyOne(
     leg.dead = why;
     leg.deadAt = i;
     return false;
+  }
+
+  /**
+   * `fvgTrade: 'k41n'` (see the setting): candle j in the gap since the touch is absorption when its POC is in the wick
+   * past its body at the rejection end and on the absorbed side's quote (the bid for a long); the delta flips on j
+   * itself (from the candle before) or on the next candle, which then also closes our way without breaking j.
+   */
+  function k41nAbsorb(j: number, leg: Leg, side: FlowSide): { ok: boolean; why: string } | null {
+    const f = fps?.[j];
+    const c = bars[j]!;
+    if (!f || !f.levels.length) return null;
+    const long = side === 'long';
+    const g = leg.fvg!;
+    if (long ? c.low > g.top : c.high < g.bottom) return { ok: false, why: 'did not trade into the gap' };
+    const row = f.levels[f.poc]!;
+    const poc = pocPrice(f);
+    const body = long ? Math.min(c.open, c.close) : Math.max(c.open, c.close);
+    if (long ? !(poc < body) : !(poc > body)) return { ok: false, why: `POC ${poc.toFixed(2)} is not in the ${long ? 'lower' : 'upper'} wick` };
+    if (long ? !(row.bid > row.ask) : !(row.ask > row.bid)) return { ok: false, why: `POC ${poc.toFixed(2)} is on the ${long ? 'ask' : 'bid'}, not the ${long ? 'bid' : 'ask'} (${long ? 'buyers' : 'sellers'} were the aggressor)` };
+    return { ok: true, why: '' };
+  }
+  function k41nRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
+    const long = side === 'long';
+    const sign = (d: number) => `${d >= 0 ? '+' : '−'}${Math.abs(Math.round(d)).toLocaleString('en-US')}`;
+    const ours = (d: number) => (long ? d > 0 : d < 0);
+    const f = fps?.[i];
+    if (!f || !(f.total > 0)) {
+      leg.flowNoData = true;
+      return { flow: null, text: `in the gap; ${noFp} for this candle` };
+    }
+    leg.flowNoData = false;
+    const done = (j: number, how: string): { flow: TradeFlow; text: string } => {
+      const ticks = fps?.[j]?.source === 'ticks' && f.source === 'ticks';
+      return {
+        flow: {
+          source: ticks ? 'ticks' : 'estimated',
+          absorbIndex: j,
+          absorbPrice: long ? bars[j]!.low : bars[j]!.high,
+          volRatio: usualVolume(bars, j) > 0 ? bars[j]!.volume / usualVolume(bars, j) : 0,
+          flipShare: (long ? f.delta : -f.delta) / f.total,
+        },
+        text: `absorption at ${fmtTime(bars[j]!.time, shownTz)} (POC in the ${long ? 'lower' : 'upper'} wick, on the ${long ? 'bid' : 'ask'}), ${how} (${ticks ? 'recorded ticks' : 'estimated footprint'}) (k41n)`,
+      };
+    };
+    // the absorption candle flipped the delta itself (19:44–20:07)
+    const a = k41nAbsorb(i, leg, side);
+    const prev = i - 1 >= 0 ? fps?.[i - 1] : null;
+    if (a?.ok && ours(f.delta) && prev && !ours(prev.delta) && prev.delta !== 0) return done(i, `delta ${sign(prev.delta)} → ${sign(f.delta)} on it`);
+    // the next candle flips it and closes our way, without breaking the absorption candle (13:30–13:55, 15:16)
+    const j = i - 1;
+    const pa = j >= (leg.touchIndex ?? i) ? k41nAbsorb(j, leg, side) : null;
+    if (pa?.ok && prev) {
+      const at = fmtTime(bars[j]!.time, shownTz);
+      const b = bars[i]!;
+      if (ours(prev.delta)) return { flow: null, text: `absorption at ${at}, but its delta ${sign(prev.delta)} is already on our side and did not flip from the candle before (k41n)` };
+      if (!ours(f.delta)) return { flow: null, text: `absorption at ${at} (delta ${sign(prev.delta)}); waiting for the flip: this candle's delta ${sign(f.delta)} (k41n)` };
+      if (long ? !(b.close > b.open) : !(b.close < b.open)) return { flow: null, text: `absorption at ${at}; delta flipped but this candle closed ${long ? 'red' : 'green'} (k41n)` };
+      if (long ? b.low < bars[j]!.low : b.high > bars[j]!.high) return { flow: null, text: `absorption at ${at}; this candle broke past it, the setup is invalid (k41n 15:16)` };
+      return done(j, `delta ${sign(prev.delta)} → ${sign(f.delta)} on the next candle`);
+    }
+    return { flow: null, text: `in the gap; waiting for absorption (POC in the ${long ? 'lower' : 'upper'} wick on the ${long ? 'bid' : 'ask'}): this candle ${a ? (a.ok ? 'is absorption, no delta flip yet' : a.why) : `has ${noFp}`} (k41n)` };
   }
 
   /**
@@ -3228,6 +3609,22 @@ function runArStrategyOne(
       t.stopNow = p;
       t.stopMoves.push({ index: i, price: p, why });
     };
+    // `fvgTrade: 'k41n'`: buyers absorbed in the gap after a long's fill (POC above the body, on the ask; mirrored for a
+    // short) moves the stop to breakeven ("we might need to move our stop to break even", k41n 16:05–16:54)
+    if (t.entryRule === 'poc' && t.fvg && t.breakevenAt == null && i > t.entryIndex) {
+      const f = fps?.[i];
+      if (f && f.levels.length && b.low <= t.fvg.top && b.high >= t.fvg.bottom) {
+        const row = f.levels[f.poc]!;
+        const poc = pocPrice(f);
+        const against = long ? poc > Math.max(b.open, b.close) && row.ask > row.bid : poc < Math.min(b.open, b.close) && row.bid > row.ask;
+        if (against && placeable(t.entry)) {
+          t.breakevenAt = i;
+          if (tighter(t.entry)) move(t.entry, 'breakeven');
+        }
+      }
+    }
+    // his FVG trade is otherwise held to the 1:2 ("then we just hold our trade", k41n 18:22): no other breakeven, no trail
+    if (t.entryRule === 'poc') return;
     if (cfg.breakeven > 0 && t.breakevenAt == null) {
       // positive gamma (fresh snapshot): he takes profit quicker and trails sooner, so breakeven comes at a shorter distance
       const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? cfg.gammaBreakeven : 1;
@@ -3325,6 +3722,7 @@ function runArStrategyOne(
       location: locName(leg),
       source: sourceOf(leg),
       ...(leg.fibHost ? { insideFib: fibZoneText(leg.fibHost) } : {}),
+      ...(leg.fvg ? { fvg: { c1: leg.fvg.c1, bullish: leg.fvg.bullish, top: leg.fvg.top, bottom: leg.fvg.bottom, ce: leg.fvg.ce, pocket: { ...leg.fvg.pocket } } } : {}),
     };
     trades.push(t);
     tradeLegs.set(t.id, leg);
@@ -3341,6 +3739,7 @@ function runArStrategyOne(
    * and does candle i flip the delta? `flow` is set only when both hold; `text` is the checklist line either way.
    */
   function flowRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
+    if (leg.fvg && fvgTradeOf(cfg) === 'k41n') return k41nRead(i, leg, side);
     if (cfg.flowRule === 'tree') return treeRead(i, leg, side);
     if (cfg.flowRule === 'range') return rangeRead(i, leg, side);
     if (cfg.flowRule === 'range2') return range2Read(i, leg, side);
@@ -3556,7 +3955,7 @@ function gammaEnvCheck(
   range: { high: number; low: number } | null = null,
 ): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
-  const t = `${leg.vs ? nounOf(leg) : leg.noun} ${idea}`;
+  const t = `${leg.vs || leg.wk ? nounOf(leg) : leg.noun} ${idea}`;
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
   if (dir == null) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
@@ -3747,7 +4146,7 @@ const MIN_LEVEL_SESSION_SECS = 3 * 3600;
 
 /** A previous-session level (`sessionLevels`): PDH, PDL, pVAH, pPOC or pVAL. */
 export interface SessionLevel {
-  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}`;
+  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}` | 'wVAH' | 'wPOC' | 'wVAL';
   price: number;
   /** Where a value-area level came from when `sessionProfile` is 'ticks': the ticks, or the candles (not covered). */
   src?: 'ticks' | 'fallback';
@@ -3856,6 +4255,39 @@ function makeIbLeg(name: string, price: number, dir: 'up' | 'down', near: number
 }
 
 /** A zone around a previous-session level: `band` either side, reached from above (a long idea) or from below. */
+/**
+ * `levelFailure`: the other side of a level zone price touched and then closed through. Same band, opposite direction,
+ * already touched (from the candle after the touch: the defence is the candles that followed), its extreme the
+ * defenders' failure (the highest high since for a short, the lowest low for a long). Stepped from the closing candle on.
+ */
+export function makeFailureLeg(l: Leg, bars: Bar[], i: number): Leg {
+  const dir = l.dir === 'up' ? 'down' : 'up';
+  const lo = Math.min(l.zoneNear, l.zoneFar);
+  const hi = Math.max(l.zoneNear, l.zoneFar);
+  const touch = l.touchIndex! + 1;
+  let ex = touch;
+  for (let k = touch; k <= i; k++) if (dir === 'down' ? bars[k]!.high > bars[ex]!.high : bars[k]!.low < bars[ex]!.low) ex = k;
+  return {
+    ...l,
+    key: `${l.key}|fail`,
+    dir,
+    zoneNear: dir === 'down' ? lo : hi,
+    zoneFar: dir === 'down' ? hi : lo,
+    farName: `${l.level!.name}'s band`,
+    fail: true,
+    trades: 0,
+    seen: i,
+    target: NaN,
+    targetName: undefined,
+    touchIndex: touch,
+    extremeIndex: ex,
+    flowNoData: false,
+    fibHost: undefined,
+    dead: null,
+    deadAt: null,
+  };
+}
+
 function makeSessionLeg(l: SessionLevel, dir: 'up' | 'down', band: number, i: number): Leg {
   const kind: LevelKind = l.src === 'ticks' ? 'session ticks' : l.src === 'fallback' ? 'session fallback' : 'session';
   const at: Pivot = { index: i, price: l.price, kind: dir === 'up' ? 'H' : 'L', confirmedAt: i };
@@ -4010,6 +4442,79 @@ export function valueMigrationAt(
   return { week, weeks, session, bias: migrationBias(week, session), composite: c ? { ...c, sessions: recent.length } : null };
 }
 
+/** `weeklyLevels`: the week whose value area gives wVAH / wPOC / wVAL, as seen at a session's start. */
+export interface WeeklyLevels {
+  levels: SessionLevel[];
+  /** True: the developing week (this week's finished sessions); false: a finished week. */
+  developing: boolean;
+  sessions: number;
+  /** First candle of the week's first session and last candle of its last (finished) session. */
+  from: number;
+  to: number;
+  /** "developing week of 12-15, 3 sessions" for the level's name. */
+  label: string;
+}
+
+/**
+ * `weeklyLevels` as seen at the start of the session starting at `ss`: the full sessions (at least
+ * `MIN_LEVEL_SESSION_SECS` long) that finished before it, grouped by Monday-based week on `tz`'s calendar, as
+ * `valueMigrationAt` groups them. 'developing': this week's finished sessions (any number, his developing profile at
+ * the open), else (the week's first session) the last finished week; 'last': the last finished week. A finished week
+ * needs `VM_WEEK_SESSIONS` full sessions (OURS); the newest such week is used. 70 % value area with `rows` rows, from
+ * the 1-minute candles when they cover the range (`profileOver`). Only finished candles: no look-ahead.
+ */
+export function weeklyLevelsAt(
+  bars: Bar[],
+  fine: Bar[] | null,
+  secs: number,
+  tz: string,
+  starts: number[],
+  ss: number,
+  rows: number,
+  mode: Exclude<WeeklyMode, 'off'>,
+): WeeklyLevels | null {
+  const full: [number, number][] = [];
+  for (let k = 0; k < starts.length; k++) {
+    const a = starts[k]!;
+    const z = (k + 1 < starts.length ? starts[k + 1]! : ss) - 1;
+    if (z >= a && bars[z]!.time + secs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) full.push([a, z]);
+  }
+  if (!full.length) return null;
+  const thisWeek = weekOf(bars[ss]!.time, tz);
+  const byWeek = new Map<number, [number, number][]>();
+  for (const s of full) {
+    const w = weekOf(bars[s[0]]!.time, tz);
+    byWeek.set(w, [...(byWeek.get(w) ?? []), s]);
+  }
+  let pick: [number, [number, number][]] | null = null;
+  if (mode === 'developing' && byWeek.get(thisWeek)?.length) pick = [thisWeek, byWeek.get(thisWeek)!];
+  if (!pick) {
+    const done = [...byWeek.entries()].filter(([w, list]) => w < thisWeek && list.length >= VM_WEEK_SESSIONS).sort((x, y) => x[0] - y[0]);
+    if (done.length) pick = done[done.length - 1]!;
+  }
+  if (!pick) return null;
+  const [w, list] = pick;
+  const from = list[0]![0];
+  const to = list[list.length - 1]![1];
+  const p = profileOver(bars, fine, secs, from, to, rows, VALUE_AREA);
+  if (!p) return null;
+  const developing = w === thisWeek;
+  const monday = new Date((w * 7 - 3) * 86400000).toISOString().slice(5, 10);
+  const levels: SessionLevel[] = [
+    { name: 'wVAH', price: p.vah },
+    { name: 'wPOC', price: p.pocPrice },
+    { name: 'wVAL', price: p.val },
+  ];
+  return {
+    levels: levels.filter((l) => Number.isFinite(l.price)),
+    developing,
+    sessions: list.length,
+    from,
+    to,
+    label: `${developing ? 'developing ' : ''}week of ${monday}, ${list.length} session${list.length === 1 ? '' : 's'}`,
+  };
+}
+
 /** `valueStack`: sessions whose value-area highs must cluster: his "over the past three sessions". */
 export const VS_SESSIONS = 3;
 /**
@@ -4158,6 +4663,11 @@ export function fvgMode(cfg: Partial<ArStrategyCfg>): FvgMode {
   return cfg.fvg === 'first' || cfg.fvg === 'all' ? cfg.fvg : 'off';
 }
 
+/** `fvgTrade`, read safely: only the exact 'k41n' switches his FVG entry model on. */
+export function fvgTradeOf(cfg: Partial<ArStrategyCfg>): FvgTrade {
+  return cfg.fvgTrade === 'k41n' ? 'k41n' : 'strategy';
+}
+
 /** A three-candle gap completed by candle `i` (c3): bullish when c1's high is below c3's low, bearish the other way. */
 export interface FvgGap {
   /** Index of c1; c2 = c1 + 1 is the displacement candle, c3 = c1 + 2. */
@@ -4177,6 +4687,12 @@ export interface ThinFvg extends FvgGap {
   pocket: { lo: number; hi: number };
   /** The thinnest row of every pocket in the gap, low to high. */
   lvns: number[];
+  /** The chosen pocket's rows: `key` = round(row price / `step`), `vol` = the displacement candle's volume there. */
+  rows: { key: number; vol: number }[];
+  /** Footprint row height. */
+  step: number;
+  /** A row is thin at or under this: `FVG_POCKET` × the displacement candle's busiest row. */
+  cut: number;
 }
 
 /** "a three candle pattern, the gap between candle one and candle three" (`34MhSJsRF_M` 1:08), on finished candles. */
@@ -4219,7 +4735,7 @@ export function thinFvg(gap: FvgGap, fp: FootprintCandle | null | undefined): Th
   if (!(max > 0)) return null;
   const ce = (gap.top + gap.bottom) / 2;
   const mid = (k: number) => p0 + k * fp.step + fp.step / 2;
-  const pockets: { lo: number; hi: number; lvn: number }[] = [];
+  const pockets: { lo: number; hi: number; lvn: number; rows: { key: number; vol: number }[] }[] = [];
   let from = -1;
   for (let k = 1; k <= n - 1; k++) {
     const thin = k < n - 1 && v[k]! <= max * FVG_POCKET && mid(k) > gap.bottom && mid(k) < gap.top;
@@ -4227,14 +4743,15 @@ export function thinFvg(gap: FvgGap, fp: FootprintCandle | null | undefined): Th
     if (!thin && from >= 0) {
       let best = from;
       for (let j = from; j < k; j++) if (v[j]! < v[best]! || (v[j] === v[best] && Math.abs(mid(j) - ce) < Math.abs(mid(best) - ce))) best = j;
-      pockets.push({ lo: Math.max(gap.bottom, p0 + from * fp.step), hi: Math.min(gap.top, p0 + k * fp.step), lvn: mid(best) });
+      const rows = Array.from({ length: k - from }, (_, x) => ({ key: Math.round((p0 + (from + x) * fp.step) / fp.step), vol: v[from + x]! }));
+      pockets.push({ lo: Math.max(gap.bottom, p0 + from * fp.step), hi: Math.min(gap.top, p0 + k * fp.step), lvn: mid(best), rows });
       from = -1;
     }
   }
   if (!pockets.length) return null;
   const dist = (p: { lo: number; hi: number }) => (ce < p.lo ? p.lo - ce : ce > p.hi ? ce - p.hi : 0);
   const pocket = pockets.reduce((x, y) => (dist(y) < dist(x) ? y : x));
-  return { ...gap, ce, lvn: pocket.lvn, pocket: { lo: pocket.lo, hi: pocket.hi }, lvns: pockets.map((p) => p.lvn) };
+  return { ...gap, ce, lvn: pocket.lvn, pocket: { lo: pocket.lo, hi: pocket.hi }, lvns: pockets.map((p) => p.lvn), rows: pocket.rows, step: fp.step, cut: max * FVG_POCKET };
 }
 
 /** The `fvg` zone: from the air pocket's near edge (touched when price comes back into it) to the gap's far edge (a close past it cancels). */
@@ -4340,8 +4857,8 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
   if (leg.touchIndex == null)
     return { state: 'wait', text: `${nounOf(leg)} ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - (leg.vs || leg.fvg ? leg.zoneNear : lv.price)).toFixed(2)} away (${leg.vs ? 'box' : leg.fvg ? 'thin part to the gap’s far edge' : 'band'} ${bandText})` };
   const insideFail =
-    leg.insideValue && (leg.fvg ? cfg.fvgRequireOutside === true : leg.vs ? cfg.valueStackRequireOutside : leg.vm ? cfg.valueMigrationRequireOutside : leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
-      ? leg.vm || leg.vs
+    leg.insideValue && (leg.fvg ? cfg.fvgRequireOutside === true : leg.wk ? cfg.weeklyRequireOutside === true : leg.vs ? cfg.valueStackRequireOutside : leg.vm ? cfg.valueMigrationRequireOutside : leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
+      ? leg.vm || leg.vs || leg.wk
         ? 'zone overlaps the 30-day composite’s value area: where most of the business was done'
         : 'zone overlaps the previous session’s value area: a busy price'
       : null;

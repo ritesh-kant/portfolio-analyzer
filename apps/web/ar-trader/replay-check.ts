@@ -73,7 +73,7 @@ export function checkSession(
     cmp('entry', t.entry, r.entry);
     cmp('stop', t.stop, r.stop);
     cmp('target', t.target, r.target);
-    cmp('exitTime', t.exitTime, r.exitIndex == null ? null : bars[r.exitIndex]!.time);
+    cmp('exitTime', t.exitTime, r.exitIndex == null ? null : (r.exitAt ?? bars[r.exitIndex]!.time));
     cmp('exit', t.exit, r.exit);
     cmp('outcome', t.outcome, r.outcome, false);
     cmp('stopMoves', JSON.stringify(t.stopMoves.map((m) => [m.time, +m.price.toFixed(6), m.why])), JSON.stringify(r.stopMoves.map((m) => [bars[m.index]!.time, +m.price.toFixed(6), m.why])), false);

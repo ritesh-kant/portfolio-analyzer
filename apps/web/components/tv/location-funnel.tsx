@@ -60,7 +60,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Lost', title: 'Taken trades that lost money (or broke even) after costs.' },
 ];
 
-const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap' };
+const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */
@@ -244,7 +244,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                         <LocationTag source={l.source} />
                         <CounterTag against={l.against} />
                         <ValueBiasTag bias={l.valueBias} />
-                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level|value migration|stacked value)\s*/, '')}</span>
+                        <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level|value migration|stacked value|weekly level)\s*/, '')}</span>
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">
