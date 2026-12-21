@@ -1880,9 +1880,9 @@ export function TvChart({
     // his "most active range" (default): the last week's high and low, the same range the AR Strategy uses
     const fibWeek = arFibCfg && arFibCfg.arRange !== 'swing' ? weekRanges(bars, arFibCfg.arRangeDays ?? 7).at(-1) : null;
     const fib = fibWeek
-      ? rangeFib(bars, weekPivots(bars, fibWeek, bars.length - 1), 'neutral', arFibCfg?.length || 30)
+      ? rangeFib(bars, weekPivots(bars, fibWeek, bars.length - 1), 'neutral', arFibCfg?.length || 30, undefined, true)
       : fibSwings && arFibCfg?.arRange === 'swing'
-        ? rangeFib(bars, fibSwings.pivots, prefer ?? 'neutral', arFibCfg?.length || 30, fibSession)
+        ? rangeFib(bars, fibSwings.pivots, prefer ?? 'neutral', arFibCfg?.length || 30, fibSession, true)
         : null;
     const labels = arStructCfg && structSwings ? structureLabels(structSwings.pivots) : [];
     // Dark Pool Decoder: its own swing size; "trend" keeps the legs in the 1-hour trend's direction (his rule)

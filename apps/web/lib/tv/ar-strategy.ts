@@ -46,7 +46,7 @@ import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
 import type { Bar, FootprintCandle } from './types';
 import { tickSessionProfile } from './tick-profile.ts';
-import { VALUE_AREA, type VolumeProfile, buildProfile, profileOver } from './volume-profile.ts';
+import { VALUE_AREA, type VolumeProfile, buildProfile, profileOver, valueAreaOf } from './volume-profile.ts';
 
 /**
  * The Auction Resolution strategy (phase 2 of research/specs/ar-model-chart-strategy-plan.md): his four steps
@@ -231,6 +231,19 @@ export interface ArStrategyCfg {
    */
   runnerTrail: 'follow' | 'candle' | 'poc15' | 'off';
   /**
+   * With `runner`: start the runner as soon as a candle reaches the target, whatever it closes at, instead of only when
+   * it closes beyond it. A candle that touches the target and closes back inside then no longer exits at the target:
+   * the stop is moved as `runnerLockR` says and the trade can be stopped out there on the next candle. OURS to test
+   * (2026-12-21, user's idea).
+   */
+  runnerOnTouch: boolean;
+  /**
+   * With `runner`: when the run starts, also raise the target by this many R (e.g. 0.5 turns a 2.2R target into 2.7R).
+   * The trade then exits at the new target or at the stop; the trail keeps working meanwhile. 0 = no new target (the
+   * trade runs until the stop or the flat time). OURS to test (2026-12-21, user's idea).
+   */
+  runnerExtendR: number;
+  /**
    * How to enter after confirmation: 'lvn' (default since 2026-11-30, his "entry candle pulls back into the
    * confirmation candle's low-volume node" [S+V 3:21–3:22]; the middle of the candle when its footprint has no usable
    * row), 'pullback' (before: the middle of the confirmation candle, ours), or the close.
@@ -248,6 +261,19 @@ export interface ArStrategyCfg {
    * the value area); false in settings saved before.
    */
   requireOutsideValue: boolean;
+  /**
+   * Fib zone: which volume profile decides "outside value", and how.
+   * - 'range' (his, default since 2026-12-21): a fixed-range profile from the range's first swing, "extended to the
+   *   right so that we can see all the volume from this existing range" (`4m4htKEe5jc` 5:30; drawn that way on every
+   *   chart he shows: `y11pylpC-5M` 9:52, `PkzTQ2_0vpw` 8:40, `WEHgjZhg5bI` 19:10), grown candle by candle up to the
+   *   candle before this one. His discount is the part of 0.705–0.886 below its value area low ("I'm using this area
+   *   for discount that is below value area", `PkzTQ2_0vpw` 9:20), premium the part above its value area high. With
+   *   `requireOutsideValue` the zone is reached where price is in the zone AND past value; a zone wholly inside value
+   *   fails when reached. Frozen at the touch.
+   * - 'leg' (before 2026-12-21; settings saved before `locVersion` 2 keep it): the profile of the leg's own candles,
+   *   and the whole zone must lie past value.
+   */
+  fibValue: 'range' | 'leg';
   /** Gamma levels: the level's zone must sit outside the previous session's value area. */
   gammaRequireOutside: boolean;
   /** Previous-session levels: the level's zone must sit outside the previous session's value area. */
@@ -389,8 +415,10 @@ export interface ArStrategyCfg {
   /**
    * Fib zones (week range / intraday swing, `range`) as locations of their own. false: a Fib zone is not traded by
    * itself; the legs are still followed, so the week range still sets the trend and each level's "only inside the Fib
-   * zone" (`gammaInsideFib` …) still reads them. Default false since 2026-12-19 (settings with `locVersion` 2); settings
-   * saved before that (no `locVersion`) keep true: see `migrateLocations`. Chart only (backtests).
+   * zone" (`gammaInsideFib` …) still reads them. Default true: his premium / discount zone is itself a location ("we
+   * touched into the 705. And now we can say the location is here. Let's look for confirmation", `y11pylpC-5M` 28:19;
+   * without the decoder "we're just going to be looking at this area. That's it", 30:17), and the levels inside it
+   * narrow it (his "location within location"). False 2026-12-19 → 12-21 (levels inside the zone only). Chart only.
    */
   fibZones: boolean;
   /**
@@ -435,6 +463,12 @@ export interface ArStrategyCfg {
    * Chart only (backtests); default false.
    */
   parallelZones: boolean;
+  /**
+   * With `parallelZones`: keep every location's trades, even when they overlap in time or enter the same candle as
+   * another location's (the same trade found by two locations then counts twice in the P&L). Off (default): one
+   * position at a time, the setup that loses is counted as "already in another trade". Chart only (2026-12-21).
+   */
+  allowOverlap: boolean;
   /**
    * Which footprints may confirm: 'ticks' (default, the base rule since 2026-11-30) only those built from recorded
    * ticks; 'estimates' also those estimated from 1-minute bars, whose delta mostly repeats the candle's colour (an
@@ -645,6 +679,22 @@ export interface ArStrategyCfg {
    */
   valueStack: boolean;
   /**
+   * `valueStack` tuning (all OURS except the 3: he gives no numbers, so these are the knobs for a test). The defaults
+   * are the video's rule, so a preset without these keys behaves as before.
+   * `valueStackSessions`: how many sessions' value-area highs must cluster (his 3).
+   */
+  valueStackSessions: number;
+  /** How many recent sessions to pick them from: the tightest `valueStackSessions` of the last N. 0 = just the last ones (his rule). */
+  valueStackLookback: number;
+  /** "Clustered" = the highs lie within this share of those sessions' average value-area height (0.25). */
+  valueStackSpread: number;
+  /** Widen a thinner box to at least this % of the price, around its middle (0 = his exact box). */
+  valueStackMinBand: number;
+  /** Also read the three sessions before the previous one when it closed through their box (his overnight breakout). */
+  valueStackPrior: boolean;
+  /** Also read clustered value-area LOWS, a short location below a floor (our mirror: he shows only the ceiling). */
+  valueStackShort: boolean;
+  /**
    * Thin fair value gaps as a location (2026-12-20; `34MhSJsRF_M` "You Are Trading the Wrong Fair Value Gaps"). His
    * words: a gap is "a three candle pattern, the gap between candle one and candle three" (1:08), but most are not
    * worth trading: a high-quality one is a fast displacement where "volume is very thin within this candle … parts of
@@ -668,8 +718,12 @@ export interface ArStrategyCfg {
    * completes (his indicator, `_tzR` 2:21; the range = the opening range `ibMinutes`, OURS for his Asia range), used only
    * when it is thin (his priority read strictly: OURS); 'all': every thin gap. A touch counts only while the thin part is
    * still thin, counting what traded there since the gap ("if price already traded heavily there … no mechanical basis
-   * for a rejection", 34Mh 9:34): else the gap is 'filled'. A later return is still watched (`raCTiS4RNno` 18:12), the
-   * gap re-arms like a level up to `legTrades` trades.
+   * for a rejection", 34Mh 9:34): else the gap is 'filled'. A later return is still watched (no first-touch rule in
+   * 34Mh; "price has been using it", `_tzR` 8:24; `raCTiS4RNno` 18:12 says the same of stacked-imbalance areas, not
+   * gaps), the gap re-arms like a level up to `legTrades` trades, and it lives on across sessions until it is cancelled, filled or
+   * used ("price has been using it" all month, `_tzR` 8:24; the k41n gap was made at 13:55 and traded the next session,
+   * 10:04; since 2026-12-21): a touch from the last session ends at the new session's start, as the week range's does.
+   * He gives no age limit, so there is none.
    * OURS: the target (he gives none) is the move's extreme since the gap formed, else a previous-session level's target;
    * a gap needs a tick footprint (no footprint = not judged, not a location; a later candle in the thin part without one
    * ends it, since its thinness can no longer be read); not
@@ -698,8 +752,11 @@ export interface ArStrategyCfg {
    * - stop "right below the candle that we are watching" (15:32), the usual `stopBuffer` below it;
    * - target 1:2 ("we are only going to target a one to two on all these examples", 15:40): 2R, `minRR` / `targetR`
    *   not used;
-   * - after the fill, a candle in the gap with buyer absorption (POC above its body, on the ask; mirrored for a short)
-   *   moves the stop to breakeven (16:05–16:54, 18:14).
+   * - after the fill, buyer absorption (POC above the candle's body, on the ask; mirrored for a short) in an opposing gap
+   *   overhead, "this fair value gap that was on the way down", moves the stop to breakeven (16:05–16:54, 18:14; frame
+   *   16:41: that candle is above his trade's gap). Which gaps: opposite-direction 3-candle gaps completed after the
+   *   trade's gap and before the fill, past the entry, not closed through (OURS: that window).
+   * - "we just hold our trade" (18:22): no other breakeven, no trail, no runner.
    * OURS: one footprint row for "one or two points"; `entryWait` for how long the order rests; the flip candle must be
    * the next one; no size for the flip's "big difference in change".
    */
@@ -883,12 +940,16 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   runner: false,
   runnerLockR: 0,
   runnerTrail: 'follow',
+  runnerOnTouch: false,
+  runnerExtendR: 0,
   entry: 'lvn',
   entryWait: 3,
   confirmWithin: 6,
   stopBuffer: 0.1,
   // his premium / discount is outside value AND in 0.705–0.886 (`y11pylpC-5M` 4:38–7:50): required since `locVersion` 2
   requireOutsideValue: true,
+  // his profile runs from the range's first swing to now, and his zone is the part of 0.705–0.886 past value (2026-12-21)
+  fibValue: 'range',
   gammaRequireOutside: false,
   sessionRequireOutside: false,
   valueMigrationRequireOutside: false,
@@ -908,6 +969,12 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   ibValueFlip: false,
   valueMigrationFlip: false,
   valueStack: false,
+  valueStackSessions: 3,
+  valueStackLookback: 0,
+  valueStackSpread: 0.25,
+  valueStackMinBand: 0,
+  valueStackPrior: true,
+  valueStackShort: false,
   fvg: 'off',
   fvgRequireOutside: false,
   fvgRequireStack: false,
@@ -949,7 +1016,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   valueStackFillRatio: 0,
   ibFillRatio: 0,
   weeklyFillRatio: 0,
-  fibZones: false,
+  // the Fib zone is a location by itself, and the frame for the levels inside it (y11pylpC-5M 28:19, 30:17)
+  fibZones: true,
   gammaInsideFib: true,
   sessionInsideFib: true,
   valueMigrationInsideFib: true,
@@ -959,6 +1027,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   locVersion: 2,
   gammaLocations: true,
   parallelZones: false,
+  allowOverlap: false,
   footprint: 'ticks',
   absorbAt: 'extreme',
   zone: 'fib',
@@ -1014,6 +1083,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
 export const LEGACY_LOCATIONS = {
   range: 'both',
   requireOutsideValue: false,
+  fibValue: 'leg',
   fibZones: true,
   gammaInsideFib: false,
   sessionInsideFib: false,
@@ -1341,6 +1411,17 @@ interface Leg {
   /** Gamma-level zones: the name of the level the target sits on. */
   targetName?: string;
   insideValue: boolean | null;
+  /**
+   * `fibValue: 'range'`: the range profile's value-area edge on the zone's side (its VAL for a discount zone, its VAH
+   * for a premium zone) as of the candle before the latest one, and the profile kept to grow it. Frozen at the touch.
+   */
+  valueEdge?: number;
+  rangeProfile?: RangeProfile;
+  /**
+   * `fibValue: 'range'` with `requireOutsideValue`: the price at which the zone counts as reached, the nearer of its
+   * 0.705 and the value edge (his discount is the part of the zone below value). Undefined: the 0.705.
+   */
+  touchEdge?: number;
   touchIndex: number | null;
   /**
    * A swing or week-range leg: the candle at whose close it became known (its swing confirmed). Candles before it are
@@ -1440,6 +1521,92 @@ function legValueArea(bars: Bar[], from: number, to: number, rows: number): { va
   if (valueAreas.size > 2000) valueAreas.clear();
   valueAreas.set(key, area);
   return area;
+}
+
+/**
+ * His fixed-range profile "extended to the right" (`fibValue: 'range'`): candles `a`…`b`, bucketed as `buildProfile`
+ * does (rows over the candles' own low–high), grown one candle at a time and rebuilt only when a candle trades past
+ * the rows' span. Only the row totals are kept.
+ */
+interface RangeProfile {
+  a: number;
+  b: number;
+  lo: number;
+  hi: number;
+  step: number;
+  vol: number[];
+}
+
+/** A range profile of candles a…b, grown from `prev` when it covers a…(b-1) within the same span. */
+export function growRangeProfile(bars: Bar[], a: number, b: number, rows: number, prev?: RangeProfile): RangeProfile | null {
+  const add = (p: RangeProfile, x: Bar) => {
+    if (x.volume <= 0) return;
+    const range = x.high - x.low;
+    const count = p.vol.length;
+    if (range <= 0 || count === 1) {
+      p.vol[Math.min(count - 1, Math.max(0, Math.floor((x.close - p.lo) / p.step)))]! += x.volume;
+      return;
+    }
+    const first = Math.max(0, Math.floor((x.low - p.lo) / p.step));
+    const last = Math.min(count - 1, Math.floor((x.high - p.lo) / p.step));
+    for (let r = first; r <= last; r++) {
+      const bottom = p.lo + r * p.step;
+      const overlap = Math.min(x.high, bottom + p.step) - Math.max(x.low, bottom);
+      if (overlap > 0) p.vol[r]! += x.volume * (overlap / range);
+    }
+  };
+  if (prev && prev.a === a && prev.b <= b) {
+    let ok = true;
+    for (let j = prev.b + 1; j <= b; j++) if (bars[j]!.low < prev.lo || bars[j]!.high > prev.hi) ok = false;
+    if (ok && prev.hi > prev.lo) {
+      for (let j = prev.b + 1; j <= b; j++) add(prev, bars[j]!);
+      prev.b = b;
+      return prev;
+    }
+  }
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let j = a; j <= b; j++) {
+    lo = Math.min(lo, bars[j]!.low);
+    hi = Math.max(hi, bars[j]!.high);
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  const count = hi > lo ? Math.max(1, Math.round(rows)) : 1;
+  const step = hi > lo ? (hi - lo) / count : Math.max(Math.abs(hi) * 0.001, 0.01);
+  const p: RangeProfile = { a, b, lo, hi, step, vol: new Array(count).fill(0) };
+  for (let j = a; j <= b; j++) add(p, bars[j]!);
+  return p;
+}
+
+/**
+ * `fibValue: 'range'`: bring a Fib leg's value edge up to the candle before `i` (the profile from the range's first
+ * swing to then, never less than the leg itself), and with it `insideValue` and, under `requireOutsideValue`, the
+ * price at which the zone counts as reached. A touched leg keeps what it had at the touch.
+ */
+export function rangeValueAt(leg: Leg, bars: Bar[], i: number, cfg: Pick<ArStrategyCfg, 'valueRows' | 'requireOutsideValue'>) {
+  if (leg.touchIndex != null || leg.dead) return;
+  const a = Math.min(leg.from.index, leg.to.index);
+  const b = Math.max(leg.from.index, leg.to.index, Math.min(i - 1, bars.length - 1));
+  const p = growRangeProfile(bars, a, b, cfg.valueRows, leg.rangeProfile);
+  if (!p) return;
+  leg.rangeProfile = p;
+  const { vaLo, vaHi } = valueAreaOf(p.vol);
+  const up = leg.dir === 'up';
+  const val = p.lo + vaLo * p.step;
+  const vah = p.lo + (vaHi + 1) * p.step;
+  const edge = up ? val : vah;
+  leg.valueEdge = edge;
+  // the part of the zone past value: below VAL for a discount (long) zone, above VAH for a premium (short) zone
+  const part = up ? edge > leg.zoneFar : edge < leg.zoneFar;
+  const whole = up ? edge >= leg.zoneNear : edge <= leg.zoneNear;
+  if (cfg.requireOutsideValue) {
+    leg.insideValue = !part;
+    leg.touchEdge = part && !whole ? edge : undefined;
+  } else {
+    // only a warning: any overlap with value warns, the zone is reached at its 0.705 as before
+    leg.insideValue = !whole;
+    leg.touchEdge = undefined;
+  }
 }
 
 /** The start of a `…ValueBias: 'block'` refusal's reason, which `refusalOf` reads back. */
@@ -1710,6 +1877,7 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   return mergeZoneRuns(
     bars,
     sources.map((p, k) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1 })),
+    { allowOverlap: c.allowOverlap === true },
   );
 }
 
@@ -1721,23 +1889,30 @@ const STATE_RANK: Record<CheckState, number> = { pass: 3, warn: 2, wait: 1, fail
  * the run holding the merged trade open there, else the run furthest along (confirmation, then location). A trade the
  * merge drops becomes a skip, as an entry refused while another trade was open.
  */
-export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[]): ArStrategyResult {
+export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[], opts: { allowOverlap?: boolean } = {}): ArStrategyResult {
   const all = runs.flatMap((r, run) => r.trades.map((t) => ({ t, run }))).sort((a, b) => a.t.entryIndex - b.t.entryIndex || a.run - b.run);
   const trades: ArTrade[] = [];
   const idOf = new Map<string, number>();
   const skips: ArSkip[] = [];
   const ends: ArSetupEnd[] = runs.flatMap((r) => r.ends ?? []);
   let busyUntil = -1;
+  /** The kept trade that is open when a later one is refused: named in the refusal. */
+  let holder: ArTrade | null = null;
   for (const { t, run } of all) {
     // `>=`: one run lets a trade enter on the very candle the last one exited (a re-entry at the same level, e.g.
     // TCS 9 Dec: out at 12:50, back in at 12:50), so the merge must too, or gamma 3 + previous-session 4 shows 6
-    if (t.entryIndex >= busyUntil) {
+    if (opts.allowOverlap || t.entryIndex >= busyUntil) {
       const id = trades.length + 1;
       idOf.set(`${run}:${t.id}`, id);
-      trades.push({ ...t, id });
-      busyUntil = t.exitIndex ?? Infinity;
+      holder = { ...t, id };
+      trades.push(holder);
+      busyUntil = Math.max(busyUntil, t.exitIndex ?? Infinity);
     } else {
-      ends.push({ index: t.confirmIndex, dir: t.dir, source: t.source ?? 'fib', where: t.location ?? '', flipped: true, why: 'busy' });
+      const same = holder != null && holder.entryIndex === t.entryIndex;
+      const note = holder
+        ? `${same ? 'The same trade (entered on the same candle)' : 'Another trade was open'}: taken as ${holder.location ?? 'another location'}${same ? '' : `, in since candle ${holder.entryIndex}`}.`
+        : undefined;
+      ends.push({ index: t.confirmIndex, dir: t.dir, source: t.source ?? 'fib', where: t.location ?? '', flipped: true, why: 'busy', ...(note ? { note } : {}) });
       skips.push({
         index: t.confirmIndex,
         price: bars[t.confirmIndex]?.close ?? t.entry,
@@ -1986,8 +2161,11 @@ function runArStrategyOne(
   let nextId = 1;
   /** Trades whose breakeven distance has been reached (applied once the entry is a placeable stop). */
   const beArmed = new Set<number>();
+  // `fvgTrade: 'k41n'`: each trade's opposing gaps overhead (`opposingGaps`), found once
+  const oppGapCache = new Map<number, FvgGap[]>();
   /** Trades that passed their target with a close beyond it (`runner`): no target any more, the stop trails. */
   const runners = new Set<number>();
+  const extended = new Set<number>();
 
   const lastDecidable = opts.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -2098,7 +2276,7 @@ function runArStrategyOne(
   /** `valueStack`: the read for the session starting at `ss`, from the finished sessions before it (memoised). */
   const stacks = new Map<number, ValueStack | null>();
   const valueStackOf = (ss: number): ValueStack | null => {
-    if (!stacks.has(ss)) stacks.set(ss, valueStackAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows));
+    if (!stacks.has(ss)) stacks.set(ss, valueStackAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows, stackOptsOf(cfg)));
     return stacks.get(ss)!;
   };
   /**
@@ -2288,9 +2466,10 @@ function runArStrategyOne(
         exit = long ? Math.min(stopPx, b.open) : Math.max(stopPx, b.open);
         if (onEntryBar) exit = stopPx;
         open.outcome = open.stopMoves.length ? open.stopMoves[open.stopMoves.length - 1]!.why : 'stop';
-      } else if (hitTarget && !onEntryBar && !runners.has(open.id)) {
-        if (cfg.runner && (long ? b.close > open.target : b.close < open.target)) {
-          // closed beyond the target: lock it in as the stop and let the trade run (manageStop trails from here)
+      } else if (hitTarget && !onEntryBar && (!runners.has(open.id) || extended.has(open.id))) {
+        // his FVG trade (`fvgTrade: 'k41n'`, entry 'poc') takes the 1:2 and is out: never a runner
+        if (cfg.runner && open.entryRule !== 'poc' && !runners.has(open.id) && (cfg.runnerOnTouch || (long ? b.close > open.target : b.close < open.target))) {
+          // closed beyond the target (or just reached it, `runnerOnTouch`): lock it in as the stop and let the trade run (manageStop trails from here)
           runners.add(open.id);
           // the stop goes to the target (its profit locked), or `runnerLockR` R from the entry when that is nearer
           const risk = Math.abs(open.entry - open.stop);
@@ -2299,6 +2478,11 @@ function runArStrategyOne(
           if (long ? to > open.stopNow : to < open.stopNow) {
             open.stopNow = to;
             open.stopMoves.push({ index: i, price: to, why: 'trail' });
+          }
+          // the stop above was set against the old target; only now does the target move up
+          if (cfg.runnerExtendR > 0) {
+            open.target += (long ? 1 : -1) * cfg.runnerExtendR * Math.abs(open.entry - open.stop);
+            extended.add(open.id);
           }
           if (flatNow) {
             exit = flatPx ?? b.close;
@@ -2381,10 +2565,12 @@ function runArStrategyOne(
         // previous-session level belongs to its own session (today has its own, rebuilt from today's snapshot and
         // yesterday's levels): it ends here, touched or not (2026-12-09: 25 Nov's POC, a level for 26 Nov, stayed
         // the location into 27 Nov and was traded there).
-        if (j === sessionStart && !l.dead && (l.level != null || (l.touchIndex != null && l.touchIndex < j))) {
+        // A thin FVG lives on across sessions ("price has been using it" all month, `_tzR` 8:24; his k41n gap was made
+        // at 13:55 and traded the next session, 10:04): like the week range, only a touch from the last session ends.
+        if (j === sessionStart && !l.dead && (l.fvg ? l.touchIndex != null && l.touchIndex < j : l.level != null || (l.touchIndex != null && l.touchIndex < j))) {
           const touched = l.touchIndex;
           let rearmed = false;
-          if (l.level != null) {
+          if (l.level != null && !l.fvg) {
             l.dead = 'expired';
             l.deadAt = j;
           } else rearmed = retire(l, 'expired', j);
@@ -2401,6 +2587,8 @@ function runArStrategyOne(
         }
         const wasDead = l.dead != null;
         const fvgUntouched = l.fvg != null && !wasDead && l.touchIndex == null;
+        // his range profile grows with every candle until the zone is reached (`fibValue: 'range'`)
+        if (cfg.fibValue === 'range' && (l.noun === 'swing' || l.noun === 'week range') && !l.level) rangeValueAt(l, bars, j, cfg);
         stepLeg(l, bars, j);
         if (l.fvg && !wasDead) {
           // "checking whether this area is actually inefficient or if price already traded heavily there" (34Mh 9:25):
@@ -2429,7 +2617,7 @@ function runArStrategyOne(
       if (l !== active && !l.dead && l.touchIndex != null && i - l.touchIndex > cfg.confirmWithin) retire(l, 'expired', i);
     };
     /** `fvg`: add candle j's volume on the gap's thin rows (a candle that traded there with no footprint is noted). */
-    function fvgAdd(l: Leg, j: number) {
+    const fvgAdd = (l: Leg, j: number) => {
       const g = l.fvg!;
       const b = bars[j]!;
       if (b.low > g.pocket.hi || b.high < g.pocket.lo) return;
@@ -2443,9 +2631,9 @@ function runArStrategyOne(
         const x = g.rows.findIndex((row) => row.key === Math.round(r.price / g.step));
         if (x >= 0) since[x]! += r.ask + r.bid;
       }
-    }
+    };
     /** `fvg`: why the thin part no longer counts at this touch (filled since the gap, or unmeasured), else null. */
-    function fvgFilled(l: Leg): string | null {
+    const fvgFilled = (l: Leg): string | null => {
       const g = l.fvg!;
       const where = `the thin part ${g.pocket.lo.toFixed(2)}–${g.pocket.hi.toFixed(2)} of ${locName(l)}`;
       if (l.fvgBlind != null)
@@ -2454,8 +2642,8 @@ function runArStrategyOne(
       if (g.rows.some((r, x) => r.vol + since[x]! <= g.cut)) return null;
       const traded = since.reduce((a, v) => a + v, 0);
       const busiest = g.cut / FVG_POCKET;
-      return `${where} has filled since the gap: ${Math.round(traded)} traded there (${(traded / busiest).toFixed(1)}× the gap candle's busiest row), "if price already traded heavily there, then there's really no mechanical basis for a rejection" (34Mh 9:34)`;
-    }
+      return `${where} has filled since the gap: every row of it now holds over ${Math.round(FVG_POCKET * 100)}% of the gap candle's busiest row (${Math.round(traded)} traded there since, ${(traded / busiest).toFixed(2)}× that row), "if price already traded heavily there, then there's really no mechanical basis for a rejection" (34Mh 9:34)`;
+    };
     let weekLeg: Leg | null = null;
     if (weeks) {
       const r = weeks[i];
@@ -2466,6 +2654,7 @@ function runArStrategyOne(
           const [from, to] = weekPivots(bars, r, i);
           weekLeg = makeLeg(bars, from, to, cfg.valueRows, cfg.zone, 'week range');
           weekLeg.knownAt = to.confirmedAt;
+          if (cfg.fibValue === 'range') rangeValueAt(weekLeg, bars, weekLeg.seen + 1, cfg);
           legs.set(key, weekLeg);
         }
       }
@@ -2514,6 +2703,7 @@ function runArStrategyOne(
           l = makeLeg(bars, pair[0], pair[1], cfg.valueRows, cfg.zone);
           // known from its end swing's confirmation (it may be picked up later, e.g. when the trend turns)
           l.knownAt = Math.max(pair[0].confirmedAt, pair[1].confirmedAt);
+          if (cfg.fibValue === 'range') rangeValueAt(l, bars, l.seen + 1, cfg);
           legs.set(key, l);
         }
         swingLeg = l;
@@ -2633,17 +2823,23 @@ function runArStrategyOne(
         }
       }
     }
-    // ── stacked value-area highs (`valueStack`): the box around three sessions' clustered highs, a long location ──
+    // ── stacked value-area highs (`valueStack`): the box around the sessions' clustered highs, a long location (and,
+    // with `valueStackShort`, the lows' box, a short one) ──
     const st = vsOn && sessionStart > 0 ? valueStackOf(sessionStart) : null;
-    if (st?.ceiling) {
-      const edge = st.ceiling;
-      const key = `v${sessionStart}|up`;
+    for (const dir of ['up', 'down'] as const) {
+      const edge = dir === 'up' ? st?.ceiling : st?.floor;
+      if (!edge) continue;
+      // `valueStackMinBand`: a thinner box is widened to this % of the price, around its middle (OURS)
+      const need = (cfg.valueStackMinBand ?? 0) / 100 * ((edge.lo + edge.hi) / 2);
+      const mid = (edge.lo + edge.hi) / 2;
+      const box: StackedEdge = edge.hi - edge.lo >= need ? edge : { ...edge, lo: mid - need / 2, hi: mid + need / 2 };
+      const key = `v${sessionStart}|${dir}`;
       let s = sLegs.get(key) ?? null;
       const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
       // price up at the ceiling or through it: a close at or above the box's bottom ("push above this level and …
-      // hold outside of it"; on 13 Aug he took it as price opened right at the level)
-      if ((!s || again) && b.close >= edge.lo) {
-        const made = makeStackLeg(edge, i);
+      // hold outside of it"; on 13 Aug he took it as price opened right at the level). The floor mirrors it.
+      if ((!s || again) && (dir === 'up' ? b.close >= box.lo : b.close <= box.hi)) {
+        const made = makeStackLeg(box, dir, i);
         if (cfg.valueStackRequireOutside) made.insideValue = insideComposite(made.zoneNear, made.zoneFar);
         made.trades = s?.trades ?? 0;
         s = made;
@@ -2651,7 +2847,7 @@ function runArStrategyOne(
       }
       if (s && !s.dead) {
         // provisional target from the box (the decision re-measures it from the entry)
-        const t = stackTarget('long', s.zoneNear, i);
+        const t = stackTarget(dir === 'up' ? 'long' : 'short', s.zoneNear, i);
         [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
         sessLegs.push(s);
       }
@@ -2705,7 +2901,7 @@ function runArStrategyOne(
         }
       }
       for (const l of fvgLegMap.values()) {
-        if (l.dead || l.from.index < sessionStart) continue;
+        if (l.dead) continue;
         // provisional target from the LVN (the decision re-measures it from the entry)
         const t = fvgTarget(l, l.dir === 'up' ? 'long' : 'short', l.zoneNear, i);
         [l.target, l.targetName] = t ? [t.price, t.name] : [NaN, undefined];
@@ -2790,7 +2986,9 @@ function runArStrategyOne(
         if (!h || h.dead === 'invalidated' || h.dead === 'extended' || h.dir !== l.dir) continue;
         if (h.knownAt != null && h.knownAt > i) continue;
         if (cfg.requireOutsideValue && h.insideValue) continue;
-        if (p >= Math.min(h.zoneNear, h.zoneFar) && p <= Math.max(h.zoneNear, h.zoneFar)) return h;
+        // the part of the zone past value (`touchEdge`), else the whole zone
+        const hn = h.touchEdge ?? h.zoneNear;
+        if (p >= Math.min(hn, h.zoneFar) && p <= Math.max(hn, h.zoneFar)) return h;
       }
       return null;
     };
@@ -2938,7 +3136,7 @@ function runArStrategyOne(
     if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
     if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
     if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close, cfg.valueMigrationFlip === true ? readAt(i, true) : null);
-    if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close);
+    if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close, stackOptsOf(cfg));
     if (open) {
       checks.confirmation = { state: 'pass', text: `in a ${open.dir} from ${open.entry.toFixed(2)}` };
     } else if (pending) {
@@ -3169,8 +3367,11 @@ function runArStrategyOne(
     if (long ? c.low > g.top : c.high < g.bottom) return { ok: false, why: 'did not trade into the gap' };
     const row = f.levels[f.poc]!;
     const poc = pocPrice(f);
+    // "the POC to be in the wick below the close of the candle" (10:50; "above or below the body", 6:07): the whole POC
+    // row [price, price + step] below the body for a long (above it for a short), not one that straddles the body's edge
     const body = long ? Math.min(c.open, c.close) : Math.max(c.open, c.close);
-    if (long ? !(poc < body) : !(poc > body)) return { ok: false, why: `POC ${poc.toFixed(2)} is not in the ${long ? 'lower' : 'upper'} wick` };
+    if (long ? !(row.price + f.step <= body) : !(row.price >= body))
+      return { ok: false, why: `POC row ${row.price.toFixed(2)}–${(row.price + f.step).toFixed(2)} is not wholly in the ${long ? 'lower' : 'upper'} wick (body ${long ? 'from' : 'to'} ${body.toFixed(2)})` };
     if (long ? !(row.bid > row.ask) : !(row.ask > row.bid)) return { ok: false, why: `POC ${poc.toFixed(2)} is on the ${long ? 'ask' : 'bid'}, not the ${long ? 'bid' : 'ask'} (${long ? 'buyers' : 'sellers'} were the aggressor)` };
     return { ok: true, why: '' };
   }
@@ -3597,6 +3798,29 @@ function runArStrategyOne(
   }
 
   /**
+   * `fvgTrade: 'k41n'`: the gaps "on the way down" into a long's gap (mirrored for a short): opposite-direction
+   * 3-candle gaps (candlestick only: he does not read their footprint) completed after the trade's gap and before the
+   * fill, lying past the entry (overhead for a long). OURS: that window; he only points at the one on his chart.
+   */
+  function opposingGaps(t: ArTrade): FvgGap[] {
+    let out = oppGapCache.get(t.id);
+    if (out) return out;
+    const long = t.dir === 'long';
+    out = [];
+    for (let k = t.fvg!.c1 + 3; k < t.entryIndex; k++) {
+      const g = fvgGapAt(bars, k);
+      if (g && g.bullish !== long && (long ? g.bottom > t.entry : g.top < t.entry)) out.push(g);
+    }
+    oppGapCache.set(t.id, out);
+    return out;
+  }
+  /** A close through the gap's far side before candle i: it was inversed ("inverses this FVG", k41n 12:02), no longer a gap. */
+  function inversedBefore(g: FvgGap, i: number): boolean {
+    for (let k = g.c1 + 3; k < i; k++) if (g.bullish ? bars[k]!.close < g.bottom : bars[k]!.close > g.top) return true;
+    return false;
+  }
+
+  /**
    * After candle i closed with trade t still open: breakeven, then the trail. Each move applies from candle i + 1 on
    * (the caller tests candle i against the stop that stood before it). Only tightens, and never past i's close.
    */
@@ -3609,14 +3833,20 @@ function runArStrategyOne(
       t.stopNow = p;
       t.stopMoves.push({ index: i, price: p, why });
     };
-    // `fvgTrade: 'k41n'`: buyers absorbed in the gap after a long's fill (POC above the body, on the ask; mirrored for a
-    // short) moves the stop to breakeven ("we might need to move our stop to break even", k41n 16:05–16:54)
+    // `fvgTrade: 'k41n'`: after a long's fill, buyers absorbed (POC above the body, on the ask; mirrored for a short) in
+    // an opposing gap overhead, "this fair value gap that was on the way down" (k41n 16:05–16:54, frame 16:41: the
+    // candle at ~20,905 is above his trade's gap, whose top is ~20,878), moves the stop to breakeven. POC there on the
+    // bid = "the wrong side … we do not care" (15:56).
     if (t.entryRule === 'poc' && t.fvg && t.breakevenAt == null && i > t.entryIndex) {
       const f = fps?.[i];
-      if (f && f.levels.length && b.low <= t.fvg.top && b.high >= t.fvg.bottom) {
-        const row = f.levels[f.poc]!;
-        const poc = pocPrice(f);
-        const against = long ? poc > Math.max(b.open, b.close) && row.ask > row.bid : poc < Math.min(b.open, b.close) && row.bid > row.ask;
+      const gaps = f && f.levels.length ? opposingGaps(t) : [];
+      const inGap = gaps.find((g) => b.low <= g.top && b.high >= g.bottom && !inversedBefore(g, i));
+      if (inGap) {
+        // the whole POC row above the body, on the ask, for a long (below it, on the bid, for a short)
+        const row = f!.levels[f!.poc]!;
+        const against = long
+          ? row.price >= Math.max(b.open, b.close) && row.ask > row.bid
+          : row.price + f!.step <= Math.min(b.open, b.close) && row.bid > row.ask;
         if (against && placeable(t.entry)) {
           t.breakevenAt = i;
           if (tighter(t.entry)) move(t.entry, 'breakeven');
@@ -3794,7 +4024,9 @@ function stepLeg(leg: Leg, bars: Bar[], i: number) {
       leg.deadAt = i;
       return;
     }
-    if ((leg.knownAt == null || i >= leg.knownAt) && (up ? b.low <= leg.zoneNear : b.high >= leg.zoneNear)) {
+    // reached where price is in the zone AND past value (`touchEdge`, `fibValue: 'range'`), else at its 0.705
+    const near = leg.touchEdge ?? leg.zoneNear;
+    if ((leg.knownAt == null || i >= leg.knownAt) && (up ? b.low <= near : b.high >= near)) {
       leg.touchIndex = i;
       leg.extremeIndex = i;
     }
@@ -3945,7 +4177,8 @@ function structureCheck(
  * the other way: on 18 May he shorted under the HVL three times with "higher time frame in general still bullish",
  * and on 28 Apr bought the put wall after a 470-point drop. (For Fib zones the trend still decides.)
  */
-function gammaEnvCheck(
+/** The environment step for a level zone (gamma, session, IB, value, weekly, FVG). Exported for its tests. */
+export function gammaEnvCheck(
   leg: Leg,
   dir: Bias | null,
   read: string,
@@ -3968,6 +4201,9 @@ function gammaEnvCheck(
     // the trend it goes against, on the timeframe that read it (the read's first word): the structure timeframe's
     // swings (4h unless `structTf` says otherwise), or the older 1h efficiency read
     const trend = `${read.split(' ')[0]} ${dir === 'bull' ? 'up' : 'down'}`;
+    // a thin FVG only with the bias ("if the bias was still for price to go down", 34Mh 11:28; going "against the higher
+    // time frame analysis" is when it fails, k41n 18:45): `gammaCounter` is his gamma-level rule (28 Apr / 18 May), not this
+    if (leg.fvg) return { state: 'fail', kind: 'trend', text: `${t}; ${read}: against the trend, no trade (his FVG trades go with the bias)` };
     if (cfg.gammaCounter === 'warn')
       return {
         state: 'warn',
@@ -4533,43 +4769,94 @@ export interface StackedEdge {
 export interface ValueStack {
   /** The sessions' VAHs cluster: a ceiling. Null when they do not. */
   ceiling: StackedEdge | null;
+  /** Clustered value-area lows (`valueStackShort` only): a floor. */
+  floor: StackedEdge | null;
   /** The value areas read, oldest first, and their average height (the measure of "clustering"). */
   areas: ValueArea[];
   height: number;
   /**
-   * 'last': the last three sessions; 'before': the three before the previous session, which closed at or above their
-   * box (his overnight session that moved up into or through the ceiling).
+   * 'last': the latest sessions; 'before': the sessions before the previous one, which closed through their box
+   * (his overnight session that moved up into or through the ceiling).
    */
   from: 'last' | 'before';
   /** High and low of the full sessions of the last 30 days: the monthly ceiling he targets. */
   month: { high: number; low: number; sessions: number } | null;
 }
 
+/** `valueStack` tuning (`valueStackSessions` …); the defaults are his rule. */
+export interface StackOpts {
+  sessions: number;
+  lookback: number;
+  spread: number;
+  prior: boolean;
+  short: boolean;
+}
+export const STACK_DEFAULTS: StackOpts = { sessions: VS_SESSIONS, lookback: 0, spread: VS_SPREAD, prior: true, short: false };
+export const stackOptsOf = (c: Partial<ArStrategyCfg>): StackOpts => ({
+  sessions: Math.max(2, Math.round(c.valueStackSessions ?? VS_SESSIONS)),
+  lookback: Math.max(0, Math.round(c.valueStackLookback ?? 0)),
+  spread: c.valueStackSpread != null && c.valueStackSpread > 0 ? c.valueStackSpread : VS_SPREAD,
+  prior: c.valueStackPrior !== false,
+  short: c.valueStackShort === true,
+});
+
+type Cluster = { areas: ValueArea[]; height: number; edge: StackedEdge | null };
+
+/** The tightest `n` of these value areas' edges (their highs, or their lows), the latest on a tie; null when they do not cluster. */
+function clusterOf(pool: readonly ValueArea[], n: number, spread: number, key: 'vah' | 'val'): Cluster {
+  const idx = pool.map((_, k) => k).sort((x, y) => pool[x]![key] - pool[y]![key] || x - y);
+  let best: number[] | null = null;
+  let bestRange = Infinity;
+  for (let k = 0; k + n <= idx.length; k++) {
+    const pick = idx.slice(k, k + n);
+    const range = pool[pick[n - 1]!]![key] - pool[pick[0]!]![key];
+    const recency = pick.reduce((a, b) => a + b, 0);
+    if (range < bestRange - 1e-12 || (Math.abs(range - bestRange) <= 1e-12 && best && recency > best.reduce((a, b) => a + b, 0))) {
+      best = pick;
+      bestRange = range;
+    }
+  }
+  const chosen = (best ?? []).sort((x, y) => x - y).map((k) => pool[k]!);
+  const height = chosen.length ? chosen.reduce((sum, a) => sum + (a.vah - a.val), 0) / chosen.length : 0;
+  const prices = chosen.map((a) => a[key]);
+  const [lo, hi] = [Math.min(...prices), Math.max(...prices)];
+  return { areas: chosen, height, edge: chosen.length === n && height > 0 && hi - lo <= spread * height ? { lo, hi, prices } : null };
+}
+
 /**
- * The ceiling from value areas (oldest first) and the last session's closing price: the last `sessions` value areas'
- * highs when they cluster; else the `sessions` before the last one when they cluster and the last session closed at
- * or above their box (it moved up into or through the ceiling, his "overnight session"). Null with too few.
+ * The box from value areas (oldest first) and the last session's closing price: the clustered value-area highs
+ * (`edge: 'vah'`, a ceiling) or lows (`'val'`, a floor) of the latest `sessions` sessions (or the tightest of the last
+ * `lookback`); else the sessions before the last one, when it closed through that box (it moved up into or through a
+ * ceiling, or down into or through a floor: his "overnight session"). Null with too few areas.
  */
+export function stackedBox(
+  areas: readonly ValueArea[],
+  lastClose: number | null,
+  o: StackOpts = STACK_DEFAULTS,
+  edge: 'vah' | 'val' = 'vah',
+): (Omit<ValueStack, 'month' | 'floor' | 'ceiling'> & { box: StackedEdge | null }) | null {
+  const n = o.sessions;
+  if (areas.length < n) return null;
+  const pool = (list: readonly ValueArea[]) => list.slice(-Math.max(o.lookback, n));
+  const last = clusterOf(pool(areas), n, o.spread, edge);
+  if (last.edge) return { areas: last.areas, height: last.height, box: last.edge, from: 'last' };
+  if (o.prior && areas.length > n && lastClose != null) {
+    const before = clusterOf(pool(areas.slice(0, -1)), n, o.spread, edge);
+    const through = before.edge && (edge === 'vah' ? lastClose >= before.edge.lo : lastClose <= before.edge.hi);
+    if (before.edge && through) return { areas: before.areas, height: before.height, box: before.edge, from: 'before' };
+  }
+  return { areas: last.areas.length ? last.areas : areas.slice(-n), height: last.height, box: null, from: 'last' };
+}
+
+/** The ceiling alone, his rule (kept for the chart box and the tests). */
 export function stackedCeiling(
   areas: readonly ValueArea[],
   lastClose: number | null = null,
   sessions = VS_SESSIONS,
   spread = VS_SPREAD,
-): Omit<ValueStack, 'month'> | null {
-  if (areas.length < sessions) return null;
-  const read = (set: ValueArea[]) => {
-    const height = set.reduce((sum, a) => sum + (a.vah - a.val), 0) / set.length;
-    const prices = set.map((a) => a.vah);
-    const [lo, hi] = [Math.min(...prices), Math.max(...prices)];
-    return { areas: set, height, ceiling: height > 0 && hi - lo <= spread * height ? { lo, hi, prices } : null };
-  };
-  const last = read(areas.slice(-sessions));
-  if (last.ceiling) return { ...last, from: 'last' };
-  if (areas.length > sessions && lastClose != null) {
-    const before = read(areas.slice(-sessions - 1, -1));
-    if (before.ceiling && lastClose >= before.ceiling.lo) return { ...before, from: 'before' };
-  }
-  return { ...last, from: 'last' };
+): Omit<ValueStack, 'month' | 'floor'> | null {
+  const r = stackedBox(areas, lastClose, { ...STACK_DEFAULTS, sessions, spread });
+  return r ? { ceiling: r.box, areas: r.areas, height: r.height, from: r.from } : null;
 }
 
 /**
@@ -4578,16 +4865,16 @@ export function stackedCeiling(
  * 70 % with `rows` rows, from the 1-minute candles when they cover the session (`profileOver`), else the chart's.
  * Null with fewer than `VS_SESSIONS` full sessions, or when one of them has no profile.
  */
-export function valueStackAt(bars: Bar[], fine: Bar[] | null, secs: number, starts: number[], ss: number, rows: number): ValueStack | null {
+export function valueStackAt(bars: Bar[], fine: Bar[] | null, secs: number, starts: number[], ss: number, rows: number, o: StackOpts = STACK_DEFAULTS): ValueStack | null {
   const full: [number, number][] = [];
   for (let k = 0; k < starts.length; k++) {
     const a = starts[k]!;
     const z = (k + 1 < starts.length ? starts[k + 1]! : ss) - 1;
     if (z >= a && bars[z]!.time + secs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) full.push([a, z]);
   }
-  if (full.length < VS_SESSIONS) return null;
+  if (full.length < o.sessions) return null;
   const areas: ValueArea[] = [];
-  for (const [a, z] of full.slice(-VS_SESSIONS - 1)) {
+  for (const [a, z] of full.slice(-(Math.max(o.lookback, o.sessions) + 1))) {
     const p = profileOver(bars, fine, secs, a, z, rows, VALUE_AREA);
     if (!p) {
       // a session without a profile: only the sessions after it count
@@ -4596,8 +4883,11 @@ export function valueStackAt(bars: Bar[], fine: Bar[] | null, secs: number, star
     }
     areas.push({ vah: p.vah, val: p.val, poc: p.pocPrice });
   }
-  const read = stackedCeiling(areas, bars[full[full.length - 1]![1]]!.close);
-  if (!read) return null;
+  const lastClose = bars[full[full.length - 1]![1]]!.close;
+  const up = stackedBox(areas, lastClose, o, 'vah');
+  if (!up) return null;
+  const down = o.short ? stackedBox(areas, lastClose, o, 'val') : null;
+  const read = { ceiling: up.box, floor: down?.box ?? null, areas: up.areas, height: up.height, from: up.from };
   const since = bars[ss]!.time - VM_COMPOSITE_DAYS * 86400;
   const recent = full.filter((s) => bars[s[0]]!.time >= since);
   let high = -Infinity;
@@ -4611,38 +4901,47 @@ export function valueStackAt(bars: Bar[], fine: Bar[] | null, secs: number, star
 }
 
 /** `valueStack` in words for the location line. */
-function stackWords(st: ValueStack, price: number): string {
-  const which = st.from === 'before' ? `the ${st.areas.length} sessions before the last one (which closed at or above them)` : `last ${st.areas.length} sessions`;
-  const e = st.ceiling;
-  if (!e) {
-    const ps = st.areas.map((a) => a.vah);
-    return `stacked value, ${which}: value-area highs do not cluster (${(Math.max(...ps) - Math.min(...ps)).toFixed(2)} apart, over ${(VS_SPREAD * st.height).toFixed(2)})`;
+function stackWords(st: ValueStack, price: number, o: StackOpts): string {
+  const which = st.from === 'before' ? `the ${st.areas.length} sessions before the last one (which closed through them)` : `${st.areas.length} of the last ${Math.max(o.lookback, o.sessions)} sessions`;
+  const parts: string[] = [];
+  for (const [e, name, edgeWord, key] of [[st.ceiling, 'ceiling', 'highs', 'vah'], [st.floor, 'floor', 'lows', 'val']] as const) {
+    if (!e) continue;
+    const up = name === 'ceiling';
+    const where = price > e.hi ? 'above' : price < e.lo ? 'below' : 'inside';
+    const idea = up
+      ? where === 'below' ? 'a long location once a candle closes at or above it' : 'long if sellers fail to push back below it'
+      : where === 'above' ? 'a short location once a candle closes at or below it' : 'short if buyers fail to push back above it';
+    parts.push(`${name} ${e.lo.toFixed(2)}–${e.hi.toFixed(2)} (value-area ${edgeWord} ${e.prices.map((p) => p.toFixed(2)).join(' · ')}), price ${where} it: ${idea}`);
+    void key;
   }
-  const where = price > e.hi ? 'above' : price < e.lo ? 'below' : 'inside';
-  const idea = where === 'below' ? 'a long location once a candle closes at or above it' : 'long if sellers fail to push back below it';
-  return `stacked value, ${which}: ceiling ${e.lo.toFixed(2)}–${e.hi.toFixed(2)} (value-area highs ${e.prices.map((p) => p.toFixed(2)).join(' · ')}), price ${where} it: ${idea}`;
+  if (!parts.length) {
+    const ps = st.areas.map((a) => a.vah);
+    return `stacked value, ${which}: value-area highs do not cluster (${(Math.max(...ps) - Math.min(...ps)).toFixed(2)} apart, over ${(o.spread * st.height).toFixed(2)})`;
+  }
+  return `stacked value, ${which}: ${parts.join('; ')}`;
 }
 
 /** `valueStack`: write the read on the location line. Words only: the check's verdict is unchanged. */
-export function stackNote(check: Check, st: ValueStack | null, price: number): Check {
-  const words = st ? stackWords(st, price) : `stacked value not read: fewer than ${VS_SESSIONS} full sessions before this one`;
+export function stackNote(check: Check, st: ValueStack | null, price: number, o: StackOpts = STACK_DEFAULTS): Check {
+  const words = st ? stackWords(st, price, o) : `stacked value not read: fewer than ${o.sessions} full sessions before this one`;
   return { ...check, text: `${check.text} · ${words}`, ...(check.lines ? { lines: [...check.lines, { state: 'pass' as CheckState, text: words }] } : {}) };
 }
 
-/** The `valueStack` zone: his box [lo, hi] around the clustered value-area highs, a long location. */
-function makeStackLeg(edge: StackedEdge, i: number): Leg {
+/** The `valueStack` zone: his box [lo, hi] around the clustered value-area highs, a long location (lows: a short one). */
+function makeStackLeg(edge: StackedEdge, dir: 'up' | 'down', i: number): Leg {
   const price = (edge.lo + edge.hi) / 2;
-  const at: Pivot = { index: i, price, kind: 'H', confirmedAt: i };
-  const name = 'stacked VAH';
-  const labels = [`${edge.lo.toFixed(2)}–${edge.hi.toFixed(2)}`, `${edge.prices.length} sessions' value-area highs ${edge.prices.map((p) => p.toFixed(2)).join(' · ')}`];
+  const up = dir === 'up';
+  const at: Pivot = { index: i, price, kind: up ? 'H' : 'L', confirmedAt: i };
+  const name = up ? 'stacked VAH' : 'stacked VAL';
+  const labels = [`${edge.lo.toFixed(2)}–${edge.hi.toFixed(2)}`, `${edge.prices.length} sessions' value-area ${up ? 'highs' : 'lows'} ${edge.prices.map((p) => p.toFixed(2)).join(' · ')}`];
   return {
-    key: `v${name}|up|${i}`,
+    key: `v${name}|${dir}|${i}`,
     from: at,
     to: at,
-    dir: 'up',
-    zoneNear: edge.hi,
-    zoneFar: edge.lo,
-    farName: `the box's bottom`,
+    dir,
+    zoneNear: up ? edge.hi : edge.lo,
+    zoneFar: up ? edge.lo : edge.hi,
+    farName: `the box's ${up ? 'bottom' : 'top'}`,
     noun: 'session level',
     vs: true,
     level: { name, price, strike: price, kind: 'session stack', labels },
@@ -4949,12 +5248,31 @@ function fibLocationCheck(leg: Leg | null, b: Bar, cfg: ArStrategyCfg, c: LegCtx
           : `this swing’s setup was decided at ${when} (${name}): waiting for ${next}`,
     };
   if (leg.dead === 'expired') return { state: 'wait', text: `this ${leg.noun}’s setup ran out of time at ${when} (${name}): waiting for ${next}` };
+  // `fibValue: 'range'`: his profile from the range's first swing to now, and the part of the zone past its value area
+  const edgeName = leg.dir === 'up' ? 'value area low' : 'value area high';
+  const ranged = cfg.fibValue === 'range' && leg.valueEdge != null;
   const value = leg.insideValue
-    ? { state: (cfg.requireOutsideValue ? 'fail' : 'warn') as CheckState, note: 'zone overlaps the value area: a busy price, less ideal' }
-    : { state: 'pass' as CheckState, note: `zone is ${leg.dir === 'up' ? 'below' : 'above'} the value area, as he prefers` };
+    ? {
+        state: (cfg.requireOutsideValue ? 'fail' : 'warn') as CheckState,
+        note: ranged
+          ? cfg.requireOutsideValue
+            ? `the range's value area (from its first swing to now) covers the whole zone (${edgeName} ${leg.valueEdge!.toFixed(2)}): not ${side}`
+            : `zone overlaps the range's value area (${edgeName} ${leg.valueEdge!.toFixed(2)}): a busy price, less ideal`
+          : 'zone overlaps the value area: a busy price, less ideal',
+      }
+    : {
+        state: 'pass' as CheckState,
+        note: ranged
+          ? leg.touchEdge != null
+            ? `${leg.dir === 'up' ? 'below' : 'above'} the range's ${edgeName} ${leg.valueEdge!.toFixed(2)} and inside the zone: his ${side}`
+            : `zone is ${leg.dir === 'up' ? 'below' : 'above'} the range's value area (${edgeName} ${leg.valueEdge!.toFixed(2)}), as he prefers`
+          : `zone is ${leg.dir === 'up' ? 'below' : 'above'} the value area, as he prefers`,
+      };
   if (leg.touchIndex == null) {
-    const away = Math.abs(b.close - leg.zoneNear);
-    return { state: 'wait', text: `${side} ${leg.farName === '0.886' ? 'zone' : 'decoder box'} ${Math.min(leg.zoneNear, leg.zoneFar).toFixed(2)}–${Math.max(leg.zoneNear, leg.zoneFar).toFixed(2)} (${idea}), ${away.toFixed(2)} away · ${name}` };
+    const near = leg.touchEdge ?? leg.zoneNear;
+    const away = Math.abs(b.close - near);
+    const part = leg.touchEdge != null ? ` (${side} from ${leg.touchEdge.toFixed(2)}, past the range's ${edgeName})` : '';
+    return { state: 'wait', text: `${side} ${leg.farName === '0.886' ? 'zone' : 'decoder box'} ${Math.min(leg.zoneNear, leg.zoneFar).toFixed(2)}–${Math.max(leg.zoneNear, leg.zoneFar).toFixed(2)}${part} (${idea}), ${away.toFixed(2)} away · ${name}` };
   }
   return {
     state: value.state,

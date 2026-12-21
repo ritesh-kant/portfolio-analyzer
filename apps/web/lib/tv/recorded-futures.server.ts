@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { NSE_TZ, type Contract, type SessionData, istDay, prepareRun, priorSteps, sessionOpen } from '../../ar-trader/core';
+import { NSE_TZ, type Contract, type SessionData, isMcxKey, istDay, prepareRun, priorSteps, sessionClose, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { equityByKey, futureContracts, type FutureContract } from '../broker/upstox-instruments';
@@ -19,31 +19,32 @@ import { COST_DEFAULTS, type CostCfg, costPoints, tradeResults } from './strateg
 import { DAY_DIR, TICKS_DIR, tickFileName } from './ticks.server';
 
 const DAY = 86_400;
-const SESSION_SECONDS = 375 * 60;
 const SETTLE_SECONDS = 10 * 60;
-const recording = /^NSE_FO_([A-Za-z0-9-]{1,32})\.jsonl$/;
+const recording = /^(NSE_FO|MCX_FO)_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const stockRecording = /^NSE_EQ_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const nseKey = /^NSE_FO\|[A-Za-z0-9-]{1,32}$/;
+const mcxKey = /^MCX_FO\|[A-Za-z0-9-]{1,32}$/;
 const stockKey = /^NSE_EQ\|[A-Za-z0-9-]{1,32}$/;
 const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as const;
 const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
-/** A recorded session is an NSE future (NSE_FO) or an NSE cash stock (NSE_EQ, "Recorded stocks"). */
+/** A recorded session is an NSE or MCX future (NSE_FO, MCX_FO) or an NSE cash stock (NSE_EQ, "Recorded stocks"). */
 const isStock = (session: Pick<RecordedSession, 'key'>) => session.key.startsWith('NSE_EQ|');
 const futureCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
+const mcxCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'MCXFUT' };
 const stockCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEEQ' };
 
-const sessionClose = (day: string) => sessionOpen(day) + SESSION_SECONDS;
-/** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). */
-const started = (day: string, now = Date.now() / 1000) => sessionOpen(day) <= now;
+/** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). `key`: MCX opens at 09:00. */
+const started = (day: string, now = Date.now() / 1000, key?: string) => sessionOpen(day, key) <= now;
 /** Not settled yet: running, or closed less than 10 minutes ago (the trader's last save lands just after the close). */
-const inProgress = (day: string, now = Date.now() / 1000) => started(day, now) && sessionClose(day) + SETTLE_SECONDS > now;
+const inProgress = ({ day, key }: Pick<RecordedSession, 'day' | 'key'>, now = Date.now() / 1000) =>
+  started(day, now, key) && sessionClose(day, key) + SETTLE_SECONDS > now;
 const sessionKey = ({ key, day }: Pick<RecordedSession, 'key' | 'day'>) => `${key}:${day}`;
 
 export function validRecordedSession(value: unknown): value is RecordedSession {
   if (!value || typeof value !== 'object') return false;
   const { day, key, market } = value as Partial<RecordedSession>;
-  return typeof day === 'string' && DAY_DIR.test(day) && started(day) &&
-    typeof key === 'string' && (nseKey.test(key) || stockKey.test(key)) && typeof market === 'string' && market.length > 0 && market.length <= 40;
+  return typeof day === 'string' && DAY_DIR.test(day) &&
+    typeof key === 'string' && started(day, Date.now() / 1000, key) && (nseKey.test(key) || mcxKey.test(key) || stockKey.test(key)) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
 
 /**
@@ -69,7 +70,7 @@ async function diskSessions(now: number, stocks = false) {
     const files = await fs.readdir(path.join(TICKS_DIR, day), { withFileTypes: true });
     return files.flatMap((file) => {
       const match = file.isFile() && (stocks ? stockRecording : recording).exec(file.name);
-      return match ? [{ day, key: `${stocks ? 'NSE_EQ' : 'NSE_FO'}|${match[1]}` }] : [];
+      return match ? [{ day, key: stocks ? `NSE_EQ|${match[1]}` : `${match[1]}|${match[2]}` }] : [];
     });
   }));
   return sessions.flat();
@@ -153,8 +154,8 @@ async function contractForDisk(key: string, store: ArStore | null) {
 }
 
 async function diskHistory(day: string, contract: Contract, ticks: SessionData['ticks']): Promise<SessionData> {
-  const open = sessionOpen(day);
-  const close = sessionClose(day);
+  const open = sessionOpen(day, contract.key);
+  const close = sessionClose(day, contract.key);
   // The candles helper subtracts a full day for its historical cutoff. Use the end of the current IST date
   // so a morning run can still load yesterday's afternoon candles while today's stay on the intraday endpoint.
   const endOfToday = Math.floor((Date.now() / 1000 + 19_800) / DAY + 1) * DAY - 19_800 - 1;
@@ -240,7 +241,7 @@ const runningLoads = new Map<string, { at: number; loading: Promise<Loaded> }>()
 const RUNNING_REUSE_MS = 60_000;
 
 function loadedSession(session: RecordedSession): Promise<Loaded> {
-  if (inProgress(session.day)) {
+  if (inProgress(session)) {
     const id = sessionId(session);
     const kept = runningLoads.get(id);
     if (kept && Date.now() - kept.at < RUNNING_REUSE_MS) return kept.loading;
@@ -268,7 +269,7 @@ function loadedSession(session: RecordedSession): Promise<Loaded> {
  */
 async function priorTape(session: RecordedSession) {
   for (let back = 1; back <= 7; back += 1) {
-    const day = istDay(sessionOpen(session.day) - back * DAY);
+    const day = istDay(sessionOpen(session.day, session.key) - back * DAY);
     const loaded = await loadedSession({ day, key: session.key, market: session.market }).catch(() => null);
     if (loaded && 'data' in loaded && loaded.data.ticks.length) return priorSteps(loaded.data.ticks);
   }
@@ -277,14 +278,14 @@ async function priorTape(session: RecordedSession) {
 
 async function preparedSession(session: RecordedSession, fresh = false): Promise<Prepared> {
   const id = sessionId(session);
-  const live = inProgress(session.day);
+  const live = inProgress(session);
   const cached = live || fresh ? undefined : recent(preparedSessions, id);
   if (cached) return cached;
   const loaded = await loadedSession(session);
   if ('skipped' in loaded) return loaded;
   const { data } = loaded;
   // a running session is replayed as of now (its last candle is still forming); a finished one as of its close
-  const prepared = prepareRun(data, live ? Math.floor(Date.now() / 1000) : sessionClose(session.day), { recordedOnly: true });
+  const prepared = prepareRun(data, live ? Math.floor(Date.now() / 1000) : sessionClose(session.day, session.key), { recordedOnly: true });
   const result: Prepared = prepared.tickCandles
     ? { contract: data.contract, prepared }
     : { skipped: 'No full 5-minute candles covered by ticks' };
@@ -349,7 +350,21 @@ async function loadSession(session: RecordedSession): Promise<Loaded> {
 
 type Replayed = { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] };
 
-const resolveSettings = (settings: Partial<ArStrategyCfg>): ArStrategyCfg => ({ ...arStrategyDefaults(NSE_TZ), ...migrateLocations(dropGamma(settings)), footprint: 'ticks' });
+/**
+ * An MCX session trades the whole exchange session, as the NSE default does (window = open to 15 minutes before the
+ * close, flat then): the chart's NSE clock settings mean nothing at 09:00–23:30, so they are replaced, not merged.
+ */
+function mcxClock(day: string, key: string): Pick<ArStrategyCfg, 'windowStart' | 'windowEnd' | 'flatAt'> {
+  const { open, close } = { open: sessionOpen(day, key), close: sessionClose(day, key) };
+  const minute = (t: number) => Math.round(((t + 19_800) % 86_400) / 60);
+  return { windowStart: minute(open), windowEnd: minute(close) - 15, flatAt: minute(close) - 15 };
+}
+const resolveSettings = (settings: Partial<ArStrategyCfg>, session?: Pick<RecordedSession, 'day' | 'key'>): ArStrategyCfg => ({
+  ...arStrategyDefaults(NSE_TZ),
+  ...migrateLocations(dropGamma(settings)),
+  ...(session && isMcxKey(session.key) ? mcxClock(session.day, session.key) : {}),
+  footprint: 'ticks',
+});
 const tradeId = (session: RecordedSession, cfg: ArStrategyCfg) => `${sessionId(session)}|${JSON.stringify(cfg)}`;
 
 /**
@@ -394,14 +409,14 @@ const pendingWrites = new Map<string, { _id: string; at: Date; result?: Replayed
 let indexed = false;
 
 /** One query for everything a run will need: fills the in-memory caches, so the replays below find their results. */
-async function prefetchResults(sessions: RecordedSession[], cfgs: ArStrategyCfg[]) {
+async function prefetchResults(sessions: RecordedSession[], settings: Partial<ArStrategyCfg>[]) {
   const version = await codeVersion();
   if (!version) return;
   const byKey = new Map<string, string>();
   for (const session of sessions) {
-    if (inProgress(session.day) || skipCache.has(skipId(session))) continue;
+    if (inProgress(session) || skipCache.has(skipId(session))) continue;
     byKey.set(persistKey(version, skipId(session)), skipId(session));
-    for (const cfg of cfgs) {
+    for (const cfg of settings.map((item) => resolveSettings(item, session))) {
       const id = tradeId(session, cfg);
       if (!tradeCache.has(id)) byKey.set(persistKey(version, id), id);
     }
@@ -465,9 +480,9 @@ export async function compareRecordedSession(
   /** "Run again": replay from the loaded ticks and candles, ignoring every stored result (memory and Mongo) and the prepared replay. */
   fresh = false,
 ): Promise<RecordedComparison> {
-  const cfgA = resolveSettings(chart);
-  const cfgB = resolveSettings(variant);
-  const settled = !inProgress(session.day);
+  const cfgA = resolveSettings(chart, session);
+  const cfgB = resolveSettings(variant, session);
+  const settled = !inProgress(session);
   if (settled && !fresh) {
     // everything for this session already known: no need to load its ticks and candles at all
     const skip = recent(skipCache, skipId(session));
@@ -485,13 +500,13 @@ export async function compareRecordedSession(
     return { session, skipped: loaded.skipped };
   }
   const { contract, prepared: { bars, firstToday, run } } = loaded;
-  const costs = isStock(session) ? stockCosts : futureCosts;
+  const costs = isStock(session) ? stockCosts : isMcxKey(session.key) ? mcxCosts : futureCosts;
   // the previous session's ticks, loaded only when a variant builds its value area from them
   const prior = cfgA.sessionProfile === 'ticks' || cfgB.sessionProfile === 'ticks' ? await priorTape(session) : undefined;
 
   const runSettings = (cfg: ArStrategyCfg) => {
     const id = tradeId(session, cfg);
-    const running = inProgress(session.day);
+    const running = inProgress(session);
     const cached = running || fresh ? undefined : recent(tradeCache, id);
     if (cached) return cached;
     const replayed = replay(cfg);
@@ -566,8 +581,8 @@ export async function compareRecordedSession(
   };
   const a = runSettings(cfgA);
   const b = runSettings(cfgB);
-  if (!inProgress(session.day) && pendingWrites.size && !streaming) void flushResults();
-  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations, inProgress: inProgress(session.day) || undefined };
+  if (!inProgress(session) && pendingWrites.size && !streaming) void flushResults();
+  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations, inProgress: inProgress(session) || undefined };
 }
 
 /**
@@ -589,7 +604,7 @@ export function streamRecordedComparisons(
       const stopped = () => cancelled || signal.aborted;
       streaming += 1;
       try {
-      if (!fresh) await prefetchResults(sessions, [resolveSettings(chart), resolveSettings(variant)]);
+      if (!fresh) await prefetchResults(sessions, [chart, variant]);
       let cursor = 0;
       const worker = async () => {
         while (cursor < sessions.length && !stopped()) {

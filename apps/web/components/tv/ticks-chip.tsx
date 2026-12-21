@@ -3,15 +3,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   chipState,
+  isMcxKey,
   isTickRecordable,
-  RECORD_UNTIL,
   type ChipState,
   type TickRecordStatus,
 } from '../../lib/tv/tick-recorder';
 import { FooterPopover } from './footer-popover';
 
 /**
- * Bottom-bar chip for NSE futures and stocks: is the live feed being recorded (it feeds the footprint, see
+ * Bottom-bar chip for NSE and MCX futures and NSE stocks: is the live feed being recorded (it feeds the footprint, see
  * lib/tv/tick-footprint.ts), with a button that starts or stops the recorder (/api/chart/ticks/record). Hidden for
  * other symbols and when the app is not running locally.
  */
@@ -96,7 +96,7 @@ export function TicksChip({ symbol }: { symbol: string }) {
   return (
     <FooterPopover label={label} description={`Tick recorder: ${label}`} color={error ? '#f23645' : COLOR[state]}>
       {error && <p role="alert" className="break-words text-[#ff8a8a]">{error}</p>}
-      {state === 'waiting' && <p>Waiting for the 09:15 IST open.</p>}
+      {state === 'waiting' && <p>Waiting for the {isMcxKey(status.key) ? '09:00' : '09:15'} IST open.</p>}
       {state === 'stalled' && <p>The recorder is running. No updates arrived in the last minute.</p>}
       {state === 'closed' && <p>Recording is closed for this session.</p>}
       <dl className="space-y-1 tabular-nums">
@@ -115,16 +115,16 @@ export function TicksChip({ symbol }: { symbol: string }) {
           disabled={busy}
           onClick={() => void act(canStop ? 'DELETE' : 'POST')}
           className="rounded border border-[#363a45] px-1.5 py-0.5 text-[11px] font-medium text-[#b2b5be] transition-colors hover:bg-[#2a2e39] hover:text-white disabled:opacity-50"
-          title={canStop ? 'Stop recording this symbol' : `Record this symbol's feed until ${RECORD_UNTIL}`}
+          title={canStop ? 'Stop recording this symbol' : `Record this symbol's feed until ${status.until}`}
         >
-          {busy ? 'Updating…' : canStop ? 'Stop recording' : `Record until ${RECORD_UNTIL} IST`}
+          {busy ? 'Updating…' : canStop ? 'Stop recording' : `Record until ${status.until} IST`}
         </button>
       ) : null}
       <details className="text-[#b2b5be]">
         <summary className="cursor-pointer text-[#d1d4dc]">About tick recording</summary>
         <p className="mt-1">
           The footprint uses recorded Upstox volume at roughly one-second intervals. Buy and sell sides are inferred
-          from quotes and price moves. Recording stops at {RECORD_UNTIL} IST and uses a shared Upstox connection.
+          from quotes and price moves. Recording stops at {status.until} IST and uses a shared Upstox connection.
         </p>
         {status.days.length > 0 && <p className="mt-1">Dates recorded {status.days.join(', ')}</p>}
       </details>

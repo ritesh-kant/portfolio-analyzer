@@ -12,9 +12,10 @@ import {
   tickFileName,
 } from '../../../../../lib/tv/ticks.server';
 import {
+  isMcxKey,
   isTickRecordable,
-  nseClock,
-  RECORD_UNTIL,
+  recordClock,
+  recordUntil,
   RECORDER_LIST,
   STALE_MS,
   type TickRecordStatus,
@@ -36,7 +37,7 @@ import {
  */
 export const dynamic = 'force-dynamic';
 
-const NOT_RECORDABLE = 'not an NSE future or stock (e.g. NIFTY1!.NFO, TCS.NS)';
+const NOT_RECORDABLE = 'not an NSE or MCX future, or an NSE stock (e.g. NIFTY1!.NFO, GOLDM1!.MCX, TCS.NS)';
 /** Per-symbol recorders from before the shared one: still honoured (status, Stop) if one is running. */
 const pidFile = (day: string, key: string) => path.join(TICKS_DIR, day, `.${tickFileName(key)}.pid`);
 const logFile = (day: string, key: string) => path.join(TICKS_DIR, day, `${tickFileName(key)}.log`);
@@ -107,6 +108,16 @@ async function sharedPid(day: string): Promise<number | null> {
   }
 }
 
+/** The stop time (HH:MM) the shared recorder of `day` was started with, if it says. */
+async function sharedUntil(day: string): Promise<string | null> {
+  try {
+    const until = (JSON.parse(await fs.readFile(sharedPidFile(day), 'utf8')) as { until?: unknown }).until;
+    return typeof until === 'string' ? until : null;
+  } catch {
+    return null;
+  }
+}
+
 async function tail(file: string): Promise<string> {
   try {
     return (await fs.readFile(file, 'utf8')).slice(-600).trim();
@@ -116,11 +127,12 @@ async function tail(file: string): Promise<string> {
 }
 
 async function status(key: string | null): Promise<TickRecordStatus> {
-  const clock = nseClock(Date.now());
+  const clock = recordClock(Date.now(), isMcxKey(key));
   const base: TickRecordStatus = {
     available: await available(),
     key,
     clock,
+    until: recordUntil(isMcxKey(key), clock.day),
     running: false,
     fresh: false,
     updatesToday: 0,
@@ -180,18 +192,34 @@ export async function POST(req: Request) {
       { status: 501 },
     );
   }
-  const clock = nseClock(Date.now());
+  const clock = recordClock(Date.now(), isMcxKey(key));
   if (!clock.canRecord) {
-    return NextResponse.json({ ...(await status(key)), error: 'the NSE session is over for today' }, { status: 409 });
+    return NextResponse.json(
+      { ...(await status(key)), error: `the ${isMcxKey(key) ? 'MCX' : 'NSE'} session is over for today` },
+      { status: 409 },
+    );
   }
   if (await runningPid(clock.day, key)) return NextResponse.json(await status(key));
   // The running recorder picks the new key up within 3 s; otherwise start it with the whole list.
-  await writeList(clock.day, [...(await readList(clock.day)), key]);
-  if (await sharedPid(clock.day)) return NextResponse.json(await status(key));
+  const list = [...new Set([...(await readList(clock.day)), key])];
+  await writeList(clock.day, list);
+  // One recorder, one stop time: MCX trades until 23:30/23:55, so a list with an MCX key runs until then.
+  const until = recordUntil(list.some(isMcxKey), clock.day);
+  const running = await sharedPid(clock.day);
+  if (running) {
+    const startedUntil = await sharedUntil(clock.day);
+    if (startedUntil && startedUntil >= until) return NextResponse.json(await status(key));
+    // Started for the NSE close (15:45) and now an MCX key joined: restart it, the new one covers both.
+    process.kill(running, 'SIGINT');
+    for (let i = 0; i < 40 && (await sharedPid(clock.day)) != null; i += 1) await new Promise((r) => setTimeout(r, 250));
+    if (await sharedPid(clock.day)) {
+      return NextResponse.json({ ...(await status(key)), error: 'the running recorder did not stop; try again' }, { status: 500 });
+    }
+  }
   const out = openSync(sharedLogFile(clock.day), 'a');
   try {
     // Fixed script, arguments as an array (no shell), keys validated by resolveTickKey.
-    const child = spawn(ENGINE_PYTHON, [TICK_RECORDER, '--watch', listFile(clock.day), '--until', RECORD_UNTIL], {
+    const child = spawn(ENGINE_PYTHON, [TICK_RECORDER, '--watch', listFile(clock.day), '--until', until], {
       cwd: ENGINE_DIR,
       detached: true,
       stdio: ['ignore', out, out],
@@ -199,7 +227,7 @@ export async function POST(req: Request) {
     if (!child.pid) throw new Error('recorder did not start');
     await fs.writeFile(
       sharedPidFile(clock.day),
-      JSON.stringify({ pid: child.pid, until: RECORD_UNTIL, startedAt: new Date().toISOString() }),
+      JSON.stringify({ pid: child.pid, until, startedAt: new Date().toISOString() }),
     );
     child.unref();
   } catch (e) {
@@ -217,7 +245,7 @@ export async function DELETE(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { symbol?: unknown };
   const key = await readKey(body.symbol);
   if (!key) return NextResponse.json({ error: NOT_RECORDABLE }, { status: 400 });
-  const day = nseClock(Date.now()).day;
+  const day = recordClock(Date.now(), isMcxKey(key)).day;
   const pid = await runningPid(day, key);
   // SIGINT: the recorder treats it like Ctrl-C and closes the stream and its files cleanly.
   if (pid) process.kill(pid, 'SIGINT');

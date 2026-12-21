@@ -62,6 +62,26 @@ export function ValueBiasTag({ bias }: { bias?: 'with' | 'against' }) {
   );
 }
 
+const OVERLAPS = {
+  overlap: { text: 'Overlap', color: '#f0b429', title: 'Another of these trades was open at the same time' },
+  duplicate: { text: 'Duplicate', color: '#f0b429', title: 'The same trade (same side, same candle) was also found by another location: it is counted once for each' },
+  dropped: { text: 'Dropped', color: '#9598a1', title: 'Confirmed setups not taken because another location\u2019s trade was already open, or was the very same trade. Click Overlapped in the table below to list them.' },
+} as const;
+
+/** A pill for trades that overlap (amber) or setups dropped for overlapping (grey), with a count in the summary, none in the list. */
+export function OverlapTag({ kind, count, title }: { kind: keyof typeof OVERLAPS; count?: number; title?: string }) {
+  const tag = OVERLAPS[kind];
+  return (
+    <span
+      title={title ?? tag.title}
+      className="inline-block whitespace-nowrap rounded-full border px-1.5 text-[10px] leading-4 align-middle"
+      style={{ color: tag.color, borderColor: `${tag.color}55`, backgroundColor: `${tag.color}1a` }}
+    >
+      {count != null ? `${count} ` : ''}{count != null ? tag.text.toLowerCase() : tag.text}
+    </span>
+  );
+}
+
 /** How many of these trades each technique found, as a row of pills (only the techniques that found any). */
 export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Record<LocationSource, number>> {
   const counts: Partial<Record<LocationSource, number>> = {};

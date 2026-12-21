@@ -180,15 +180,35 @@ export function recordedStats(trades: RecordedTrade[]) {
  * and day), in entry order; `same` marks the ones the variant left exactly as they were.
  */
 export function recordedPairs(a: RecordedTrade[], b: RecordedTrade[]) {
-  const key = (trade: RecordedTrade) => `${trade.entry}:${trade.side}`;
-  const before = new Map(a.map((trade) => [key(trade), trade]));
-  const after = new Map(b.map((trade) => [key(trade), trade]));
+  // two trades on the same side and candle (the same trade found by two locations) are told apart by their order
+  const keyed = (list: RecordedTrade[]) => {
+    const seen = new Map<string, number>();
+    return new Map(list.map((trade) => {
+      const base = `${trade.entry}:${trade.side}`;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      return [`${base}#${n}`, trade] as const;
+    }));
+  };
+  const before = keyed(a);
+  const after = keyed(b);
   return [...new Set([...before.keys(), ...after.keys()])].map((id) => {
     const chart = before.get(id);
     const variant = after.get(id);
     const same = !!chart && !!variant && chart.net === variant.net && chart.exit === variant.exit && chart.outcome === variant.outcome;
     return { trade: variant ?? chart!, chart, variant, same, net: (variant?.net ?? 0) - (chart?.net ?? 0) };
   }).sort((x, y) => x.trade.entry - y.trade.entry);
+}
+
+/**
+ * How a trade of `list` overlaps the others: 'duplicate' = another trade entered the same candle on the same side (the
+ * same trade found by two locations), 'overlap' = another was open at the same time. Undefined: it stood alone.
+ */
+export function overlapOf(trade: RecordedTrade | undefined, list: RecordedTrade[]): 'duplicate' | 'overlap' | undefined {
+  if (!trade) return undefined;
+  const others = list.filter((o) => o !== trade);
+  if (others.some((o) => o.entry === trade.entry && o.side === trade.side)) return 'duplicate';
+  return others.some((o) => trade.entry < (o.exit ?? Infinity) && o.entry < (trade.exit ?? Infinity)) ? 'overlap' : undefined;
 }
 
 /** The trades the variant changed: dropped, added, or exited differently. */

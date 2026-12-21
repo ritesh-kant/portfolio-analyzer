@@ -82,7 +82,8 @@ const snaps = (flip) => [tanuki(T0 + 2 * H, { flip })];
 
 test('defaults: the nested model is the default; settings saved before keep their old locations', () => {
   assert.equal(AR_STRATEGY_DEFAULTS.locVersion, 2);
-  assert.equal(AR_STRATEGY_DEFAULTS.fibZones, false);
+  // the Fib zone is a location by itself again since 2026-12-21 (y11pylpC-5M 28:19), and the frame for the levels
+  assert.equal(AR_STRATEGY_DEFAULTS.fibZones, true);
   assert.equal(AR_STRATEGY_DEFAULTS.requireOutsideValue, true);
   assert.equal(AR_STRATEGY_DEFAULTS.range, 'week', 'his most active range');
   assert.equal(migrateLocations({}).range, 'both');
@@ -108,7 +109,8 @@ test('trader: the new keys are chart-only; a preset is "untested live" only wher
   assert.deepEqual(untestedLive({ minRR: 2 }), []);
   assert.deepEqual(untestedLive(stampLocations({ minRR: 2 })), []);
   const fresh = untestedLive({ locVersion: 2 });
-  for (const k of ['fibZones', 'gammaInsideFib', 'sessionInsideFib']) assert.ok(fresh.includes(k), `${k} in ${fresh}`);
+  for (const k of ['gammaInsideFib', 'sessionInsideFib', 'fibValue']) assert.ok(fresh.includes(k), `${k} in ${fresh}`);
+  assert.ok(!fresh.includes('fibZones'), 'Fib zones traded, as the trader always has');
   assert.ok(!fresh.includes('locVersion'));
 });
 

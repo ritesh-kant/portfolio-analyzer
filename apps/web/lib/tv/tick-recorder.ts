@@ -3,10 +3,12 @@
  * means. Shared by the record route and the chip (no Node imports here).
  */
 
-/** Chart symbols whose live Upstox feed can be recorded: NSE futures (NIFTY1!.NFO, NIFTY26NOVFUT.NFO) and NSE
- *  stocks (TCS.NS). */
+import { hhmmOf, MCX_OPEN_MIN, mcxCloseMinute } from './mcx-hours.ts';
+
+/** Chart symbols whose live Upstox feed can be recorded: NSE futures (NIFTY1!.NFO, NIFTY26NOVFUT.NFO), NSE
+ *  stocks (TCS.NS) and MCX futures (GOLDM1!.MCX). */
 export const isTickRecordable = (symbol: string) =>
-  /\.NFO$/i.test(symbol) || /1!$/.test(symbol) || /\.NS$/i.test(symbol);
+  /\.(NFO|MCX)$/i.test(symbol) || /1!$/.test(symbol) || /\.NS$/i.test(symbol);
 
 /**
  * CME futures recorded from Yahoo's stream by `capture_yahoo_futures_ticks.py` (run by hand, not by the chip): the
@@ -57,6 +59,24 @@ export function nseClock(nowMs: number): NseClock {
   };
 }
 
+/** An MCX future's instrument key (MCX_FO|…). */
+export const isMcxKey = (key: string | null | undefined) => !!key && key.startsWith('MCX_FO|');
+
+/** The recorder's stop time for one instrument today: NSE's `RECORD_UNTIL`, or the MCX close (23:30 / 23:55). */
+export const recordUntil = (mcx: boolean, day: string) => (mcx ? hhmmOf(mcxCloseMinute(day)) : RECORD_UNTIL);
+
+/** The clock of the market an instrument trades on: NSE's, or MCX's 09:00 to 23:30/23:55 on weekdays. */
+export function recordClock(nowMs: number, mcx: boolean): NseClock {
+  const nse = nseClock(nowMs);
+  if (!mcx) return nse;
+  const close = mcxCloseMinute(nse.day);
+  return {
+    ...nse,
+    open: nse.weekday && nse.minute >= MCX_OPEN_MIN && nse.minute < close,
+    canRecord: nse.weekday && nse.minute < close,
+  };
+}
+
 /** What the record route reports for one instrument. */
 export interface TickRecordStatus {
   available: boolean;
@@ -69,6 +89,8 @@ export interface TickRecordStatus {
   /** Feed updates recorded today, and the time of the last one (ms). */
   updatesToday: number;
   lastTickMs: number | null;
+  /** The IST time (HH:MM) a recorder started for this instrument stops. */
+  until: string;
   /** IST days with a recording of this instrument, oldest first. */
   days: string[];
   /** Tail of today's recorder log (errors show up here). */

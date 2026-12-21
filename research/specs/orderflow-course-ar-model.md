@@ -76,7 +76,9 @@ return to value; no higher-timeframe alignment; no clean location; can't define 
 1. **Range** = the most significant swing low and swing high on 5 m–1 h. **[P]** He never defines
    "significant". `[V]`: in every example it's the extreme of the latest clear leg.
 2. **Fixed-range volume profile** from that swing low to swing high → value area high (VAH), POC, value area low
-   (VAL). **Above VAH = premium, below VAL = discount.** **[M]** `[S+V]`
+   (VAL). **Above VAH = premium, below VAL = discount.** **[M]** `[S+V]` **Corrected 2026-12-21:** the profile starts
+   at the range's first swing and is **extended to the right, to now** (`4m4htKEe5jc` 5:30, and every chart he shows);
+   see "Fib zone checked against the videos" below.
 3. **Fibonacci levels:** 0.5, 0.62, **0.705, 0.788, 0.886**, 1.1. **[M]** `[S+V slide 1:20]`
 4. **Zone = 0.705–0.886, and it has to sit outside the value area:** below VAL for longs, above VAH for shorts.
    `[S 0:09–0:10, V 0:09 chart]`
@@ -1080,6 +1082,13 @@ ticks, charges included), off vs on, corrected version:
   away and costs would dominate. One cleaner example per shape: `TATACHEM` 21 Apr 2026, box 709.69–711.07 (VAHs 709.69 ·
   711.07 · 710.75), long 710.63 stop 709.02, trailed out +1.1R. Estimates are a test switch, not the base rule (it
   confirms from recorded ticks only). Not adopted: negative on this sample.
+- **Tuning knobs (2026-12-21, all OURS, defaults = his rule, chart-only):** `valueStackSessions` (3), `valueStackLookback`
+  (0: the tightest N of the last M sessions), `valueStackSpread` (0.25), `valueStackMinBand` (% of price, 0),
+  `valueStackPrior` (true), `valueStackShort` (false: clustered lows, a short). Stock sweep on the user's `test`
+  preset with estimated footprints (80 stocks, Jan–Sep 2026, gross, no costs): default 10 trades (mean −0.63R);
+  2 sessions 80 (−0.26R); tightest 3 of last 5, 46 (0.00R); spread 0.5, 64 (−0.04R); min band 0.3 %, 11; plus shorts
+  20; 2 sessions + lookback 5 + spread 0.5 + band 0.3 %, 399 (−0.03R); the same plus shorts 849 (+0.06R, median −1R).
+  More trades, no edge before costs; the median trade is a full stop in every setting.
 - **Funnel fix (2026-12-19):** the Compare funnel used to miss a location that price reached and then closed through
   (never confirmed, never timed out), for every source. Such a location now ends as "reached, not confirmed"
   (`ArSetupEnd`, `flipped: false`), only when it was not traded. Re-run on the 155 sessions: trades unchanged (48 vs 48);
@@ -1434,7 +1443,7 @@ runner, and is taken his way:
 | Entry: a limit "one or two points above the POC", wait for the retest, don't chase | 14:12–14:53 | limit at the top of the absorption candle's POC row (bottom, for a short), rests `entryWait` candles (**ours**: one footprint row, the wait) |
 | Stop "right below the candle" | 14:20, 15:32 | the absorption candle's low − `stopBuffer` × ATR (the buffer is **ours**) |
 | Target "a one to two on all these examples" | 15:40 | 2R (`FVG_K41N_R`); no level filter |
-| Buyers absorbed in the gap after entry (POC above the body, on the ask) → stop to breakeven; POC there on the bid = "we do not care" | 15:56–16:54, 18:14 | that candle moves the stop to the entry; otherwise held to the target or the stop |
+| Buyers absorbed after entry (POC above the body, on the ask) "in this fair value gap that was on the way down" → stop to breakeven; POC there on the bid = "we do not care" | 15:56–16:54, 18:14; frame 16:41 | that candle, in an opposing gap overhead (a bearish 3-candle gap made after the trade's gap and before the fill, above the entry, not closed through), moves the stop to the entry; otherwise held to the target or the stop. Corrected 2026-12-21: first built as "in the trade's own gap", which the frame contradicts (the candle he acts on, ~20,905, is above his gap's top ~20,878). The window of gaps is **ours** |
 
 **Ours / not in the video:** the flip candle must be the very next candle; no size for "a big difference in change";
 his second example's London-high target (20:59) is not modelled. Needs recorded-tick footprints (no footprint = no read).
@@ -1450,6 +1459,62 @@ no flip / a flip candle that breaks the absorption candle refused; self-flip; br
 the bid). Old presets without the key are unchanged (the backward-compat test runs `fvgTrade: 'k41n'` with `fvg` off).
 
 **Replay:** not run; the operator stopped it to run it later (first 60 of 155 sessions only, not reported).
+
+### Review against both videos (2026-12-21) and two fixes
+
+Both transcripts re-read in full (`34MhSJsRF_M`, `k41nIqVZaTg`) with frames at k41n 10:06, 16:08, 16:41. Matches: the
+3-candle gap, thin only, the return into the low-volume part, the still-thin check, CE never an entry, the 5-minute
+close through cancels, no trade against the gap, the absorption candle, the flip, the POC limit, the stop, 1:2.
+Fixed:
+1. **Breakeven trigger** (row above): buyer absorption in an opposing gap overhead, not in the trade's own gap.
+2. **Gaps live across sessions.** Before, every FVG zone died at the next session's open (it carries a `level`, and
+   levels end with their session). His k41n gap was made by the 13:55 candle (frame 10:06) and traded in the next
+   session's Asia hours; `_tzR` 8:24: "price has been using it" all month. Now a thin gap lives until it is closed
+   through, filled or used; a touch from the last session ends at the open (the confirmation window does not carry
+   over), as the week range's does. No age limit (he gives none). Its three candles must still be in one session (ours).
+Also: his FVG trade now never becomes a runner, whatever `runner` says (he takes the 1:2, 18:22).
+
+Not changed, our rules that could refuse his k41n example (no data to settle it):
+- **Touch at the thin part** (34Mh 10:05) vs **the whole gap** (k41n: his absorption candles wicked only into the top of
+  a ~90-point gap, 20,787–20,878; the gap was marked on candlesticks, so its thin part cannot be seen).
+- **`confirmWithin` 10 candles + the still-thin re-check at the next touch**: he sat in the top of the gap ~11–12
+  five-minute candles (≈17:05 → 18:05) before the absorption candle.
+- Strategy-wide steps he does not show (window, 4h trend, sideways block, `minVolume`); his second example's London-high
+  target (21:12, discretion).
+
+Tests: `lib/tv/ar-fvg.test.mjs` 27 (new: breakeven in the gap left on the way down; none inside the trade's own gap;
+yesterday's gap is today's location; yesterday's touch does not carry over; no runner). `lib/tv` 475/475, tsc clean.
+
+### Second review, all four videos (2026-12-21) and three more fixes
+
+Re-read in full: `34MhSJsRF_M`, `k41nIqVZaTg`, `_tzRTlR0Nxs`, `raCTiS4RNno`; every code path an FVG setup goes through
+(gap, thin test, zone, still-thin, environment, path, confirmation, entry, stop, target, management); two real trades
+traced candle by candle (BANKNIFTY and TCS, 30 Nov, preset `fvg-k41n`). Fixed:
+1. **No counter-trend FVG.** An FVG zone shares the level environment check (`gammaEnvCheck`), whose `gammaCounter`
+   ('extremes' in the presets `test` / `fvg-k41n') let a level be traded against the 4h trend after an extended move:
+   his gamma-level rule (28 Apr put wall, 18 May HVL). His FVG trades go with the bias ("if the bias was still for price
+   to go down", 34Mh 11:28; failures come from "going against the higher time frame analysis", k41n 18:45). Now an FVG
+   against the trend always fails, whatever `gammaCounter` says.
+2. **The whole POC row in the wick.** The absorption test compared the POC row's middle with the body; on BANKNIFTY 30
+   Nov 12:55 the row 64,300–64,305 straddled the close 64,303.6 and passed. Now the whole row must be below the body (a
+   long; above it for a short), as must the buyer-absorption row for the breakeven move (above the body). That trade is
+   gone; the day's other setup (11:10 absorption, 11:15 flip) was refused because the limit at 63,985 was never reached.
+3. **Citation.** "A later return is still watched" cited `raCTiS4RNno` 18:12, which is about stacked-imbalance areas
+   (his continuation model), not gaps. Now cited to 34Mh (no first-touch rule) and `_tzR` 8:24.
+Also: the "filled" refusal now says what is checked ("every row of it now holds over 10 % of the gap candle's busiest
+row"); before, it printed the total as a ratio rounded to one decimal, which read "0.1×" when it was 0.14×.
+
+Corrected statement: the option `fvgRequireStack` ("Fill must be in a stacked-imbalance zone") checks a stack at the
+fill price, not his stacked imbalances. His are (a) in the gap's middle candle near the low-volume node, "often" (5:38),
+and (b) on the return, showing control (10:05). Neither is required in his videos and neither is checked.
+
+Checked and fine: the path step cannot refuse an FVG zone (the move's extreme since the gap is always past the thin
+part); volume traded during the return is the revisit's participation (10:05), not "already traded heavily" (9:34), so
+the still-thin check reads only what traded before the touch.
+
+Tests: `ar-fvg.test.mjs` 29 (new: a straddling POC row is refused; FVG against the trend fails under 'block', 'warn' and
+'extremes' while a gamma level keeps its own rules). `lib/tv` 477, tsc clean (one timing test,
+`ar-stock-recorder.test.mjs`, failed once under full-suite load and passes alone 3/3; not FVG code).
 
 ## Whole-model calculation audit (2026-12-09)
 
@@ -1726,3 +1791,39 @@ with a smaller gain, 1 runner past target; **0 stops**. Why it looks perfect: se
 little time to be stopped, and the wide 2.2 R target turns into a time exit in profit. It is 10 trades over 15 days from a
 rule ('range' v1) that already showed 12/12 on these days and has never traded live; treat it as an in-sample fit, not an
 edge. Report only, the trader was not changed.
+
+## Fib zone checked against the videos (2026-12-21, the new default)
+
+Watched frame by frame: `y11pylpC-5M` (premium & discount, full transcript + 2:50, 3:50, 9:52, 21:40–28:20),
+`PkzTQ2_0vpw` (course 8:00–10:40, 1:20, 1:36–1:42), `WEHgjZhg5bI` (condensed 18:00–20:40), `4m4htKEe5jc` (5:00–6:40).
+
+| His rule | Where | Our code before | Now |
+|---|---|---|---|
+| Levels 0.5, 0.62, 0.705, 0.788, 0.886, 1.1; zone 0.705–0.886 | y11 7:13, slide 7:05 | same | same |
+| Range = significant swing high/low; hourly ≈ last week | y11 2:26, C 17:59, 19:10 frame | 7-day high/low (his 28 Oct zone to 2 pts) | same |
+| One side only, in the higher-timeframe bias | y11 8:05–8:42, 10:19–11:19 | week range direction must agree with the 4h structure | same |
+| **Profile from the range's first swing, extended right to now** | 4m4ht 5:30 ("extend … to the right so that we can see all the volume from this existing range"); frames y11 9:52, course 8:40, C 19:10, 4m4ht 6:15 | the leg's own candles only | **`fibValue: 'range'`**: grown candle by candle to the candle before now, frozen at the touch |
+| **Discount = the part of the zone below VAL** (premium above VAH) | course 9:20 ("I'm using this area for discount that is below value area"), 9:50 ("break out of value area high to then fail in my zone") | the whole zone had to lie past value, else refused | **part**: with `requireOutsideValue` the zone is reached where price is in it AND past value (the nearer of 0.705 and VAL); wholly inside value fails |
+| Touch at the 0.705 | y11 28:19 ("We touched into the 705. And now we can say the location is here") | same | same (or at VAL when VAL is inside the zone) |
+| **The zone itself is a location** (the decoder / levels only narrow it) | y11 28:19, 30:17 ("imagine we don't have it … we're just going to be looking at this area. That's it") | `fibZones: false` since 12-19 (only levels inside it) | **`fibZones: true`** (levels inside it still count) |
+| A close beyond 0.886 cancels; expect 1.1 | y11 8:49–9:18 | same | same |
+| …on the working timeframe (5m / 15m / 1h) | y11 13:19 | the chart's candle; the trader runs 5m | same |
+| New low before the zone is reached → extend the range | y11 14:06 | the week range re-reads its extremes each candle | same |
+| Target = the range's other end (draw on liquidity) | y11 23:41 | same | same |
+| Better beyond a previous swing high/low | y11 14:24 | not built | not built (a preference, not a rule) |
+
+**Settings.** `fibValue: 'range' | 'leg'` (new; chart: Location → Fib zone → "Value area"). Defaults now `fibValue:
+'range'`, `fibZones: true`, with `requireOutsideValue: true`, `range: 'week'`, `zone: 'fib'` unchanged. Settings
+saved without `locVersion` (the trader's control and its live preset `imb_fixedR_against4h`) take `fibValue: 'leg'`
+from `LEGACY_LOCATIONS` and keep their own `fibZones: false`, so **the live trader is unchanged**. `fibValue` is
+chart-only (`CHART_ONLY_KEYS`); a preset that would take it live is listed by `untestedLive`. Chart settings saved with
+`locVersion` 2 that never set these keys pick up the new defaults. The chart's Range Fib overlay and the AR panel use
+the same extended profile.
+
+Code: `growRangeProfile` / `rangeValueAt` (ar-strategy.ts), `touchEdge` in `stepLeg` and the Fib host test,
+`rangeFib(…, valueToNow)` (ar.ts). Tests: `lib/tv/ar-fib-value.test.mjs` (5: the grown profile equals
+`buildProfile` candle by candle; part / whole / inside value; grows to the candle before now and freezes at the
+touch; defaults and migration).
+
+**Not replayed.** The operator stopped the before/after replay and will run it.
+

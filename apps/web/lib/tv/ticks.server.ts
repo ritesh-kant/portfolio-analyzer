@@ -22,7 +22,7 @@ export async function resolveTickKey(symbol: string, explicit?: string | null): 
   // CME futures recorded from Yahoo (capture_yahoo_futures_ticks.py): the front month under its root
   if (YAHOO_TICK_ROOTS[s]) return `CME_FUT|${YAHOO_TICK_ROOTS[s]}`;
   if (s.endsWith('.NS')) return instrumentKey(s.slice(0, -3));
-  if (s.endsWith('.NFO') || s.endsWith('1!')) return (await futureBySymbol(s))?.key;
+  if (s.endsWith('.NFO') || s.endsWith('.MCX') || s.endsWith('1!')) return (await futureBySymbol(s))?.key;
   return undefined;
 }
 

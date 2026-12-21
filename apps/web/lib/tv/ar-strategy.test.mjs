@@ -1197,6 +1197,40 @@ test('runner: runnerTrail picks how the stop follows after the target (default =
   assert.notEqual(off.outcome, 'trail', 'the dip stays above the target: not stopped out');
 });
 
+test('runner: runnerOnTouch starts the run on a candle that only touches the target', () => {
+  const probe = afterLong((e) => []);
+  const t0 = run(probe.bars, { entry: 'close', breakeven: 0, trail: 'off' }).trades[0];
+  const risk = Math.abs(t0.entry - t0.stop);
+  const e = t0.entry;
+  const bars = afterLong(() => [
+    [e, e + 2.5 * risk, e + 0.5 * risk, e + 2.0 * risk], // touches 2.2R, closes back inside
+    [e + 2.0 * risk, e + 3.5 * risk, e + 2.3 * risk, e + 3.4 * risk], // keeps going
+    [e + 3.4 * risk, e + 3.5 * risk, e + 1.9 * risk, e + 2.0 * risk], // falls back through the 2R stop
+  ]).bars;
+  const cfg = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, runner: true, runnerLockR: 2, runnerTrail: 'off' };
+  assert.equal(run(bars, cfg).trades[0].outcome, 'target', 'default: a touch exits at the target');
+  const touch = run(bars, { ...cfg, runnerOnTouch: true }).trades[0];
+  assert.notEqual(touch.outcome, 'target');
+  assert.ok(Math.abs(touch.stopMoves[0].price - (e + 2 * risk)) < 1e-9, 'the stop goes to 2R on the touch');
+  assert.ok(Math.abs(touch.r - 2) < 1e-6, `stopped out on the 2R stop, not at the target: ${touch.r}`);
+});
+
+test('runner: runnerExtendR raises the target when the run starts and exits there', () => {
+  const probe = afterLong((e) => []);
+  const t0 = run(probe.bars, { entry: 'close', breakeven: 0, trail: 'off' }).trades[0];
+  const risk = Math.abs(t0.entry - t0.stop);
+  const e = t0.entry;
+  const bars = afterLong(() => [
+    [e, e + 2.5 * risk, e + 0.5 * risk, e + 2.3 * risk], // closes beyond 2.2R: run starts, target 2.7R
+    [e + 2.3 * risk, e + 2.9 * risk, e + 2.3 * risk, e + 2.8 * risk], // reaches 2.7R
+  ]).bars;
+  const cfg = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, runner: true, runnerTrail: 'off' };
+  const ext = run(bars, { ...cfg, runnerExtendR: 0.5 }).trades[0];
+  assert.equal(ext.outcome, 'target');
+  assert.ok(Math.abs(ext.r - 2.7) < 1e-6, `exits at the raised target: ${ext.r}`);
+  assert.notEqual(run(bars, cfg).trades[0].outcome, 'target', 'default: no new target, the trade keeps running');
+});
+
 test('management, no look-ahead: any prefix gives the same checklist and finished trades', () => {
   const { bars } = afterLong((e) => [
     [e, e + 30, e + 2, e + 28],
@@ -1704,6 +1738,26 @@ test('parallelZones: merging runs keeps one position at a time, renumbers ids an
   // candle 3: the run holding the merged trade wins over a run further along; candle 8: the level run's trade, renumbered
   assert.equal(m.reads.find((r) => r.index === 3).tradeId, 1);
   assert.equal(m.reads.find((r) => r.index === 8).tradeId, 2);
+});
+
+test('parallelZones: allowOverlap keeps overlapping and same-candle trades; the dropped ones name what held them', () => {
+  const bars = Array.from({ length: 12 }, (_, i) => bar(T0 + i * H, 100, 101, 99, 100));
+  const trade = (id, entryIndex, exitIndex, location) => ({
+    id, dir: 'long', touchIndex: entryIndex - 1, confirmIndex: entryIndex, entryIndex, entry: 100, stop: 99, target: 103,
+    exitIndex, exit: 101, outcome: 'time', stopNow: 99, stopMoves: [], breakevenAt: null, points: 1, r: 1, warnings: [],
+    stack: null, entryRule: 'close', flow: null, gamma: null, location,
+  });
+  const a = { trades: [trade(1, 2, 8, 'pPOC')], skips: [], pending: null, reads: [] };
+  const b = { trades: [trade(1, 2, 8, 'wVAH'), trade(2, 5, 6, 'PDH')], skips: [], pending: null, reads: [] };
+  const off = mergeZoneRuns(bars, [a, b]);
+  assert.deepEqual(off.trades.map((t) => t.location), ['pPOC']);
+  const busy = off.ends.filter((e) => e.why === 'busy');
+  assert.equal(busy.length, 2);
+  assert.match(busy.find((e) => e.where === 'wVAH').note, /same trade.*pPOC/i);
+  assert.match(busy.find((e) => e.where === 'PDH').note, /Another trade was open.*pPOC/);
+  const on = mergeZoneRuns(bars, [a, b], { allowOverlap: true });
+  assert.deepEqual(on.trades.map((t) => [t.id, t.location]), [[1, 'pPOC'], [2, 'wVAH'], [3, 'PDH']]);
+  assert.equal(on.ends.filter((e) => e.why === 'busy').length, 0);
 });
 
 test('parallelZones: a trade entering on the candle the last one exited is kept (a same-level re-entry)', () => {

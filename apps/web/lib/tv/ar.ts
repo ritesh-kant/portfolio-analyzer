@@ -801,6 +801,12 @@ export function rangeFib(
   rows = 30,
   /** Start legs inside the end swing's session (`sessionAnchoredFrom`): markets that close overnight. */
   session?: { minSpanAt: (index: number) => number },
+  /**
+   * His profile (`fibValue: 'range'`): from the range's first swing to the last candle, "extended to the right so that
+   * we can see all the volume from this existing range" (`4m4htKEe5jc` 5:30), and outside value = some of the zone lies
+   * past it. Without it, the leg's own candles and the whole zone.
+   */
+  valueToNow = false,
 ): RangeFib | null {
   for (let k = pivots.length - 1; k >= 1; k--) {
     const to = pivots[k]!;
@@ -816,8 +822,16 @@ export function rangeFib(
     const zoneTop = Math.max(z1, z2);
     const zoneBottom = Math.min(z1, z2);
     const invalidation = at(0.886);
-    const profile = buildProfile(bars, from.index, to.index, rows);
-    const outsideValue = profile ? (dir === 'up' ? zoneTop <= profile.val : zoneBottom >= profile.vah) : null;
+    const profile = buildProfile(bars, from.index, valueToNow ? Math.max(to.index, bars.length - 1) : to.index, rows);
+    const outsideValue = profile
+      ? valueToNow
+        ? dir === 'up'
+          ? zoneBottom < profile.val
+          : zoneTop > profile.vah
+        : dir === 'up'
+          ? zoneTop <= profile.val
+          : zoneBottom >= profile.vah
+      : null;
     // walk forward from the end of the leg
     let touchedAt: number | null = null;
     let invalidatedAt: number | null = null;

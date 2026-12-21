@@ -628,8 +628,8 @@ export function ArPanel({
           {state.fib.outsideValue != null ? (
             <div className="mt-1 leading-snug" style={{ color: state.fib.outsideValue ? UP : '#ffb74d' }}>
               {state.fib.outsideValue
-                ? `✓ zone is outside value (${state.fib.dir === 'up' ? 'below VAL' : 'above VAH'}), as he requires`
-                : `△ zone overlaps the value area: weaker location`}
+                ? `✓ ${state.fib.dir === 'up' ? 'discount: the zone below the range\'s VAL' : 'premium: the zone above the range\'s VAH'} (profile from the range's first swing to now), as he requires`
+                : `△ the range's value area covers the whole zone: not ${state.fib.dir === 'up' ? 'discount' : 'premium'}`}
             </div>
           ) : null}
         </div>

@@ -154,7 +154,7 @@ function LogTable({ items, selected, onSelect, dated, caption }: { items: Booked
                 <td className={`ar-num ar-r ar-wide ${t.entry == null ? 'ar-muted' : ''}`} title={t.entry == null ? 'Order price: it never filled' : undefined}>{px(t.entry ?? t.limit)}</td>
                 <td className="ar-num ar-r ar-wide">{px(t.exit)}</td>
                 <td><span className={chipClass(t)}>{tradeOutcome(t)}</span></td>
-                <td className={`ar-num ar-r ar-wide ${m ? pnlClass(m.net) : 'ar-muted'}`}>{t.status === 'closed' ? rText(t.r) : '—'}</td>
+                <td className={`ar-num ar-r ar-wide ${t.status === 'closed' ? pnlClass(t.r) : 'ar-muted'}`}>{t.status === 'closed' ? rText(t.r) : '—'}</td>
                 <td className={`ar-num ar-r font-bold ${m ? pnlClass(m.net) : 'ar-muted'}`}>{m ? signedMoney(m.net, t.currency) : '—'}</td>
               </tr>
             );
@@ -428,7 +428,7 @@ function TradeDetail({ t: listTrade, account, index, count, onPrev, onNext }: { 
   return (
     <div className="ar-panel ar-trade">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-72">
           <h3 id="ar-detail-title" className="flex flex-wrap items-center gap-2 font-display text-xl font-bold sm:text-2xl">
             {t.market ?? 'NIFTY'} futures <DirBadge t={t} /> <span className={chipClass(t)}>{outcome}</span>
           </h3>

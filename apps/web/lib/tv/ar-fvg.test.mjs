@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, fillRatioOf, FVG_POCKET, fvgGapAt, fvgMode, fvgTradeOf, migrateLocations, runArStrategy, thinFvg } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, fillRatioOf, FVG_POCKET, fvgGapAt, fvgMode, fvgTradeOf, gammaEnvCheck, migrateLocations, runArStrategy, thinFvg } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, traderPart, untestedLive } from './ar-shared.ts';
 
 // `fvg` (34MhSJsRF_M "You Are Trading the Wrong Fair Value Gaps"): a three-candle gap counts only when it was a thin
@@ -107,8 +107,11 @@ test('thinFvg: with several pockets, the one nearest the CE', () => {
   assert.equal(t.lvn, 106.5);
 });
 
-/** 15-minute NSE sessions (25 candles from 09:15 IST): flat days around 100, then `last` as explicit [o, h, l, c] candles. */
-function scenario(last, fps = {}) {
+/**
+ * 15-minute NSE sessions (25 candles from 09:15 IST): flat days around 100, then `last` as explicit [o, h, l, c] candles;
+ * `prev` (with `prevFps`) replaces the day before it.
+ */
+function scenario(last, fps = {}, prev = null, prevFps = {}) {
   const bars = [];
   const footprints = [];
   let day = Date.parse('2026-11-02T09:15:00+05:30') / 1000;
@@ -116,9 +119,9 @@ function scenario(last, fps = {}) {
   for (let d = 0; d < 3; d++) {
     while ([0, 6].includes(new Date(day * 1000).getUTCDay())) day += 86400;
     starts.push(bars.length);
-    const candles = d < 2 ? Array.from({ length: 25 }, (_, k) => [100, 101 + (k % 3), 99 - (k % 2), 100]) : last;
+    const candles = d === 1 && prev ? prev : d < 2 ? Array.from({ length: 25 }, (_, k) => [100, 101 + (k % 3), 99 - (k % 2), 100]) : last;
     candles.forEach(([o, h, l, c], k) => {
-      footprints.push(d === 2 && fps[k] ? fps[k] : null);
+      footprints.push(d === 2 && fps[k] ? fps[k] : d === 1 && prev && prevFps[k] ? prevFps[k] : null);
       bars.push({ time: day + k * 900, open: o, high: h, low: l, close: c, volume: 100 });
     });
     day += 86400;
@@ -272,7 +275,7 @@ test('a return after price already traded heavily in the thin part is not a loca
   const s = fvgSkips(r, start);
   assert.equal(s.length, 1, JSON.stringify(s));
   assert.equal(s[0].index - start, 18);
-  assert.match(s[0].reason, /^the thin part 105\.00–106\.00 of .*FVG LVN 105\.50.* has filled since the gap: 400 traded there \(8\.0× the gap candle's busiest row\)/);
+  assert.match(s[0].reason, /^the thin part 105\.00–106\.00 of .*FVG LVN 105\.50.* has filled since the gap: every row of it now holds over 10% of the gap candle's busiest row \(400 traded there since, 8\.00× that row\)/);
 });
 
 test('a candle in the thin part with no recorded ticks ends the gap at the next touch (its thinness cannot be read)', () => {
@@ -339,6 +342,9 @@ const K41N = [
 ];
 const k41nRun = (day, fps, cfg = {}) => {
   const { bars, footprints, start } = scenario(day, fps);
+  return k41nOn(bars, footprints, start, cfg);
+};
+const k41nOn = (bars, footprints, start, cfg = {}) => {
   const r = runArStrategy(bars, { timeZone: TZ, chartSecs: 900, footprints, cfg: { fibZones: false, gammaLocations: false, fvg: 'all', fvgTrade: 'k41n', windowStart: 0, windowEnd: 1440, flatAt: 99999, sideways: 'warn', envRule: 'efficiency', envWindow: 2, envWindow4h: 1, ...cfg } });
   return { r, start, trades: r.trades.filter((t) => t.entryIndex >= start) };
 };
@@ -383,18 +389,85 @@ test('k41n: the absorption candle that flips the delta itself (from the candle b
   assert.equal(trades[0].entry, 107);
 });
 
-test('k41n: after the fill, buyers absorbed in the gap (POC above the body, on the ask) move the stop to breakeven', () => {
-  const day = K41N.map((c, k) => (k === 13 ? [109, 109.6, 107.5, 108] : k === 14 ? [108, 108.2, 104, 104.5] : c));
-  const buyers = fpq({ 107: [5, 5], 108: [5, 5], 109: [10, 60] });
+// the way down into the gap leaves a bearish gap 110–111.5 overhead (candle 7's low 111.5 > candle 9's high 110)
+const K41N_DOWN = K41N.map((c, k) => (k === 8 ? [114.5, 115, 108, 108.5] : k === 9 ? [108.5, 110, 107, 108] : c));
+
+test('k41n: after the fill, buyers absorbed in the gap left on the way down (POC above the body, on the ask) move the stop to breakeven (16:05–16:54)', () => {
+  // candle 13 trades up into the bearish gap 110–111.5, its POC row 110 above the 109–109.2 body, on the ask
+  const day = K41N_DOWN.map((c, k) => (k === 13 ? [109, 110.5, 108.5, 109.2] : k === 14 ? [108, 108.2, 104, 104.5] : c));
+  const buyers = fpq({ 108: [5, 5], 109: [5, 5], 110: [10, 60] });
   const { trades } = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP, 13: buyers });
   assert.equal(trades.length, 1);
   const t = trades[0];
+  assert.equal(t.entry, 107);
   assert.deepEqual(t.stopMoves.map((m) => [m.why, m.price]), [['breakeven', 107]]);
   assert.equal(t.exit, 107);
   assert.equal(t.outcome, 'breakeven');
-  // the same candle with its POC on the bid: no move (he does not care, 15:56), stopped below the absorption candle
-  const sellers = fpq({ 107: [5, 5], 108: [5, 5], 109: [60, 10] });
+  // the same candle with its POC on the bid: "the wrong side … we do not care" (15:56): stopped below the absorption candle
+  const sellers = fpq({ 108: [5, 5], 109: [5, 5], 110: [60, 10] });
   const s = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP, 13: sellers }).trades[0];
   assert.deepEqual(s.stopMoves, []);
   assert.equal(s.outcome, 'stop');
+});
+
+test('k41n: buyer absorption back inside the trade\'s own gap, with no gap overhead, does not move the stop', () => {
+  // frame 16:41: the candle he acts on is above his trade's gap (top ~20,878), not in it
+  const day = K41N.map((c, k) => (k === 13 ? [109, 109.6, 107.5, 108] : k === 14 ? [108, 108.2, 104, 104.5] : c));
+  const buyers = fpq({ 107: [5, 5], 108: [5, 5], 109: [10, 60] });
+  const t = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP, 13: buyers }).trades[0];
+  assert.deepEqual(t.stopMoves, []);
+  assert.equal(t.outcome, 'stop');
+});
+
+test('a thin gap from the last session is still a location today (k41n 10:04: made at 13:55, traded the next session)', () => {
+  // yesterday: the gap 102–109 (candles 4–6), then price holds above it to the close
+  const prev = [...UP_GAP.slice(0, 7), ...Array.from({ length: 18 }, () => [112, 115, 111.5, 114.5])];
+  const today = [[114.5, 115, 112, 114.5], [114.5, 115, 105.5, 107], ...flat(23).map(() => [107, 109, 106.5, 108])];
+  const { bars, footprints, start } = scenario(today, {}, prev, { 5: THIN });
+  const r = runArStrategy(bars, { timeZone: TZ, chartSecs: 900, footprints, cfg: { fibZones: false, gammaLocations: false, fvg: 'all' } });
+  const texts = r.reads.filter((x) => x.index >= start).map((x) => x.checks.location.text);
+  assert.match(texts[0], /thin FVG FVG LVN 105\.50 \(bullish gap 102\.00–109\.00/);
+  assert.match(texts[1], /price is back at the thin part of the gap, FVG LVN 105\.50/);
+});
+
+test('a touch from the last session does not carry over; the gap is watched again today', () => {
+  // yesterday's last candle touches the thin part; today opens back above it and returns
+  const prev = [...UP_GAP.slice(0, 7), ...Array.from({ length: 17 }, () => [112, 115, 111.5, 114.5]), [114.5, 115, 105.5, 107]];
+  const today = [[110, 113, 109.5, 112], [112, 112.5, 105.5, 107], ...flat(23).map(() => [107, 109, 106.5, 108])];
+  // yesterday's touch traded 1 on the thin row (recorded ticks): still thin
+  const { bars, footprints, start } = scenario(today, {}, prev, { 5: THIN, 24: fp({ 105: 1, 106: 30, 107: 40 }) });
+  const r = runArStrategy(bars, { timeZone: TZ, chartSecs: 900, footprints, cfg: { fibZones: false, gammaLocations: false, fvg: 'all' } });
+  const texts = r.reads.filter((x) => x.index >= start).map((x) => x.checks.location.text);
+  assert.ok(!/price is back/.test(texts[0]), texts[0]);
+  assert.match(texts[1], /price is back at the thin part of the gap, FVG LVN 105\.50/);
+});
+
+test('k41n: the 1:2 is taken even with the runner on ("we just hold our trade" to the TP, 18:22)', () => {
+  const { trades } = k41nRun(K41N, { 5: THIN, 10: ABSORB, 11: FLIP }, { runner: true });
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].outcome, 'target');
+  assert.deepEqual(trades[0].stopMoves, []);
+});
+
+test('k41n: a POC row that straddles the body\'s edge is not "in the wick" (10:50: below the close)', () => {
+  // candle 10 closes at 106.6: the POC row 106–107 has its middle (106.5) below the close but its top above it
+  const day = K41N.map((c, k) => (k === 10 ? [110, 111, 105.2, 106.6] : c));
+  const { r, start, trades } = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP });
+  assert.equal(trades.length, 0);
+  assert.match(r.reads.find((x) => x.index === start + 10).checks.confirmation.text, /POC row 106\.00–107\.00 is not wholly in the lower wick \(body from 106\.60\)/);
+});
+
+test('a thin FVG is never traded against the trend, whatever gammaCounter says (34Mh 11:28 "if the bias was still …")', () => {
+  const cfg = { ...AR_STRATEGY_DEFAULTS, counterMove: 1, counterMeasure: 'side', counterAnchor: 'close' };
+  const fvgLeg = { dir: 'up', noun: 'fvg', fvg: {}, level: { name: 'FVG LVN', price: 100, strike: 100, kind: 'fvg', labels: [] } };
+  const gammaLeg = { dir: 'up', noun: 'gamma level', level: { name: 'put wall', price: 100, strike: 100, kind: 'put', labels: [] } };
+  for (const gammaCounter of ['block', 'warn', 'extremes']) {
+    const c = gammaEnvCheck(fvgLeg, 'bear', '4h down (lower highs)', null, { ...cfg, gammaCounter }, 5);
+    assert.equal(c.state, 'fail', gammaCounter);
+    assert.match(c.text, /fvg long; 4h down \(lower highs\): against the trend, no trade \(his FVG trades go with the bias\)/);
+  }
+  // with the trend it passes; a gamma level keeps its own counter-trend rules (control)
+  assert.equal(gammaEnvCheck(fvgLeg, 'bull', '4h up', null, cfg, null).state, 'pass');
+  assert.equal(gammaEnvCheck(gammaLeg, 'bear', '4h down', null, { ...cfg, gammaCounter: 'warn' }, null).state, 'warn');
+  assert.equal(gammaEnvCheck(gammaLeg, 'bear', '4h down', null, { ...cfg, gammaCounter: 'extremes' }, 5).state, 'pass');
 });

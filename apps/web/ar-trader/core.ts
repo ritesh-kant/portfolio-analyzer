@@ -16,6 +16,7 @@ import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { buildFootprints } from '../lib/tv/footprint.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { bucketStart } from '../lib/tv/futures-live.ts';
+import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
 import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
@@ -83,10 +84,29 @@ export interface SessionData {
   priorTicks?: RawTick[];
 }
 
-/** 09:15 IST on `day`, unix seconds. */
-export function sessionOpen(day: string): number {
-  return Date.parse(`${day}T09:15:00+05:30`) / 1000;
+/** An MCX future's Upstox instrument key (MCX_FO|…). */
+export const isMcxKey = (key: string | undefined) => !!key && key.startsWith('MCX_FO|');
+
+/**
+ * The trading session's open and close on `day`, unix seconds. NSE (default): 09:15 to 15:30 IST. MCX non-agri
+ * futures (gold, silver, crude): 09:00 to 23:30 IST, to 23:55 while the US is on daylight saving (MCX follows it so
+ * the session covers the COMEX close; assumed from the exchange's circulars, not read from a feed).
+ */
+export function sessionWindow(day: string, key?: string): { open: number; close: number } {
+  if (isMcxKey(key)) {
+    const open = Date.parse(`${day}T09:00:00+05:30`) / 1000;
+    return { open, close: Date.parse(`${day}T${usDst(day) ? '23:55' : '23:30'}:00+05:30`) / 1000 };
+  }
+  const open = Date.parse(`${day}T09:15:00+05:30`) / 1000;
+  return { open, close: open + 375 * 60 };
 }
+
+/** 09:15 IST on `day` (MCX key: 09:00), unix seconds. */
+export function sessionOpen(day: string, key?: string): number {
+  return sessionWindow(day, key).open;
+}
+/** The session's close on `day`, unix seconds. */
+export const sessionClose = (day: string, key?: string) => sessionWindow(day, key).close;
 export const istDay = (unixS: number) => new Date((unixS + IST) * 1000).toISOString().slice(0, 10);
 export const istMinute = (unixS: number) => {
   const d = new Date((unixS + IST) * 1000);
@@ -169,7 +189,7 @@ export function prepareRun(
   /** `stackRatio`: the stacked-imbalance ratio when the settings give none (the run's `cfg.stackRatio` wins; 3 live). */
   { syntheticTicks = false, recordedOnly = false, stackRatio = 3 } = {},
 ) {
-  const open = sessionOpen(data.day);
+  const open = sessionOpen(data.day, data.contract.key);
   const minutes = data.minutes.filter((m) => m.time >= open && m.time <= nowS).sort((a, b) => a.time - b.time);
   const before5 = data.bars5.filter((b) => b.time < open);
   const today5 = fiveMinute(minutes);
@@ -214,7 +234,7 @@ export function prepareRun(
   const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
   const nse = data.contract.currency == null || data.contract.currency === '₹';
-  const costCfg = { instrument: nse ? 'NSEFUT' : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
+  const costCfg = { instrument: nse ? (isMcxKey(data.contract.key) ? 'MCXFUT' : 'NSEFUT') : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
   /** `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`). */
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
@@ -229,7 +249,8 @@ export function prepareRun(
     stacks: stacksFor(cfg.stackRatio ?? stackRatio),
     stacksFor,
     footprints: covered.some(Boolean) ? footprints : undefined,
-    volumeSince: nseFrontMonthSince(data.contract.expiry) ?? undefined,
+    // the NSE front-month rule (last Tuesday of the month) is not MCX's expiry cycle
+    volumeSince: isMcxKey(data.contract.key) ? undefined : (nseFrontMonthSince(data.contract.expiry) ?? undefined),
     gamma: data.gamma?.length ? data.gamma : undefined,
     tape: series?.steps,
     priorTape: cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined,
@@ -620,7 +641,7 @@ export interface TradeChartData {
  * strategy run (`buildRun`), for the session day and the day before it only.
  */
 export function sessionChart(data: SessionData): TradeChartData {
-  const open = sessionOpen(data.day);
+  const open = sessionOpen(data.day, data.contract.key);
   const minutes = data.minutes.filter((m) => m.time >= open).sort((a, b) => a.time - b.time);
   const before = data.bars5.filter((b) => b.time < open);
   const prevDay = before.length ? istDay(before[before.length - 1]!.time) : null;

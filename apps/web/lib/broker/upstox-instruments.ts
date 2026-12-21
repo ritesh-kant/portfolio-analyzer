@@ -12,6 +12,8 @@ interface MasterRow {
   name?: string;
   expiry?: number;
   lot_size?: number;
+  /** MCX: the quote unit is this many units of the lot's unit (GOLDM: price per 10 g, lot in grams → 10). */
+  qty_multiplier?: number;
   /** In paise: 10 = ₹0.10. */
   tick_size?: number;
 }
@@ -63,35 +65,70 @@ export async function equityByKey(key: string): Promise<{ symbol: string; tickSi
 }
 
 export interface FutureContract {
-  /** Chart symbol, e.g. NIFTY26NOVFUT.NFO */
+  /** Chart symbol, e.g. NIFTY26NOVFUT.NFO or GOLDM27JANFUT.MCX */
   symbol: string;
   underlying: string;
   name: string;
   key: string;
   expiry: number;
+  /**
+   * Units per one price point of move, so `lotSize × price change` is the rupee P&L of one lot. NSE: the lot size.
+   * MCX: Upstox quotes some metals per 10 g / per kg (`qty_multiplier`), so GOLDM (100 g lot, price per 10 g) is 10.
+   */
   lotSize: number;
   /** Smallest price step in rupees. */
   tickSize: number;
+  exchange: 'NSE' | 'MCX';
 }
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** Chart-symbol suffix of each exchange's futures. */
+export const FUTURE_SUFFIX = /\.(NFO|MCX)$/i;
 
-/** Unexpired NSE futures, nearest expiry first. */
+const MCX_URL = 'https://assets.upstox.com/market-quote/instruments/exchange/MCX.json.gz';
+let mcx: { at: number; rows: MasterRow[] } | null = null;
+let mcxInflight: Promise<MasterRow[]> | null = null;
+
+/** MCX futures (commodity options are left out). A failed download is an empty list, so NSE keeps working. */
+async function loadMcx(): Promise<MasterRow[]> {
+  if (mcx && Date.now() - mcx.at <= DAY_MS) return mcx.rows;
+  mcxInflight ??= (async () => {
+    try {
+      const res = await fetch(MCX_URL);
+      if (!res.ok) throw new Error(`MCX instrument master HTTP ${res.status}`);
+      const all = JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf8')) as MasterRow[];
+      const rows = all.filter((r) => r.segment === 'MCX_FO' && r.instrument_type === 'FUT');
+      mcx = { at: Date.now(), rows };
+      return rows;
+    } catch {
+      return mcx?.rows ?? [];
+    }
+  })().finally(() => {
+    mcxInflight = null;
+  });
+  return mcxInflight;
+}
+
+/** Unexpired NSE and MCX futures, nearest expiry first. */
 export async function futureContracts(): Promise<FutureContract[]> {
   const now = Date.now();
+  const [nse, mcxRows] = await Promise.all([loadMaster().then((m) => m.rows), loadMcx()]);
   const out: FutureContract[] = [];
-  for (const r of (await loadMaster()).rows) {
-    if (r.segment !== 'NSE_FO' || !r.underlying_symbol || !r.instrument_key || !r.expiry || r.expiry < now) continue;
+  for (const r of [...nse, ...mcxRows]) {
+    const exchange = r.segment === 'NSE_FO' ? 'NSE' : r.segment === 'MCX_FO' ? 'MCX' : null;
+    if (!exchange || !r.underlying_symbol || !r.instrument_key || !r.expiry || r.expiry < now) continue;
     const d = new Date(r.expiry + 19_800_000);
     const yy = String(d.getUTCFullYear()).slice(2);
     out.push({
-      symbol: `${r.underlying_symbol}${yy}${MONTHS[d.getUTCMonth()]}FUT.NFO`,
+      symbol: `${r.underlying_symbol}${yy}${MONTHS[d.getUTCMonth()]}FUT.${exchange === 'NSE' ? 'NFO' : 'MCX'}`,
       underlying: r.underlying_symbol,
-      name: r.name ?? r.underlying_symbol,
+      // Upstox names GOLDM "GOLD": the underlying says which contract it is
+      name: exchange === 'MCX' ? `${r.name ?? r.underlying_symbol} (${r.underlying_symbol})` : (r.name ?? r.underlying_symbol),
       key: r.instrument_key,
       expiry: r.expiry,
-      lotSize: r.lot_size ?? 0,
+      lotSize: exchange === 'MCX' ? (r.lot_size ?? 0) / (r.qty_multiplier || 1) : (r.lot_size ?? 0),
       tickSize: (r.tick_size ?? 5) / 100,
+      exchange,
     });
   }
   return out.sort((a, b) => a.expiry - b.expiry);
@@ -113,11 +150,16 @@ export async function fnoStocks(): Promise<{ symbol: string; key: string }[]> {
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
-/** Resolve a `.NFO` chart symbol: `NIFTY26NOVFUT.NFO` exactly, or `NIFTY1!.NFO` / `NIFTY1!` for the front month. */
+/**
+ * Resolve a `.NFO` / `.MCX` chart symbol: `NIFTY26NOVFUT.NFO` or `GOLDM27JANFUT.MCX` exactly, or `NIFTY1!.NFO` /
+ * `GOLDM1!.MCX` / `NIFTY1!` for the front month. The suffix picks the exchange; a bare `X1!` is NSE.
+ */
 export async function futureBySymbol(symbol: string): Promise<FutureContract | undefined> {
-  const all = await futureContracts();
-  const s = symbol.toUpperCase().replace(/\.NFO$/, '');
-  const front = /^(.+?)1!$/.exec(s);
+  const s = symbol.toUpperCase();
+  const exchange = s.endsWith('.MCX') ? 'MCX' : 'NSE';
+  const all = (await futureContracts()).filter((c) => c.exchange === exchange);
+  const base = s.replace(FUTURE_SUFFIX, '');
+  const front = /^(.+?)1!$/.exec(base);
   if (front) return all.find((c) => c.underlying === front[1]);
-  return all.find((c) => c.symbol === `${s}.NFO`);
+  return all.find((c) => c.symbol === `${base}.${exchange === 'NSE' ? 'NFO' : 'MCX'}`);
 }

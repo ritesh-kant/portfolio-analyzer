@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, type SetStateAction, useMemo, useSyncExternalStore } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
-import { CounterTag, LocationCounts, LocationTag, sourceCounts } from './location-tag';
+import { CounterTag, LocationCounts, LocationTag, OverlapTag, sourceCounts } from './location-tag';
 import { LocationFunnel, REFUSALS } from './location-funnel';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import {
@@ -16,6 +16,7 @@ import {
   recordedDropOff,
   recordedFunnel,
   recordedLocations,
+  overlapOf,
   recordedPairs,
   recordedStats,
 } from '../../lib/tv/recorded-futures';
@@ -425,7 +426,7 @@ function Results({ comparisons, open, setOpen, links, matches }: {
     const a = recordedStats(items.flatMap((item) => item.a));
     const b = recordedStats(items.flatMap((item) => item.b));
     const trades = items.flatMap((item) => recordedPairs(item.a, item.b).map((pair) => ({
-      ...pair, day: item.session.day, contract: item.session.key, session: item.session,
+      ...pair, day: item.session.day, contract: item.session.key, session: item.session, overlap: overlapOf(pair.variant, item.b),
     }))).sort((x, y) => x.trade.entry - y.trade.entry);
     const changes = trades.filter((pair) => !pair.same);
     const drop = recordedDropOff(recordedFunnel(items));
@@ -452,7 +453,7 @@ function Results({ comparisons, open, setOpen, links, matches }: {
     ta: sum(rows, 'a', 'count'), tb: sum(rows, 'b', 'count'), na: sum(rows, 'a', 'net'), nb: sum(rows, 'b', 'net'),
   };
   type TradeRow = (typeof rows)[number]['trades'][number];
-  const tradeRow = ({ trade, day, contract, session, chart, variant, net, same }: TradeRow) => {
+  const tradeRow = ({ trade, day, contract, session, chart, variant, net, same, overlap }: TradeRow, at: number) => {
   const id = `${contract}:${trade.entry}:${trade.side}`;
   const show = (which: 'Chart' | 'Variant') => {
     const picked = which === 'Variant' ? variant : chart;
@@ -468,13 +469,13 @@ function Results({ comparisons, open, setOpen, links, matches }: {
       title={`Show the ${which.toLowerCase()}'s trade on the chart`}
       className={`rounded px-1 hover:bg-[#2a2e39] hover:text-white ${links.selected === `${id}:${which}` ? 'bg-[#2962ff]/25 text-white' : ''}`}
     >
-      {money(picked.net)} <span className="text-[#9598a1]">{picked.outcome}</span>
+      <span className={single ? tone(picked.net) : ''}>{money(picked.net)}</span> <span className="text-[#9598a1]">{picked.outcome}</span>
     </button>
   ) : <span className="px-1 text-[#9598a1]">no trade</span>;
   const rowSelected = links.selected?.startsWith(`${id}:`);
   return (
     <tr
-      key={id}
+      key={`${id}:${at}`}
       className={`text-[12px] ${same ? 'text-[#b2b5be]' : 'text-[#d1d4dc]'} ${rowSelected ? 'bg-[#1c2333]' : 'bg-[#161a25]'}`}
       title={same ? 'The variant took this trade exactly as the chart settings did' : undefined}
     >
@@ -488,7 +489,9 @@ function Results({ comparisons, open, setOpen, links, matches }: {
         >
           {shortDay(day)} {clock.format(trade.entry * 1000)} · {trade.side}
         </button>
-        <span className="ml-1.5 whitespace-nowrap"><LocationTag source={(variant ?? chart)?.source} location={(variant ?? chart)?.location} /><CounterTag against={(variant ?? chart)?.against} /></span>
+        <span className="ml-1.5 whitespace-nowrap"><LocationTag source={(variant ?? chart)?.source} location={(variant ?? chart)?.location} /><CounterTag against={(variant ?? chart)?.against} />
+          {overlap && <span className="ml-1"><OverlapTag kind={overlap} /></span>}
+        </span>
       </td>
       <td />
       <td className="px-1 py-1 text-right">{cellButton('Chart', chart)}</td>
@@ -500,6 +503,10 @@ function Results({ comparisons, open, setOpen, links, matches }: {
   const summary = verdict(a, b);
   const small = b.count < SMALL_SAMPLE;
   const funnelRows = recordedFunnel(covered);
+  // trades held at the same time as another of the variant's trades (only with "Allow overlapping / duplicate trades"), and setups dropped for that reason (off)
+  const overlapping = covered.reduce((sum, item) => sum + item.b.filter((t, i) => item.b.some((o, j) => j !== i && t.entry < (o.exit ?? Infinity) && o.entry < (t.exit ?? Infinity))).length, 0);
+  const sameCandle = covered.reduce((sum, item) => sum + item.b.filter((t, i) => item.b.some((o, j) => j < i && o.entry === t.entry && o.side === t.side)).length, 0);
+  const dropped = funnelRows.reduce((sum, row) => sum + (row.refused.busy ?? 0), 0);
   const days = covered.map((item) => item.session.day).sort();
   return (
     <>
@@ -529,7 +536,18 @@ function Results({ comparisons, open, setOpen, links, matches }: {
           )} />
         <Card name="Trades" a={a.count} b={b.count} format={String} better="none" single={single}
           weak={small ? `under ${SMALL_SAMPLE}: too few to judge` : undefined}
-          detail={<LocationCounts counts={sourceCounts(covered.flatMap((item) => item.b))} />}
+          detail={(
+            <>
+              <LocationCounts counts={sourceCounts(covered.flatMap((item) => item.b))} />
+              {(overlapping > 0 || dropped > 0) && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {overlapping > 0 && <OverlapTag kind="overlap" count={overlapping} title="Trades that were open at the same time as another of these trades. Each location's setup counts as its own trade, so net and trade count include them all." />}
+                  {sameCandle > 0 && <OverlapTag kind="duplicate" count={sameCandle} title="Trades that entered the same candle on the same side as another: the same trade found by two locations, counted once for each." />}
+                  {dropped > 0 && <OverlapTag kind="dropped" count={dropped} />}
+                </div>
+              )}
+            </>
+          )}
           hint="The variant's trades, by the technique that found each location (Fib zone, gamma level, previous-session level)" />
         <Card name="Median / trade" a={a.count ? a.median : null} b={b.count ? b.median : null} format={money} single={single}
           weak={small && b.count ? `of ${b.count} trades` : undefined}
@@ -594,7 +612,7 @@ function Results({ comparisons, open, setOpen, links, matches }: {
                     </button>
                   </th>
                   <td className="px-2 py-1.5 text-right text-[#b2b5be]">{a.count === b.count ? a.count : `${a.count} → ${b.count}`}</td>
-                  <td className="px-2 py-1.5 text-right text-[#b2b5be]">{money(a.net)}</td>
+                  <td className={`px-2 py-1.5 text-right ${single ? tone(a.net) : 'text-[#b2b5be]'}`}>{money(a.net)}</td>
                   <td className="px-2 py-1.5 text-right">{money(b.net)}</td>
                   <td className={`px-2 py-1.5 text-right ${tone(delta)}`}>{delta ? signed(delta, money) : 'Same'}</td>
                 </tr>
@@ -623,7 +641,7 @@ function Results({ comparisons, open, setOpen, links, matches }: {
                     </button>
                   </th>
                   <td className="px-2 py-1 text-right">{a.count}</td>
-                  <td className="px-2 py-1 text-right">{money(a.net)}</td>
+                  <td className={`px-2 py-1 text-right ${single ? tone(a.net) : ''}`}>{money(a.net)}</td>
                   {!single && <td className="px-2 py-1 text-right">{money(a.net)}</td>}
                   {!single && <td className="px-2 py-1 text-right">Same</td>}
                 </tr>
@@ -650,7 +668,7 @@ function Results({ comparisons, open, setOpen, links, matches }: {
             <tr className="border-t-2 border-[#363a45] font-semibold">
               <th scope="row" className="py-1.5 pl-7 pr-2 text-left font-[inherit]">Total · {rows.length} symbols</th>
               <td className="px-2 py-1.5 text-right">{total.ta === total.tb ? total.ta : `${total.ta} → ${total.tb}`}</td>
-              <td className="px-2 py-1.5 text-right">{money(total.na)}</td>
+              <td className={`px-2 py-1.5 text-right ${single ? tone(total.na) : ''}`}>{money(total.na)}</td>
               {!single && <td className="px-2 py-1.5 text-right">{money(total.nb)}</td>}
               {!single && (
                 <td className={`px-2 py-1.5 text-right ${tone(total.nb - total.na)}`}>

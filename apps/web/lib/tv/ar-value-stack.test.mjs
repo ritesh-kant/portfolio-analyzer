@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, runArStrategy, stackedCeiling, stackNote, valueStackAt, VS_SESSIONS, VS_SPREAD } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, runArStrategy, stackedBox, stackedCeiling, stackNote, stackOptsOf, STACK_DEFAULTS, valueStackAt, VS_SESSIONS, VS_SPREAD } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, traderPart } from './ar-shared.ts';
 
 // `valueStack` (eFWFD_fpW1Q 5:45–9:53, 11:54–13:24; XEQGkLfirgo 9:36–11:52): the value-area highs of three sessions
@@ -109,10 +109,10 @@ test('valueStackAt: the day after a breakout session reads the three sessions be
 
 test('stackNote: words on the location line, the verdict unchanged', () => {
   const wait = { state: 'wait', text: 'no zone yet' };
-  const st = { ceiling: { lo: 108, hi: 110, prices: [108, 110, 109] }, areas: [{ vah: 108, val: 90, poc: 100 }, { vah: 110, val: 99, poc: 104 }, { vah: 109, val: 80, poc: 100 }], height: 19.33, from: 'last', month: null };
+  const st = { floor: null, ceiling: { lo: 108, hi: 110, prices: [108, 110, 109] }, areas: [{ vah: 108, val: 90, poc: 100 }, { vah: 110, val: 99, poc: 104 }, { vah: 109, val: 80, poc: 100 }], height: 19.33, from: 'last', month: null };
   const above = stackNote(wait, st, 115);
   assert.equal(above.state, 'wait');
-  assert.match(above.text, /^no zone yet · stacked value, last 3 sessions: ceiling 108\.00–110\.00 \(value-area highs 108\.00 · 110\.00 · 109\.00\), price above it: long if sellers fail to push back below it$/);
+  assert.match(above.text, /^no zone yet · stacked value, 3 of the last 3 sessions: ceiling 108\.00–110\.00 \(value-area highs 108\.00 · 110\.00 · 109\.00\), price above it: long if sellers fail to push back below it$/);
   assert.match(stackNote(wait, st, 105).text, /price below it: a long location once a candle closes at or above it/);
   assert.match(stackNote(wait, { ...st, from: 'before' }, 115).text, /the 3 sessions before the last one/);
   assert.match(stackNote(wait, { ...st, ceiling: null }, 115).text, /value-area highs do not cluster/);
@@ -207,4 +207,47 @@ test('funnel: a stacked box that price reached and then closed through is an end
   const ends = (r.ends ?? []).filter((e) => e.source === 'stack' && e.index >= starts[5]);
   assert.ok(ends.length >= 1 && ends.every((e) => !e.flipped && e.dir === 'long' && /stacked VAH/.test(e.where)), JSON.stringify(ends));
   assert.equal(new Set(ends.map((e) => e.where)).size, 1);
+});
+
+test('the tuning keys default to his rule, and a preset without them resolves to it', () => {
+  const d = arStrategyDefaults(TZ);
+  assert.deepEqual([d.valueStackSessions, d.valueStackLookback, d.valueStackSpread, d.valueStackMinBand, d.valueStackPrior, d.valueStackShort], [3, 0, 0.25, 0, true, false]);
+  assert.deepEqual(stackOptsOf({}), STACK_DEFAULTS);
+  assert.ok(['valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort'].every((k) => CHART_ONLY_KEYS.includes(k)));
+});
+
+test('stackedBox: the tightest N of the last M sessions, a wider tolerance, fewer sessions', () => {
+  const area = (vah) => ({ vah, val: vah - 100, poc: vah - 50 });
+  const pool = [200, 260, 202, 150, 203].map(area); // the last 3 are 202 / 150 / 203: no cluster; the tightest 3 of 5 are 200 / 202 / 203
+  assert.equal(stackedBox(pool, 203, STACK_DEFAULTS).box, null);
+  const picked = stackedBox(pool, 203, { ...STACK_DEFAULTS, lookback: 5 });
+  assert.deepEqual(picked.box, { lo: 200, hi: 203, prices: [200, 202, 203] });
+  // two sessions are enough when asked
+  assert.deepEqual(stackedBox(pool.slice(-2), 203, { ...STACK_DEFAULTS, sessions: 2, spread: 0.6 }).box.prices, [150, 203]);
+  assert.equal(stackedBox(pool.slice(-2), 203, { ...STACK_DEFAULTS, sessions: 2 }).box, null);
+  // the floor reads the lows
+  assert.deepEqual(stackedBox(pool, 203, { ...STACK_DEFAULTS, lookback: 5 }, 'val').box.prices, [100, 102, 103]);
+  // the previous-session fallback can be turned off
+  const broke = [...[100, 101, 100].map(area), { vah: 160, val: 120, poc: 140 }];
+  assert.equal(stackedBox(broke, 150, STACK_DEFAULTS).from, 'before');
+  assert.equal(stackedBox(broke, 150, { ...STACK_DEFAULTS, prior: false }).box, null);
+});
+
+test('valueStackShort: clustered lows with price down at them are a short location; minBand widens a thin box', () => {
+  const lows = [[60, 80], [60, 80], [60.5, 80.5], [60, 80]];
+  const { bars, starts } = sessions([...lows, [40, 50]]);
+  const on = valueStackAt(bars, null, 900, starts.slice(0, 4), starts[4], 30, { ...STACK_DEFAULTS, short: true });
+  assert.ok(on.floor, JSON.stringify(on));
+  assert.equal(valueStackAt(bars, null, 900, starts.slice(0, 4), starts[4], 30, STACK_DEFAULTS).floor, null);
+  const run = (cfg) => lastDayLocations([...lows, [40, 50]], cfg);
+  assert.ok(run({ valueStackShort: true }).some((t) => /stacked VAL .*: short if buyers fail there/.test(t)), run({ valueStackShort: true })[3]);
+  assert.ok(run({}).every((t) => !/stacked VAL/.test(t)));
+  // a 10 % minimum band is wider than the 1-point box
+  const wide = run({ valueStackMinBand: 10 }).find((t) => /stacked VAH/.test(t.split(' · stacked value, ')[0]));
+  const thin = lastDayLocations([...base, [130, 140]]).find((t) => /stacked VAH/.test(t.split(' · stacked value, ')[0]));
+  assert.ok(thin, 'default box exists');
+  const width = (t) => { const m = /stacked VAH ([\d.]+)–([\d.]+)/.exec(t); return Number(m[2]) - Number(m[1]); };
+  const widened = lastDayLocations([...base, [130, 140]], { valueStackMinBand: 10 }).find((t) => /stacked VAH/.test(t.split(' · stacked value, ')[0]));
+  assert.ok(width(widened) > width(thin) * 3, `${thin} / ${widened}`);
+  void wide;
 });

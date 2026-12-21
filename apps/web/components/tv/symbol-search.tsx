@@ -33,8 +33,8 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 const isFuture = (h: SearchHit) => /^future/i.test(h.type);
-// Yahoo commodity futures look like GC=F; NSE futures look like RELIANCE1!.NFO / RELIANCE26NOVFUT.NFO.
-const isCommodity = (h: SearchHit) => isFuture(h) && /=F$/i.test(h.symbol);
+// Yahoo commodity futures look like GC=F, MCX ones like GOLDM1!.MCX; NSE futures look like RELIANCE1!.NFO / RELIANCE26NOVFUT.NFO.
+const isCommodity = (h: SearchHit) => isFuture(h) && /=F$|\.MCX$/i.test(h.symbol);
 const isFno = (h: SearchHit) => isFuture(h) && !isCommodity(h);
 
 function matchesTab(h: SearchHit, tab: Tab): boolean {

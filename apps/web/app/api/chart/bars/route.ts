@@ -365,7 +365,7 @@ export async function GET(req: Request) {
     }
     window = { from, to };
   }
-  if (/\.NFO$/i.test(symbol) || /1!$/.test(symbol)) {
+  if (/\.(NFO|MCX)$/i.test(symbol) || /1!$/.test(symbol)) {
     try {
       return await futuresBars(symbol, interval, range, window);
     } catch (e) {

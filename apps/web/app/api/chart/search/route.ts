@@ -52,10 +52,10 @@ async function futuresHits(q: string): Promise<SearchHit[]> {
     if (!seen.has(c.underlying)) {
       seen.add(c.underlying);
       out.push({
-        symbol: `${c.underlying}1!.NFO`,
-        display: `${c.underlying}1!`,
+        symbol: `${c.underlying}1!.${c.exchange === 'NSE' ? 'NFO' : 'MCX'}`,
+        display: c.exchange === 'NSE' ? `${c.underlying}1!` : `${c.underlying}1! · MCX`,
         name: `${c.name} Futures — front month (lot ${c.lotSize})`,
-        exchange: 'NSE',
+        exchange: c.exchange,
         type: 'futures',
       });
     }
@@ -68,7 +68,7 @@ async function futuresHits(q: string): Promise<SearchHit[]> {
         symbol: c.symbol,
         display: c.symbol.replace(/\.NFO$/, ''),
         name: `${c.name} Futures — exp ${new Date(c.expiry + 19_800_000).toISOString().slice(0, 10)}`,
-        exchange: 'NSE',
+        exchange: c.exchange,
         type: 'futures',
       });
     }

@@ -58,6 +58,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Trades', title: 'Trades taken (a location can give more than one). Each also passed the trend, the room to the target, reward ÷ risk and the stack check.' },
   { text: 'Won', title: 'Taken trades that made money after costs.' },
   { text: 'Lost', title: 'Taken trades that lost money (or broke even) after costs.' },
+  { text: 'Overlapped', title: 'Confirmed setups of this technique that were dropped because another location\u2019s trade was already open (or was the very same trade found by two locations). Click a number to list them and see which trade took their place.' },
 ];
 
 const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level' };
@@ -186,6 +187,13 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
               </td>
               <td className={`px-2 py-1.5 text-right ${r.won ? 'text-[#26a69a]' : 'text-[#787b86]'}`}>{r.won}</td>
               <td className={`px-2 py-1.5 text-right ${r.lost ? 'text-[#f23645]' : 'text-[#787b86]'}`}>{r.lost}</td>
+              <td className="px-2 py-1.5 text-right">
+                {r.refused.busy ? (
+                  <Open active={view?.source === r.source && view.why === 'busy'} onClick={() => toggle({ source: r.source, why: 'busy' })} title="List the setups dropped because another trade was open">
+                    <span className="text-[#f0b429]">{r.refused.busy}</span>
+                  </Open>
+                ) : <span className="text-[#787b86]">0</span>}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -203,6 +211,13 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
               <td className="px-2 py-1.5 text-right"><Stage value={total.taken} /></td>
               <td className="px-2 py-1.5 text-right text-[#26a69a]">{total.won}</td>
               <td className="px-2 py-1.5 text-right text-[#f23645]">{total.lost}</td>
+              <td className="px-2 py-1.5 text-right">
+                {refused.busy ? (
+                  <Open active={view?.source === 'all' && view.why === 'busy'} onClick={() => toggle({ source: 'all', why: 'busy' })} title="List the setups dropped because another trade was open">
+                    <span className="text-[#f0b429]">{refused.busy}</span>
+                  </Open>
+                ) : <span className="text-[#787b86]">0</span>}
+              </td>
             </tr>
           </tfoot>
         )}

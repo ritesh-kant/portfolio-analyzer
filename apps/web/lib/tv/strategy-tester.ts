@@ -27,6 +27,12 @@ export interface Levies {
  * NSE transaction charge ~0.00183 % a side, SEBI ₹10 a crore, stamp duty 0.002 % of the buy value, GST 18 %.
  */
 export const NSE_FUT_LEVIES: Levies = { sttSell: 0.0005, exchange: 0.0000183, sebi: 0.000001, stampBuy: 0.00002, gst: 0.18 };
+/**
+ * MCX non-agri futures (gold, silver, crude …): commodities transaction tax 0.01 % of the sell value, MCX transaction
+ * charge 0.0021 % a side (Zerodha's page quotes 0.0026 % for "group A" commodities: confirm against your broker's
+ * contract note), SEBI ₹10 a crore, stamp duty 0.002 % of the buy value, GST 18 %. Checked against broker fee pages 2026-12.
+ */
+export const MCX_FUT_LEVIES: Levies = { sttSell: 0.0001, exchange: 0.000021, sebi: 0.000001, stampBuy: 0.00002, gst: 0.18 };
 /** NSE cash stocks bought and sold the same day (MIS): STT 0.025% on the sell, NSE transaction charge 0.00297%, stamp 0.003% on the buy. */
 export const NSE_EQ_INTRADAY_LEVIES: Levies = { sttSell: 0.00025, exchange: 0.0000297, sebi: 0.000001, stampBuy: 0.00003, gst: 0.18 };
 
@@ -61,6 +67,16 @@ export const INSTRUMENTS: Instrument[] = [
     currency: 'INR',
     perOrder: true,
     levies: NSE_FUT_LEVIES,
+  },
+  {
+    id: 'MCXFUT',
+    label: 'MCX futures (lot and tick from the contract)',
+    pointValue: 1,
+    tick: 1,
+    commission: 20,
+    currency: 'INR',
+    perOrder: true,
+    levies: MCX_FUT_LEVIES,
   },
   {
     id: 'NSEEQ',
@@ -99,6 +115,7 @@ const byId = (id: string) => INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS
 
 /** The instrument a chart symbol trades: `NQ=F` → NQ, `NIFTY1!.NFO` → NSE futures …, anything else → custom. */
 export function instrumentFor(symbol: string): Instrument {
+  if (/\.MCX$/i.test(symbol)) return byId('MCXFUT');
   if (/\.NFO$|1!$/i.test(symbol)) return byId('NSEFUT');
   const root = /^([A-Z]+)=F$/i.exec(symbol)?.[1]?.toUpperCase();
   return INSTRUMENTS.find((i) => i.id === root) ?? byId('custom');
@@ -111,7 +128,7 @@ export function instrumentOf(cfg: CostCfg): Instrument {
 /** The instrument with the contract's own lot and tick filled in, and the settings' overrides applied. */
 export function contractSpec(cfg: CostCfg, contract?: ContractInfo) {
   const ins = instrumentOf(cfg);
-  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ';
+  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ' || ins.id === 'MCXFUT';
   const sized = nse || ins.id === 'custom';
   const pointValue = sized ? (cfg.lot ?? (nse ? contract?.lotSize : undefined) ?? ins.pointValue) : ins.pointValue;
   const tick = nse ? (contract?.tickSize ?? ins.tick) : ins.tick;
