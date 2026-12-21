@@ -197,6 +197,26 @@ export class ArStore {
     return this.tradesOf(account, { limit });
   }
 
+  /**
+   * The review list without the bulky per-trade detail (checklist, events, flow, warnings, gamma, settings): over a slow
+   * link those are ~80% of the bytes, and the detail view loads the full trade from /trade-chart. `settings` is kept
+   * on the newest trade only, which the page shows as "what the replays were run with".
+   */
+  async slimTrades(account: string, limit = 5000): Promise<BookedTrade[]> {
+    const rows = await this.trades
+      .find({ account }, { projection: { checklist: 0, events: 0, flow: 0, warnings: 0, gamma: 0, settings: 0 } })
+      .sort({ confirmTime: -1 })
+      .limit(limit)
+      .toArray();
+    const trades = rows.map(({ _id, ...t }) => ({ ...t, warnings: [], events: [], checklist: null, settings: {} }) as unknown as BookedTrade).reverse();
+    const newest = trades.reduce<BookedTrade | undefined>((a, t) => (!a || t.day >= a.day ? t : a), undefined);
+    if (newest) {
+      const full = await this.trades.findOne({ _id: `${account}:${newest.key}` }, { projection: { settings: 1 } });
+      if (full) newest.settings = full.settings;
+    }
+    return trades;
+  }
+
   async accounts(): Promise<string[]> {
     // an account with sessions but no trades (a replay that booked nothing) still gets its tab
     const [a, b] = await Promise.all([this.trades.distinct('account'), this.sessions.distinct('account')]);

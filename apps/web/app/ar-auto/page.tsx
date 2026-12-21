@@ -394,8 +394,10 @@ function tradeStory(t: BookedTrade): string {
   return `Risked ${risk} to make ${reward}. ${(t.outcome && OUTCOME_STORY[t.outcome]) ?? 'It was closed'}${held}.`;
 }
 
-function TradeDetail({ t, account, index, count, onPrev, onNext }: { t: BookedTrade; account: string; index: number; count: number; onPrev?: () => void; onNext?: () => void }) {
+function TradeDetail({ t: listTrade, account, index, count, onPrev, onNext }: { t: BookedTrade; account: string; index: number; count: number; onPrev?: () => void; onNext?: () => void }) {
   const [chart, setChart] = useState<{ key: string; data?: ArTradeChartResponse; error?: string } | null>(null);
+  // the list carries trades without their bulky detail; the chart response has the full trade
+  const t = chart?.key === listTrade.key && chart.data ? chart.data.trade : listTrade;
   useEffect(() => {
     const ctl = new AbortController();
     setChart({ key: t.key });
