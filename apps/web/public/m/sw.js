@@ -1,0 +1,27 @@
+/*
+ * Keeps the phone app's page on the phone. Opening the app answers from here at once and fetches the current page
+ * behind it, so a new version shows at the next open. Trade data never passes through: only /m itself is handled.
+ */
+const CACHE = 'ar-phone-v1';
+const PAGE = '/m';
+
+async function refresh() {
+  const res = await fetch(PAGE, { cache: 'no-cache' });
+  // never keep a redirect, an error page or anything that is not the page
+  if (res.ok && !res.redirected && (res.headers.get('content-type') ?? '').includes('text/html')) await (await caches.open(CACHE)).put(PAGE, res.clone());
+  return res;
+}
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(refresh());
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('ar-phone-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  if (e.request.mode !== 'navigate' || new URL(e.request.url).pathname !== PAGE) return;
+  const fresh = refresh();
+  e.waitUntil(fresh.catch(() => undefined));
+  e.respondWith(caches.match(PAGE).then((hit) => hit ?? fresh));
+});

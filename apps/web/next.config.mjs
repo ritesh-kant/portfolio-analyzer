@@ -4,8 +4,13 @@ const nextConfig = {
   poweredByHeader: false,
   // next/image is not used; this turns the /_next/image endpoint off (it has had unauthenticated RCE and DoS bugs).
   images: { unoptimized: true },
+  // The phone app is one static page (public/m/index.html) at /m; its service worker lives in /m/ but looks after /m.
+  async rewrites() {
+    return [{ source: '/m', destination: '/m/index.html' }];
+  },
   async headers() {
     return [
+      { source: '/m/sw.js', headers: [{ key: 'Service-Worker-Allowed', value: '/m' }] },
       {
         source: '/:path*',
         headers: [

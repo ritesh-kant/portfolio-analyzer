@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AR trades</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AR trades">
+<link rel="manifest" href="/m/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/m/icon-180.png">
+<!--
+  The phone app's Trades screen. One file, no framework, on purpose: the service worker (sw.js) keeps this file on the
+  phone, so opening the app waits for nothing. It holds no data and no secrets; every number comes from
+  /api/phone/home, which needs the Google sign-in. The numbers are worked out in lib/phone/home.ts.
+-->
+<style>
+:root { --ground: #0b0f0e; --card: #182120; --line: #202b28; --text: #eef4f1; --muted: #a3b5ad; --dim: #7f928a; --up: #3ed6a0; --down: #ff9180; --warn: #ffc36b; color-scheme: dark; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { background: var(--ground); -webkit-text-size-adjust: 100%; }
+body { margin: 0; color: var(--text); font: 17px/22px -apple-system, 'SF Pro Text', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 12px) 20px calc(env(safe-area-inset-bottom) + 32px); }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
+button:focus-visible { outline: 2px solid var(--up); outline-offset: 4px; border-radius: 6px; }
+h1, p { margin: 0; }
+[hidden] { display: none !important; }
+.top { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+.tabs { display: flex; gap: 20px; }
+.tabs button { min-height: 44px; font-size: 22px; font-weight: 700; color: var(--dim); }
+.tabs button[aria-pressed=true] { color: var(--text); }
+.auto { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); text-align: right; }
+.auto::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--dim); }
+.auto.on::before { background: var(--up); }
+.auto.warn { color: var(--warn); }
+.auto.warn::before { background: var(--warn); }
+.hero { padding: 26px 0 28px; }
+.big { font: 700 60px/64px ui-rounded, -apple-system, system-ui, sans-serif; letter-spacing: -1.5px; }
+.big.words { font-size: 44px; line-height: 50px; letter-spacing: -1px; }
+.big.long { font-size: 48px; }
+.sub { margin-top: 6px; font-size: 15px; line-height: 20px; color: var(--muted); }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.card { padding: 18px; margin-bottom: 12px; border-radius: 24px; background: var(--card); }
+.pair { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pair > :last-child { text-align: right; flex: none; }
+.name { font-weight: 600; }
+.card .name, .card .val { font-size: 19px; line-height: 24px; font-weight: 650; }
+.card .val { font-size: 22px; }
+.small { font-size: 14px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
+.rail { position: relative; height: 18px; margin: 20px 0 8px; }
+.rail i { position: absolute; top: 7px; height: 4px; border-radius: 2px; background: #34423e; }
+.rail b { position: absolute; top: 2px; width: 2px; height: 14px; margin-left: -1px; background: var(--muted); }
+.rail u { position: absolute; top: 0; width: 18px; height: 18px; margin-left: -9px; border: 4px solid var(--card); border-radius: 9px; background: var(--text); }
+.ends { display: flex; justify-content: space-between; font-size: 13px; line-height: 17px; color: var(--muted); }
+.day { display: flex; justify-content: space-between; padding: 18px 0 4px; }
+.row { min-height: 62px; border-bottom: 1px solid var(--line); }
+.row .val { font-weight: 600; }
+.row.slim { min-height: 54px; }
+.steps { display: flex; gap: 6px; }
+.steps i { width: 14px; height: 4px; border-radius: 2px; background: #34423e; }
+.steps i.done { background: var(--up); }
+svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
+.hint { margin-top: 28px; font-size: 14px; line-height: 19px; color: var(--muted); }
+#login { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; max-width: 480px; margin: 0 auto; padding: 0 20px calc(env(safe-area-inset-bottom) + 40px); background: var(--ground); }
+#login h1 { font-size: 40px; line-height: 46px; font-weight: 700; letter-spacing: -.8px; }
+#login p { margin: 8px 0 30px; line-height: 24px; color: var(--muted); }
+#login button { min-height: 54px; border-radius: 27px; background: #fff; color: #1f1f1f; font-weight: 600; }
+#login button:disabled { opacity: .6; }
+#login .note { margin: 16px 0 0; text-align: center; font-size: 14px; line-height: 19px; }
+</style>
+</head>
+<body>
+<main id="app" hidden>
+  <div class="top">
+    <div class="tabs"><button type="button" id="t-day" aria-pressed="true">Today</button><button type="button" id="t-month" aria-pressed="false">Month</button></div>
+    <div class="auto" id="auto" role="status"></div>
+  </div>
+  <div id="view"></div>
+  <p class="hint" id="install" hidden>To use this as an app, tap Share, then Add to Home Screen.</p>
+</main>
+<section id="login" hidden>
+  <h1>AR trades</h1>
+  <p>Your auto trades, on your phone.</p>
+  <button type="button" id="google">Sign in with Google</button>
+  <p class="note" id="login-note" role="status">Use the same account as the website</p>
+</section>
+<script>
+(() => {
+  const KEY = 'ar-home-v1';
+  const $ = (id) => document.getElementById(id);
+  let data = null, view = 'day', failed = '', timer = 0, busy = false;
+
+  // ---- words and numbers
+  const inr = (v) => { const n = Math.round(v); return (n > 0 ? '+' : n < 0 ? '−' : '') + '₹' + Math.abs(n).toLocaleString('en-IN'); };
+  const px = (v) => v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tone = (v) => (Math.round(v) > 0 ? 'up' : Math.round(v) < 0 ? 'down' : '');
+  const many = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const istDay = (ms) => new Date(ms + 198e5).toISOString().slice(0, 10);
+  const clock = (ms) => new Date(ms + 198e5).toISOString().slice(11, 16);
+  const date = (day, o) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
+  const dayName = (day) => {
+    const ago = (Date.parse(istDay(Date.now())) - Date.parse(day)) / 864e5;
+    return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : ago < 7 ? date(day, { weekday: 'long' }) : date(day, { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+
+  // ---- drawing: el('p.small', 'text') — text is always set as text, never as HTML
+  const el = (sel, ...kids) => {
+    const [tag, ...cls] = sel.split('.');
+    const n = document.createElement(tag);
+    n.className = cls.filter(Boolean).join(' ');
+    n.append(...kids.filter((k) => k != null));
+    return n;
+  };
+  const pair = (cls, name, text, val, v, under) =>
+    el('div.pair' + cls, el('div', el('div.name', name), text && el('div.small', text)), el('div', el('div.val.' + (v == null ? '' : tone(v)), val), under && el('div.small', under)));
+
+  const hero = (v, words, sub) => {
+    const text = words || inr(v);
+    const d = el('div.hero', el('h1.big.' + (words ? 'words' : (text.length > 9 ? 'long.' : '') + tone(v)), text), el('p.sub', sub));
+    const old = Date.now() - data.at > 90_000 && data.refreshMs;
+    if (failed || old) d.append(el('p.sub', (failed ? failed + ' ' : '') + 'Last updated ' + (istDay(data.at) === istDay(Date.now()) ? '' : date(istDay(data.at), { day: 'numeric', month: 'short' }) + ', ') + clock(data.at)));
+    return d;
+  };
+
+  const openCard = (o) => {
+    const rail = el('div.rail');
+    const part = (tag, css) => { const n = document.createElement(tag); n.style.cssText = css; rail.append(n); };
+    part('i', 'left:0;right:0');
+    if (o.at != null) {
+      const [a, b] = [o.entryAt, o.at].sort((x, y) => x - y);
+      part('i', `left:${a * 100}%;width:${(b - a) * 100}%;background:var(--${o.pnl >= 0 ? 'up' : 'down'})`);
+    }
+    part('b', `left:${o.entryAt * 100}%`);
+    if (o.at != null) part('u', `left:${o.at * 100}%`);
+    rail.setAttribute('role', 'img');
+    rail.setAttribute('aria-label', o.at == null ? 'No price yet' : `Price is ${Math.round(o.at * 100)} percent of the way from the stop to the target`);
+    return el('div.card', pair('', o.name, o.text, o.pnl == null ? '—' : inr(o.pnl), o.pnl, o.price == null ? 'waiting for a price' : 'at ' + px(o.price)), rail, el('div.ends', el('span', 'Stop ' + px(o.stop)), el('span', 'Target ' + px(o.target))));
+  };
+
+  const drawDay = () => {
+    const { today, open, closest, recent, auto } = data;
+    const out = [
+      today.closed
+        ? hero(today.net, '', many(today.closed, 'trade') + ' closed, after charges')
+        : hero(0, open.length ? many(open.length, 'open trade') : 'No trades' + (data.refreshMs ? ' yet' : ''), auto.tone === 'on' ? 'Watching the market' : auto.text === 'Market closed' ? 'The market is closed' : auto.text),
+      ...open.map(openCard),
+    ];
+    if (closest) {
+      const steps = el('div.steps', ...Array.from({ length: closest.of }, (_, i) => el('i.' + (i < closest.done ? 'done' : ''))));
+      out.push(el('div.card.pair', el('div', el('div.name', closest.name + ' is closest'), el('div.small', closest.done + ' of ' + closest.of + ' steps done')), steps));
+    }
+    for (const d of recent) {
+      if (d.day !== data.day) out.push(el('div.day.small', el('span', dayName(d.day)), el('span', inr(d.net))));
+      for (const t of d.trades) out.push(pair('.row', t.name, t.text, inr(t.net), t.net));
+    }
+    return out;
+  };
+
+  const drawMonth = () => {
+    const m = data.month, days = m.days.slice().reverse();
+    const out = [m.trades ? hero(m.net, '', many(m.trades, 'trade') + ' closed, after charges') : hero(0, 'No trades yet', 'This month')];
+    if (days.length > 1) {
+      const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+      const hi = Math.max(0, ...days.map((d) => d.net)), lo = Math.min(0, ...days.map((d) => d.net)), k = 126 / (hi - lo || 1), zero = 2 + hi * k, w = 350 / days.length;
+      svg.setAttribute('viewBox', '0 0 350 130'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'bars'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Result of each trading day this month');
+      const rect = (x, y, rw, h, fill) => { const r = document.createElementNS(NS, 'rect'); for (const [a, v] of Object.entries({ x, y, width: rw, height: h, fill })) r.setAttribute(a, v); svg.append(r); };
+      rect(0, zero - 0.5, 350, 1, '#34423e');
+      days.forEach((d, i) => { const h = Math.max(2, Math.abs(d.net) * k); rect(i * w + w * 0.17, d.net >= 0 ? zero - h : zero, w * 0.66, h, d.net >= 0 ? '#3ed6a0' : '#ff9180'); });
+      out.push(svg);
+    }
+    for (const d of m.days) out.push(pair('.row.slim', date(d.day, { day: 'numeric', month: 'short' }), many(d.trades, 'trade'), inr(d.net), d.net));
+    return out;
+  };
+
+  const draw = () => {
+    if (!data) return;
+    $('login').hidden = true;
+    $('app').hidden = false;
+    $('t-day').textContent = dayName(data.day);
+    $('t-month').textContent = date(data.day, { month: 'long' });
+    $('t-day').setAttribute('aria-pressed', view === 'day');
+    $('t-month').setAttribute('aria-pressed', view === 'month');
+    // saved numbers from earlier say nothing about whether auto runs now
+    const fresh = !data.refreshMs ? data.day === istDay(Date.now()) : Date.now() - data.at < 90_000;
+    $('auto').textContent = fresh ? data.auto.text : 'Checking';
+    $('auto').className = 'auto ' + (fresh ? data.auto.tone : 'off');
+    $('view').replaceChildren(...(view === 'day' ? drawDay() : drawMonth()));
+  };
+
+  // ---- loading: only while the screen is visible, as often as the answer asks (never, once the session is over)
+  const later = (ms) => { clearTimeout(timer); if (ms && !document.hidden) timer = setTimeout(load, ms); };
+  async function load() {
+    if (busy) return;
+    busy = true;
+    const ctl = new AbortController(), cut = setTimeout(() => ctl.abort(), 20_000);
+    let next = 30_000;
+    try {
+      const r = await fetch('/api/phone/home', { cache: 'no-store', signal: ctl.signal });
+      if (r.status === 401) {
+        data = null;
+        localStorage.removeItem(KEY);
+        $('app').hidden = true;
+        $('login').hidden = false;
+        next = 0;
+        return;
+      }
+      if (!r.ok) throw new Error('server');
+      data = await r.json();
+      failed = '';
+      next = data.refreshMs;
+      try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* storage full or off: it still works */ }
+      draw();
+    } catch (e) {
+      failed = navigator.onLine === false ? 'You are offline.' : e.message === 'server' ? 'The trades could not be read.' : 'No answer from the server.';
+      if (data) draw();
+      else { $('app').hidden = false; $('view').replaceChildren(el('div.hero', el('h1.big.words', 'No connection'), el('p.sub', failed + ' Trying again.'))); }
+    } finally {
+      clearTimeout(cut);
+      busy = false;
+      later(next);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) { draw(); load(); } });
+  window.addEventListener('online', load);
+  $('t-day').onclick = () => { view = 'day'; draw(); scrollTo(0, 0); };
+  $('t-month').onclick = () => { view = 'month'; draw(); scrollTo(0, 0); };
+
+  // ---- Google sign-in: the website's own (Auth.js), coming back here
+  $('google').onclick = async () => {
+    $('google').disabled = true;
+    try {
+      const { csrfToken } = await (await fetch('/api/auth/csrf', { cache: 'no-store' })).json();
+      if (!csrfToken) throw new Error('no token');
+      const f = document.createElement('form');
+      f.method = 'POST';
+      f.action = '/api/auth/signin/google';
+      for (const [name, value] of Object.entries({ csrfToken, callbackUrl: '/m' })) f.append(Object.assign(document.createElement('input'), { type: 'hidden', name, value }));
+      document.body.append(f);
+      f.submit();
+    } catch {
+      $('login-note').textContent = 'Sign-in could not start. Try again.';
+      $('google').disabled = false;
+    }
+  };
+  // back from Google with the page restored as it was left
+  window.addEventListener('pageshow', () => { $('google').disabled = false; });
+
+  // ---- start: the last numbers at once, then the new ones
+  try { data = JSON.parse(localStorage.getItem(KEY)); } catch { data = null; }
+  if (data) draw();
+  $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
+  load();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m' }).catch(() => {});
+})();
+</script>
+</body>
+</html>
