@@ -1,9 +1,8 @@
 import type { NewsItem, NewsKind } from './news-types';
 
 /*
- * What a company itself disclosed — never media. Same sources and rules as the
- * momentum watchlist (apps/portfolio-service mt-watchlist.ts): NSE corporate
- * announcements for India, SEC EDGAR for the US. An audit on 2026-09-24 found
+ * What a company itself disclosed — never media: NSE corporate announcements
+ * for India, SEC EDGAR for the US. An audit on 2026-09-24 found
  * media items were written after the move; filings carry the exchange's own
  * timestamp and mostly precede it.
  */

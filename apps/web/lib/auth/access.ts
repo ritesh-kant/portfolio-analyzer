@@ -1,5 +1,5 @@
 /**
- * Who may use this site. Every gate (Google sign-in, the middleware, /api/token, the broker and trader routes) asks
+ * Who may use this site. Every gate (Google sign-in, the middleware, the broker and trader routes) asks
  * this file, so there is one answer. No Next.js imports: it runs in the edge middleware and in plain node tests.
  */
 

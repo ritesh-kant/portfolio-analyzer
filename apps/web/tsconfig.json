@@ -15,8 +15,7 @@
       }
     ],
     "paths": {
-      "@/*": ["./*"],
-      "@portfolio-analyzer/shared-types": ["../../packages/shared-types/src/index.ts"]
+      "@/*": ["./*"]
     },
     "lib": ["dom", "dom.iterable", "esnext"],
     "isolatedModules": true,

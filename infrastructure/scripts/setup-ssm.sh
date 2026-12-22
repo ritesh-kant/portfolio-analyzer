@@ -41,27 +41,6 @@ echo
 read -r -p "MongoDB Atlas connection string (mongodb+srv://...): " MONGODB_URI
 put_param "MONGODB_URI" "${MONGODB_URI}" "MongoDB Atlas connection string"
 
-# ── Signal-engine API key ─────────────────────────────────────────────────────
-# Used to authenticate requests between trading-service and signal-engine.
-read -r -p "Signal-engine API key (generate a random secret): " SIGNAL_ENGINE_API_KEY
-put_param "SIGNAL_ENGINE_API_KEY" "${SIGNAL_ENGINE_API_KEY}" "API key for signal-engine authentication"
-
-# ── AI provider keys (optional — only fill the one you use) ──────────────────
-read -r -p "Anthropic API key (leave blank to skip): " ANTHROPIC_API_KEY
-if [[ -n "${ANTHROPIC_API_KEY}" ]]; then
-  put_param "ANTHROPIC_API_KEY" "${ANTHROPIC_API_KEY}" "Anthropic Claude API key"
-fi
-
-read -r -p "OpenAI API key (leave blank to skip): " OPENAI_API_KEY
-if [[ -n "${OPENAI_API_KEY}" ]]; then
-  put_param "OPENAI_API_KEY" "${OPENAI_API_KEY}" "OpenAI API key"
-fi
-
-read -r -p "Gemini API key (leave blank to skip): " GEMINI_API_KEY
-if [[ -n "${GEMINI_API_KEY}" ]]; then
-  put_param "GEMINI_API_KEY" "${GEMINI_API_KEY}" "Google Gemini API key"
-fi
-
 echo
 echo "=== Done. Parameters written under ${PREFIX}/ ==="
-echo "Next: deploy infrastructure/serverless.yml, then application services."
+echo "Next: deploy infrastructure/ecs-ar-trader.yml (it also reads UPSTOX_ANALYTICS_TOKEN, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from this prefix)."

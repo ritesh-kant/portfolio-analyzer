@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  The ECS cluster the AR auto trader runs in (infrastructure/ecs-ar-trader.yml, parameter ClusterName).
+
+# The live stack is called mt-scanner-prod: it was the momentum scanner's stack, and the cluster was created in it.
+# The scanner is gone (2026-12-22); the cluster stays because the AR trader's schedule starts its task there.
+#
+# DO NOT delete the mt-scanner-prod stack: that deletes the cluster and stops the AR trader.
+# To remove the scanner's leftovers instead, update that stack with this template. The logical id (Cluster) and the
+# name are unchanged, so CloudFormation keeps the cluster and deletes everything else, including the scanner's EFS
+# volume and the files on it. The scanner's ECR repository has DeletionPolicy Retain and must be deleted by hand.
+#   aws cloudformation deploy --region ap-south-1 --stack-name mt-scanner-prod \
+#     --template-file infrastructure/ecs-cluster.yml --parameter-overrides Stage=prod
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    # a mistaken stack delete must not take the AR trader's cluster with it
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ClusterName: !Sub portfolio-analyzer-mt-${Stage}
+
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
