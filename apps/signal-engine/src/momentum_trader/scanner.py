@@ -1,5 +1,5 @@
-"""Live paper-trading scanner — one long-lived process per session (ECS Fargate
-task, or `make mt-scan` locally).
+"""Paper-trading scanner — one long-lived process per session. No longer deployed
+(its ECS task was removed 2026-12-22); kept because the backtests import it.
 
     09:05  start: token → instruments → universe → prev closes, turnover, RVOL
            profiles (REST, cached) → subscribe FULL feed for every name

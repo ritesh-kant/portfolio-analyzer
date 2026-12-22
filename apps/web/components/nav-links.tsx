@@ -5,17 +5,10 @@ import { useRef } from 'react';
 import { usePathname } from 'next/navigation';
 
 export const APP_NAV_LINKS = [
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/tax', label: 'Tax' },
-  { href: '/signals', label: 'Signals' },
-  { href: '/trading', label: 'Trading' },
   { href: '/board', label: 'Board' },
-  { href: '/momentum', label: 'Momentum' },
   { href: '/ar', label: 'AR Strategy' },
   { href: '/ar-auto', label: 'AR auto' },
   { href: '/chart', label: 'Chart' },
-  { href: '/screener', label: 'Screener' },
-  { href: '/options', label: 'Options' },
 ] as const;
 
 export function NavLinks() {

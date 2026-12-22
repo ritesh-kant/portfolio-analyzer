@@ -29,8 +29,7 @@ def test_nse_session_clock_matches_the_scanner():
 
 
 def test_nse_process_start_has_no_code_constant_to_match():
-    """09:05 is set by the EventBridge cron in infrastructure/ecs-scanner.yml
-    (`cron(35 3 ? * MON-FRI *)` = 03:35 UTC), not by any Python constant. It is
+    """09:05 was the live scanner's start time, not a Python constant. It is
     recorded here so the US arm has somewhere to state its own wake time."""
     assert NSE.process_start == (9, 5)
     assert NSE.process_start < (NSE.session_start.hour, NSE.session_start.minute)

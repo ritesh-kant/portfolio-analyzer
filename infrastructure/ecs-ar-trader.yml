@@ -6,10 +6,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 # MongoDB (ar_auto_* collections) and exits itself after 15:45 IST (or at once on an NSE
 # holiday). Nothing is ever sent to a broker.
 #
-# Same pattern as infrastructure/ecs-scanner.yml (ARM64 Fargate, public subnet with a public
-# IP instead of a NAT gateway, secrets from SSM /portfolio-analyzer/<stage>/*), but a SEPARATE
-# stack: deploying or deleting it never touches the momentum scanner. It reuses the scanner's
-# ECS cluster by name (a cluster costs nothing).
+# ARM64 Fargate in a public subnet with a public IP instead of a NAT gateway; secrets from SSM
+# /portfolio-analyzer/<stage>/*. It runs in the cluster from infrastructure/ecs-cluster.yml, by name (that
+# cluster lives in the stack mt-scanner-prod: do not delete that stack).
 #
 # NOT DEPLOYED. Deploy (after the image is pushed, see apps/web/ar-trader/README.md):
 #   aws cloudformation deploy --region ap-south-1 --stack-name ar-trader-prod \
@@ -28,7 +27,7 @@ Parameters:
   ClusterName:
     Type: String
     Default: portfolio-analyzer-mt-prod
-    Description: Existing ECS cluster to run in (the momentum scanner's)
+    Description: Existing ECS cluster to run in (infrastructure/ecs-cluster.yml)
   SubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
     Description: PUBLIC subnets (the task needs egress to Upstox and Atlas; no NAT gateway)
@@ -224,10 +223,10 @@ Resources:
           Secrets:
             - Name: MONGODB_URI
               ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/MONGODB_URI
-            # the year-long read-only market-data token the scanner already uses on Fargate
+            # the year-long read-only market-data token
             - Name: UPSTOX_ANALYTICS_TOKEN
               ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/UPSTOX_ANALYTICS_TOKEN
-            # trade alerts on the momentum scanner's bot and chat (ar-trader/telegram.ts)
+            # trade alerts (ar-trader/telegram.ts)
             - Name: TELEGRAM_BOT_TOKEN
               ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_BOT_TOKEN
             - Name: TELEGRAM_CHAT_ID

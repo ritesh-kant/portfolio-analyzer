@@ -18,15 +18,7 @@ logger = logging.getLogger(__name__)
 # SSM path prefix — mirrors serverless.yml convention
 _SSM_PREFIX = "/portfolio-analyzer"
 
-_SECRETS_KEYS = (
-    "MONGODB_URI",
-    "SIGNAL_ENGINE_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
-    "NVIDIA_API_KEY",
-    "DEEPSEEK_API_KEY",
-)
+_SECRETS_KEYS = ("MONGODB_URI",)
 
 
 def bootstrap_secrets(stage: str = "dev") -> None:

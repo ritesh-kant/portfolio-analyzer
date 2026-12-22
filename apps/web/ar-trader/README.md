@@ -103,9 +103,9 @@ Tests: `lib/tv/ar-trader.test.mjs` (the feed decoder, the candles, the book, the
 
 ## Verified before building
 
-1. **Can the read-only token open the feed?** Yes. `UPSTOX_ANALYTICS_TOKEN` authorized the V3 market-data feed from this Mac (`wsfeeder-api.upstox.com`), and the socket opened and returned the segment status. **From AWS:** the momentum scanner's Fargate task opens the same V3 feed with the same SSM parameter (`/portfolio-analyzer/<stage>/UPSTOX_ANALYTICS_TOKEN`), and this task reads that parameter. Not yet proven from this task itself: that is the first thing the smoke run below shows.
-2. **The 2-connection limit.** The service opens exactly one socket. A reconnect closes the old socket first, and retries wait from 5 s up to 60 s. An auth refusal is not retried: the service exits with code 3 and the heartbeat reads "token needs refreshing". As of 2026-11-28 the momentum scanner's NSE start rule (`mt-scanner-start-prod`) is **DISABLED**, so the AR trader plus your Mac recorder use exactly the 2 connections. **If the scanner is re-enabled, three things want the feed during market hours and one will be refused.**
-3. **Holidays.** The NSE holiday list is the one the scanner uses (`calendar.ts`, hand-maintained and incomplete). There is also a no-data bailout: if nothing has traded by 09:25 and the feed reports NSE_FO not open, the service treats the market as closed today. The strategy flattens at `flatAt` (15:15), and a session break of over an hour flattens too.
+1. **Can the read-only token open the feed?** Yes. `UPSTOX_ANALYTICS_TOKEN` authorized the V3 market-data feed from this Mac (`wsfeeder-api.upstox.com`), and the socket opened and returned the segment status. **From AWS:** this task reads the token from SSM (`/portfolio-analyzer/<stage>/UPSTOX_ANALYTICS_TOKEN`).
+2. **The 2-connection limit.** The service opens exactly one socket. A reconnect closes the old socket first, and retries wait from 5 s up to 60 s. An auth refusal is not retried: the service exits with code 3 and the heartbeat reads "token needs refreshing". The AR trader plus your Mac recorder use exactly the 2 connections: a third user of the feed during market hours will be refused.
+3. **Holidays.** The NSE holiday list is `calendar.ts`, hand-maintained and incomplete. There is also a no-data bailout: if nothing has traded by 09:25 and the feed reports NSE_FO not open, the service treats the market as closed today. The strategy flattens at `flatAt` (15:15), and a session break of over an hour flattens too.
 
 ## Limits (read before trusting the numbers)
 
@@ -126,7 +126,7 @@ Tests: `lib/tv/ar-trader.test.mjs` (the feed decoder, the candles, the book, the
 
 ## Telegram alerts
 
-The live account sends a Telegram message, on the momentum scanner's bot and chat (SSM `TELEGRAM_BOT_TOKEN` /
+The live account sends a Telegram message, on the bot and chat set in SSM (`TELEGRAM_BOT_TOKEN` /
 `TELEGRAM_CHAT_ID`, given to the task by the stack), for: a new order, a fill, a stop moved to breakeven, an exit (points,
 R, ₹ gross) and a cancelled order, plus one "started" line each morning. Trailing-stop moves and candle-close revisions
 are not sent. Other accounts (`replay`, `smoke`) stay quiet. Code: `telegram.ts`; a failed send is logged without the
@@ -167,8 +167,8 @@ Steps, each one yours to approve:
    ```bash
    aws cloudformation deploy --region ap-south-1 --stack-name ar-trader-prod --template-file infrastructure/ecs-ar-trader.yml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Stage=prod ImageUri=<ecr-uri>:latest SubnetIds=<public subnets> SecurityGroupId=<sg>
    ```
-   Use the same subnets and security group as the scanner. The SSM parameters `MONGODB_URI` and `UPSTOX_ANALYTICS_TOKEN` already exist for the scanner.
-3. **Smoke test** (a green deploy does not mean the task starts): `aws ecs run-task …` (the stack's `RunNow` output, with the scanner's network configuration), then read its exit code and the log group `/ecs/portfolio-analyzer/ar-trader-prod`. On a market day it should log `feed open` and `segments: NSE_FO NORMAL_OPEN`. This is also the proof that the token works from AWS.
+   Use the subnet and security group in the live stack's parameters (`aws cloudformation describe-stacks --stack-name ar-trader-prod`). The SSM parameters `MONGODB_URI` and `UPSTOX_ANALYTICS_TOKEN` already exist. The cluster comes from `infrastructure/ecs-cluster.yml` (stack `mt-scanner-prod`; deleting that stack stops the trader).
+3. **Smoke test** (a green deploy does not mean the task starts): `aws ecs run-task …` (the stack's `RunNow` output, with the stack's network configuration), then read its exit code and the log group `/ecs/portfolio-analyzer/ar-trader-prod`. On a market day it should log `feed open` and `segments: NSE_FO NORMAL_OPEN`. This is also the proof that the token works from AWS.
 4. **Enable the schedule**: redeploy with `ScheduleState=ENABLED`. It runs at 09:05 IST, Mon–Fri.
 5. **Turn on "Auto paper"** in the AR model panel when you want it to place orders.
 

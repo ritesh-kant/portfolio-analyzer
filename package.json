@@ -31,7 +31,6 @@
     "bt:gex": "node research/backtests/gex_snapshot.mjs",
     "bt:gex:nifty": "node research/backtests/gex_snapshot.mjs --symbol NIFTY1!.NFO",
     "gex": "cd apps/signal-engine && .venv/bin/python scripts/nifty_gex.py",
-    "bt:import":"apps/signal-engine/.venv/bin/python research/backtests/import_trades_to_mongo.py",
     "ar:trader": "node --experimental-strip-types --no-warnings apps/web/ar-trader/main.ts",
     "ar:check": "node --experimental-strip-types --no-warnings apps/web/ar-trader/replay-check.ts",
     "ar:archive": "node --experimental-strip-types --no-warnings apps/web/ar-trader/archive-cli.ts",
@@ -45,12 +44,7 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.0.5",
     "prettier": "^3.4.2",
-    "serverless": "^4.5.0",
-    "serverless-dotenv-plugin": "^6.0.0",
     "turbo": "^2.3.3",
     "typescript": "^5.7.2"
-  },
-  "dependencies": {
-    "dotenv": "^17.4.2"
   }
 }
