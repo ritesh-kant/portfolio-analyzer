@@ -646,8 +646,8 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 type ValueBiasKey = 'fibValueBias' | 'gammaValueBias' | 'sessionValueBias' | 'valueStackValueBias' | 'ibValueBias';
 type ValueFlipKey = 'fibValueFlip' | 'gammaValueFlip' | 'sessionValueFlip' | 'valueStackValueFlip' | 'ibValueFlip' | 'valueMigrationFlip';
 
-type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib' | 'eqhInsideFib';
-type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio' | 'eqhFillRatio';
+type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib' | 'eqhInsideFib' | 'compositeInsideFib';
+type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio' | 'eqhFillRatio' | 'compositeFillRatio';
 
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
@@ -662,6 +662,7 @@ const GROUP_KEYS = {
     'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'allowOverlap',
     'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib',
     'equalHighs', 'eqhTrade', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib',
+    'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
@@ -674,7 +675,7 @@ const GROUP_IDS = Object.keys(GROUP_KEYS) as GroupId[];
 
 /** One collapsible section of the AR strategy settings; the header counts the settings that differ. */
 /** The location cards' on/off switches: a reset ↺ never changes them. */
-const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels', 'equalHighs']);
+const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels', 'equalHighs', 'compositeLevels']);
 
 /** What a reset-to-defaults icon needs: how many settings differ from his defaults, and how to put them back. */
 interface ResetDefaults {
@@ -872,13 +873,14 @@ export function ArStrategyFields({
   const fillRatio = (k: FillRatioKey) => ((v[k] ?? 0) > 0 ? v[k] : v.stackRatio ?? 3);
   const nested = (on: boolean | undefined) => (on ? ' inside the Fib zone' : '');
   const nestedAny =
-    (v.gammaLocations && v.gammaInsideFib) || (v.sessionLevels === 'on' && v.sessionInsideFib) || (v.valueMigration === true && v.valueMigrationInsideFib) || (v.valueStack === true && v.valueStackInsideFib) || (!!v.ibLevels && v.ibInsideFib) || (weeklyMode(v) !== 'off' && v.weeklyInsideFib === true) || (v.equalHighs === true && v.eqhInsideFib === true);
+    (v.gammaLocations && v.gammaInsideFib) || (v.sessionLevels === 'on' && v.sessionInsideFib) || (v.valueMigration === true && v.valueMigrationInsideFib) || (v.valueStack === true && v.valueStackInsideFib) || (!!v.ibLevels && v.ibInsideFib) || (weeklyMode(v) !== 'off' && v.weeklyInsideFib === true) || (v.equalHighs === true && v.eqhInsideFib === true) || (v.compositeLevels === true && v.compositeInsideFib !== false);
   const fvgOn = fvgMode(v) !== 'off';
   const weeklyOn = weeklyMode(v) !== 'off';
   const eqhOn = v.equalHighs === true;
-  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn;
+  const compositeOn = v.compositeLevels === true;
+  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn && !compositeOn;
   /** Location sources switched on: side by side only matters with two or more. */
-  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn, eqhOn].filter(Boolean).length;
+  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn, eqhOn, compositeOn].filter(Boolean).length;
   const locationPlan = noLocation
     ? 'Every location is off: no trades'
     : [
@@ -909,6 +911,9 @@ export function ArStrategyFields({
         eqhOn ? `broken equal highs retested from above (long only${eqhTradeOf(v) === 'k41n' ? ', his absorption entry' : ''})${nested(v.eqhInsideFib === true)}` : null,
         eqhOn && v.eqhRequireOutside ? 'equal-highs zone outside the previous value area' : null,
         eqhOn && v.eqhRequireStack ? `equal-highs fill in a ${fillRatio('eqhFillRatio')}× stacked imbalance` : null,
+        compositeOn ? `30-day composite value-area high and low${v.compositePoc === true ? ' and POC' : ''}${nested(v.compositeInsideFib !== false)}` : null,
+        compositeOn && v.compositeRequireOutside ? 'composite zone outside the previous value area' : null,
+        compositeOn && v.compositeRequireStack ? `composite fill in a ${fillRatio('compositeFillRatio')}× stacked imbalance` : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
         (v.fibZones || nestedAny) && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
         v.fibZones && v.requireStack ? `Fib fill in a ${fillRatio('fibFillRatio')}× stacked imbalance` : null,
@@ -1020,7 +1025,8 @@ export function ArStrategyFields({
     (v.valueStack === true && v.valueStackInsideFib) ||
     (!!v.ibLevels && v.ibInsideFib) ||
     (weeklyOn && v.weeklyInsideFib === true) ||
-    (eqhOn && v.eqhInsideFib === true);
+    (eqhOn && v.eqhInsideFib === true) ||
+    (compositeOn && v.compositeInsideFib !== false);
   /** The location settings as saved before the nested model: Fib zones traded, every level on its own. */
   const legacyLocations = v.fibZones && !v.gammaInsideFib && !v.sessionInsideFib && !v.valueMigrationInsideFib && !v.valueStackInsideFib && !v.ibInsideFib;
   const zoneFilters = (
@@ -1900,6 +1906,60 @@ export function ArStrategyFields({
           on: eqhOn,
           onChange: (on) => set({ equalHighs: on }),
           offNote: 'Off (default): equal highs are not read and add no location.',
+        })}
+        {sub('30-day composite levels (test)', ['compositeLevels', 'compositePoc', 'compositeInsideFib', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio'], <>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          One volume profile over the last 30 calendar days; its value area is where 70% of the volume traded. In his course
+          (video WEHgjZhg5bI 20:28–21:15) the composite is one of the finer levels he marks inside the premium or discount
+          zone. He never shows an entry at one. The only composite level in his recorded trades is the value-area high, as
+          a place to be careful: on 31 Jul he moved his stop up as a long got near it (GfyeI6OozqA 13:58).
+        </div>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Ours: taking a trade there at all (long from above if sellers fail, short from below if buyers fail), the value-area
+          low, the band (the gamma level band × ATR), a close through the band cancelling it, only sessions finished before
+          today, at least 10 of them, and the target of a level on its own (the nearer of the next composite level and the
+          next previous-session level, else today&apos;s high / low). The Location line says how many sessions were used and
+          when the chart holds less than 30 days. Chart only, the AR auto trader does not read it.
+        </div>
+        {insideFibCheck('compositeInsideFib', 'a composite level (cVAH / cVAL)')}
+        <Check
+          label="Also trade its POC (he uses it as context only)"
+          changed={changed('compositePoc')}
+          checked={v.compositePoc === true}
+          onChange={(on) => set({ compositePoc: on })}
+        />
+        <Check
+          label="Zone must sit outside the previous session’s value area"
+          changed={changed('compositeRequireOutside')}
+          checked={v.compositeRequireOutside === true}
+          onChange={(on) => set({ compositeRequireOutside: on })}
+        />
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Ours. Not the composite&apos;s own value area: these levels are its edges, so every zone would be refused.
+        </div>
+        <Check
+          label="Fill must be in a stacked-imbalance zone (estimated)"
+          changed={changed('compositeRequireStack')}
+          checked={v.compositeRequireStack === true}
+          onChange={(on) => set({ compositeRequireStack: on })}
+        />
+        {v.compositeRequireStack === true && (
+          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+            Stacked imbalance ratio
+            <select
+              value={fillRatio('compositeFillRatio')}
+              onChange={(e) => set({ compositeFillRatio: Number(e.target.value) })}
+              {...controlStyle('compositeFillRatio', 'w-40')}
+            >
+              <option value={3}>3× (ours, the AR trader&apos;s)</option>
+              <option value={4}>4× (his 400 % filter)</option>
+            </select>
+          </label>
+        )}
+        </>, {
+          on: compositeOn,
+          onChange: (on) => set({ compositeLevels: on }),
+          offNote: 'Off (default): the composite is not a location (value migration still shows it as context when that is on).',
         })}
         {sub('Thin fair value gaps (test)', ['fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">

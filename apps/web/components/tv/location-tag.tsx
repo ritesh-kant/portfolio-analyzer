@@ -11,6 +11,7 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   fvg: { text: 'FVG', name: 'Thin fair value gap (its low-volume node)', color: '#81c784' },
   weekly: { text: 'Weekly VA', name: 'Weekly value-area level (wVAH / wPOC / wVAL)', color: '#e0e0e0' },
   eqh: { text: 'Equal highs', name: 'Broken equal highs, retested from above', color: '#ffd54f' },
+  composite: { text: '30d composite', name: '30-day composite value-area level (cVAH / cVAL)', color: '#90a4ae' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {
@@ -112,7 +113,7 @@ export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Rec
 }
 
 export function LocationCounts({ counts }: { counts: Partial<Record<LocationSource, number>> }) {
-  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly', 'eqh'] as const).filter((k) => counts[k]);
+  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly', 'eqh', 'composite'] as const).filter((k) => counts[k]);
   if (!present.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">

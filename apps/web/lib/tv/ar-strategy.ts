@@ -288,6 +288,12 @@ export interface ArStrategyCfg {
   weeklyRequireOutside: boolean;
   /** Broken equal highs (`equalHighs`): the zone must sit outside the previous session's value area (OURS, as for a previous-session level). */
   eqhRequireOutside: boolean;
+  /**
+   * 30-day composite levels (`compositeLevels`): the zone must sit outside the PREVIOUS SESSION's value area (OURS, as
+   * for a previous-session level). Not the composite's own value area, which the other profile locations read: cVAH and
+   * cVAL are its edges, so every zone would overlap it and every setup would be refused.
+   */
+  compositeRequireOutside: boolean;
   /** Take a setup even when a step only warns (never when one fails). */
   allowWarnings: boolean;
   /** Fib zone: only fill inside a same-side stacked-imbalance zone (needs footprint data on the confirmation candle). */
@@ -306,6 +312,8 @@ export interface ArStrategyCfg {
   weeklyRequireStack: boolean;
   /** Broken equal highs (`equalHighs`): the same stacked-imbalance fill filter, its own switch. */
   eqhRequireStack: boolean;
+  /** 30-day composite levels (`compositeLevels`): the same stacked-imbalance fill filter, its own switch. */
+  compositeRequireStack: boolean;
   /** Order flow: the absorption candle trades at least this × the usual volume. */
   absorbVol: number;
   /** Order flow: the flip candle's delta is at least this share of its volume on the trade's side. */
@@ -429,6 +437,8 @@ export interface ArStrategyCfg {
   weeklyFillRatio: number;
   /** Broken equal highs (`equalHighs`): its fill filter's ratio; 0 = `stackRatio`. */
   eqhFillRatio: number;
+  /** 30-day composite levels (`compositeLevels`): its fill filter's ratio; 0 = `stackRatio`. */
+  compositeFillRatio: number;
   /**
    * Fib zones (week range / intraday swing, `range`) as locations of their own. false: a Fib zone is not traded by
    * itself; the legs are still followed, so the week range still sets the trend and each level's "only inside the Fib
@@ -461,6 +471,12 @@ export interface ArStrategyCfg {
   weeklyInsideFib: boolean;
   /** Broken equal highs (`equalHighs`): only inside a live Fib zone of the same direction. Default false: he marks no Fib zone for this trade. */
   eqhInsideFib: boolean;
+  /**
+   * 30-day composite levels (`compositeLevels`): only inside a live Fib zone of the same direction. Default true, also
+   * for old settings without the key: the one place he lists the composite as a level is the finer map inside premium
+   * (`WEHgjZhg5bI` 20:28–21:07).
+   */
+  compositeInsideFib: boolean;
   /**
    * Which location model the settings were saved under. 2 (default, 2026-12-19): Fib zones off by themselves, levels
    * inside the Fib zone. Absent (every preset, chart setting and trader control saved before): the keys of
@@ -652,6 +668,33 @@ export interface ArStrategyCfg {
    * trades exactly as before. Chart only.
    */
   equalHighs: boolean;
+  /**
+   * The 30-day composite profile's value-area high and low as locations (2026-12-22).
+   * HIS: inside the ~200-point premium zone he looks for "location within location or finer levels", and that "is when I
+   * start looking at the volume profile levels for the electronic trading hours, the regular trading hours, the
+   * composite of the past 30 days, and the weekly profiles … we begin to mark these levels out" (`WEHgjZhg5bI`
+   * 20:28–21:15). It is "a composite profile that looks over the past 30 days" (`eFWFD_fpW1Q` 10:48; also 21:30 of the
+   * course). On his chart of 28 Oct 2026 (frame 21:36) it holds every session, overnight and regular: POC about
+   * 29,840, value about 29,000–30,830; our NQ bars up to the same minute (30 calendar days, 70 %, 200 rows) give 29,835
+   * and 29,000–30,815. A two-humped month is unstable: the same read at that morning's 09:30 is 30,637 and 29,789–31,617.
+   * HE NEVER SHOWS AN ENTRY AT ONE. The only composite level in his recorded trades is the VAH, as friction: long from
+   * 28,040–28,080 on 31 Jul 2026, "we're approaching basically the composite profile value area high. So, I need to be
+   * careful … I trail the stop right below the open of this one minute candle" (`GfyeI6OozqA` 13:58–14:13). The POC and
+   * its high-volume node are context: "all the business is being done in this area" (`eFWFD_fpW1Q` 10:56–11:13), hence
+   * `compositePoc`, off.
+   * OURS (`compositeLevelsAt`): trading them at all in either direction (above = long if sellers fail there, below =
+   * short if buyers fail), the VAL, the band (`gammaBand` × ATR), a close through the band cancelling it, sessions
+   * finished before today only (his includes today so far; NQ adds the overnight at 09:30 ET), at least
+   * `COMPOSITE_MIN_SESSIONS` sessions, and the target of a level traded on its own: the nearer of the next composite
+   * level and a previous-session level's target. Inside the Fib zone the target is the leg's end, as for every nested level.
+   * false (default, and any preset or trader control without the key) = not read, trades exactly as before. Chart only.
+   */
+  compositeLevels: boolean;
+  /**
+   * `compositeLevels`: its POC is a location too. false (default): he only uses it as context and never trades from it.
+   * It is still a target for the other two.
+   */
+  compositePoc: boolean;
   /**
    * How a trade at broken equal highs (`equalHighs`) is taken. 'k41n' (default, and a missing key): his, from the same
    * example (`k41nIqVZaTg` 19:19–22:57, re-read 2026-12-22):
@@ -1070,6 +1113,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   valueStackRequireOutside: false,
   weeklyRequireOutside: false,
   eqhRequireOutside: false,
+  compositeRequireOutside: false,
   sessionLvn: false,
   valueMigration: false,
   fibValueBias: 'off',
@@ -1103,6 +1147,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   valueStackRequireStack: false,
   weeklyRequireStack: false,
   eqhRequireStack: false,
+  compositeRequireStack: false,
   ibRequireStack: false,
   absorbVol: 1.5,
   flipShare: 0.1,
@@ -1134,6 +1179,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   ibFillRatio: 0,
   weeklyFillRatio: 0,
   eqhFillRatio: 0,
+  compositeFillRatio: 0,
   // the Fib zone is a location by itself, and the frame for the levels inside it (y11pylpC-5M 28:19, 30:17)
   fibZones: true,
   gammaInsideFib: true,
@@ -1143,6 +1189,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   ibInsideFib: true,
   weeklyInsideFib: true,
   eqhInsideFib: false,
+  compositeInsideFib: true,
   locVersion: 2,
   gammaLocations: true,
   parallelZones: false,
@@ -1171,6 +1218,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   ibLevels: false,
   equalHighs: false,
   eqhTrade: 'k41n',
+  compositeLevels: false,
+  compositePoc: false,
   ibMinutes: 60,
   ibVwap: false,
   sessionProfile: 'candles',
@@ -1393,7 +1442,7 @@ export interface TradeFvg {
 }
 
 /** The four ways the strategy finds a location. */
-export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack' | 'fvg' | 'weekly' | 'eqh';
+export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack' | 'fvg' | 'weekly' | 'eqh' | 'composite';
 
 /** `weeklyLevels`: off, the developing week (his), or the last finished week. */
 export type WeeklyMode = 'off' | 'developing' | 'last';
@@ -1530,6 +1579,8 @@ interface Leg {
   wk?: boolean;
   /** The `equalHighs` location: broken equal highs, retested from above (long only). */
   eq?: EqualHighs;
+  /** A `compositeLevels` zone: cVAH, cVAL or (with `compositePoc`) cPOC. */
+  cp?: boolean;
   /** A weekly zone reached outside any Fib zone (`weeklyInsideFib`): when, for `levelFailure` (the touch itself is cleared). */
   outsideTouch?: number;
   /** The `fvg` location: the thin gap it is built on (c1's index, edges, CE and the LVN the zone sits on). */
@@ -1612,7 +1663,7 @@ interface LegCtx {
 }
 
 /** A gamma level's kind, or 'session': a previous-session level (`sessionLevels`). */
-type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'session stack' | 'ib' | 'fvg' | 'weekly' | 'equal highs';
+type LevelKind = GammaLevelInfo['kind'] | 'session' | 'session ticks' | 'session fallback' | 'session stack' | 'ib' | 'fvg' | 'weekly' | 'equal highs' | 'composite';
 const KIND_WORD: Record<LevelKind, string> = {
   flip: 'gamma flip',
   wall: 'wall',
@@ -1627,6 +1678,7 @@ const KIND_WORD: Record<LevelKind, string> = {
   fvg: 'thin fair value gap',
   weekly: 'weekly value area',
   'equal highs': 'broken equal highs',
+  composite: '30-day composite',
 };
 /** "HVL 29270.00 (gamma flip)", "P1 28860.00 (put wall, also Ab1·PV)", "Ab1·P2·nCV·CV 27265.00 (stacked strike)". */
 const levelName = (l: { name: string; price: number; kind: LevelKind; labels: string[] }) => {
@@ -1636,6 +1688,8 @@ const levelName = (l: { name: string; price: number; kind: LevelKind; labels: st
   if (l.kind === 'fvg') return `${l.name} ${l.price.toFixed(2)}${l.labels[0] ? ` (${l.labels[0]})` : ''}`;
   // `weeklyLevels`: "wVAH 25890.00 (weekly value area, developing week of 12-15, 3 sessions)"
   if (l.kind === 'weekly') return `${l.name} ${l.price.toFixed(2)} (weekly value area${l.labels[0] ? `, ${l.labels[0]}` : ''})`;
+  // `compositeLevels`: "cVAH 25890.00 (30-day composite, 21 sessions)"
+  if (l.kind === 'composite') return `${l.name} ${l.price.toFixed(2)} (30-day composite${l.labels[0] ? `, ${l.labels[0]}` : ''})`;
   // `equalHighs`: "EQH 20371.25 (4 equal highs 20371.00 · 20374.00 · 20372.00 · 20368.00, broken 03-25 02:30)"
   if (l.kind === 'equal highs') return `${l.name} ${l.price.toFixed(2)}${l.labels[0] ? ` (${l.labels[0]})` : ''}`;
   const what = l.kind === 'wall' ? (l.name.startsWith('C') ? 'call wall' : 'put wall') : KIND_WORD[l.kind];
@@ -1780,29 +1834,29 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
  * The stacked-imbalance ratio a leg's fill reads: its location's own `…FillRatio`, or `stackRatio` when that is 0.
  * Which location a leg belongs to is the same test `stackSkip` uses.
  */
-export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): number {
-  const own = leg.fvg ? (cfg.fvgFillRatio ?? 0) : leg.eq ? (cfg.eqhFillRatio ?? 0) : leg.wk ? (cfg.weeklyFillRatio ?? 0) : leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
+export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): number {
+  const own = leg.fvg ? (cfg.fvgFillRatio ?? 0) : leg.cp ? (cfg.compositeFillRatio ?? 0) : leg.eq ? (cfg.eqhFillRatio ?? 0) : leg.wk ? (cfg.weeklyFillRatio ?? 0) : leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
   return own > 0 ? own : cfg.stackRatio;
 }
 
 /** The value-migration bias a leg's location uses (`fibValueBias` …); the value-migration location has none. */
-export function valueBiasOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): ValueBiasMode {
-  const m = leg.fvg || leg.wk || leg.eq ? 'off' : leg.vs ? cfg.valueStackValueBias : leg.vm ? 'off' : leg.noun === 'gamma level' ? cfg.gammaValueBias : leg.noun === 'session level' ? cfg.sessionValueBias : leg.noun === 'ib level' ? cfg.ibValueBias : cfg.fibValueBias;
+export function valueBiasOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): ValueBiasMode {
+  const m = leg.fvg || leg.wk || leg.eq || leg.cp ? 'off' : leg.vs ? cfg.valueStackValueBias : leg.vm ? 'off' : leg.noun === 'gamma level' ? cfg.gammaValueBias : leg.noun === 'session level' ? cfg.sessionValueBias : leg.noun === 'ib level' ? cfg.ibValueBias : cfg.fibValueBias;
   return m === 'tag' || m === 'block' ? m : 'off';
 }
 
 /** Does a leg's location re-read value migration during the session (`fibValueFlip` …, `valueMigrationFlip`)? */
-export function valueFlipOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): boolean {
-  const f = leg.fvg || leg.wk || leg.eq ? false : leg.vs ? cfg.valueStackValueFlip : leg.vm ? cfg.valueMigrationFlip : leg.noun === 'gamma level' ? cfg.gammaValueFlip : leg.noun === 'session level' ? cfg.sessionValueFlip : leg.noun === 'ib level' ? cfg.ibValueFlip : cfg.fibValueFlip;
+export function valueFlipOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): boolean {
+  const f = leg.fvg || leg.wk || leg.eq || leg.cp ? false : leg.vs ? cfg.valueStackValueFlip : leg.vm ? cfg.valueMigrationFlip : leg.noun === 'gamma level' ? cfg.gammaValueFlip : leg.noun === 'session level' ? cfg.sessionValueFlip : leg.noun === 'ib level' ? cfg.ibValueFlip : cfg.fibValueFlip;
   return f === true;
 }
 
 /** A leg's noun as written in the checklist and on a trade: a `valueMigration` zone says so. */
-const nounOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): string => (l.fvg ? 'thin FVG' : l.eq ? 'broken equal highs' : l.wk ? 'weekly level' : l.vs ? 'stacked value' : l.vm ? 'value migration' : l.noun);
-const sourceOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): LocationSource => (l.fvg ? 'fvg' : l.eq ? 'eqh' : l.wk ? 'weekly' : l.vs ? 'stack' : l.vm ? 'value' : l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
+const nounOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): string => (l.fvg ? 'thin FVG' : l.cp ? 'composite level' : l.eq ? 'broken equal highs' : l.wk ? 'weekly level' : l.vs ? 'stacked value' : l.vm ? 'value migration' : l.noun);
+const sourceOf = (l: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): LocationSource => (l.fvg ? 'fvg' : l.cp ? 'composite' : l.eq ? 'eqh' : l.wk ? 'weekly' : l.vs ? 'stack' : l.vm ? 'value' : l.noun === 'gamma level' ? 'gamma' : l.noun === 'session level' ? 'session' : l.noun === 'ib level' ? 'ib' : 'fib');
 
 /** Does this leg's location count only inside a Fib zone ("location within location", `gammaInsideFib` …)? */
-export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq'>): boolean {
+export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): boolean {
   const src = sourceOf(leg);
   return src === 'gamma'
     ? cfg.gammaInsideFib
@@ -1818,7 +1872,9 @@ export function insideFibOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | '
               ? cfg.weeklyInsideFib !== false
               : src === 'eqh'
                 ? cfg.eqhInsideFib === true
-                : false;
+                : src === 'composite'
+                  ? cfg.compositeInsideFib !== false
+                  : false;
 }
 
 /** "the week range discount zone 25610.40–25702.10": a Fib zone in words. */
@@ -2016,6 +2072,7 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
     valueStack: sess && c.valueStack === true,
     weeklyLevels: sess ? weeklyMode(c) : 'off',
     equalHighs: false,
+    compositeLevels: false,
     ibLevels: ib,
     fvg: fvg ? c.fvg : 'off',
     levelFailure: false,
@@ -2028,6 +2085,7 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   // the weekly levels are their own location: bundled with the previous-session levels they displaced those trades (one location at a time per run)
   if (weeklyMode(c) !== 'off') sources.push({ ...only(false, false, false), weeklyLevels: weeklyMode(c) });
   if (c.equalHighs === true) sources.push({ ...only(false, false, false), equalHighs: true });
+  if (c.compositeLevels === true) sources.push({ ...only(false, false, false), compositeLevels: true });
   if (c.ibLevels) sources.push(only(false, false, false, true));
   if (fvgMode(c) !== 'off') sources.push(only(false, false, false, false, true));
   // `levelFailure`: its own run, so its zones never compete with another location's (the levels it reads are not traded in it)
@@ -2039,7 +2097,7 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   if (sources.length < 2) return runArStrategyOne(bars, opts);
   return mergeZoneRuns(
     bars,
-    sources.map((p, k) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1 })),
+    sources.map((p, k) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1, compositeNote: c.compositeLevels === true })),
     { allowOverlap: c.allowOverlap === true },
   );
 }
@@ -2142,6 +2200,8 @@ function runArStrategyOne(
      * another location's setup.
      */
     failureOnly?: boolean;
+    /** Side by side: write the 30-day composite on this run's location line though another run trades it (`compositeLevels`). */
+    compositeNote?: boolean;
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
     stacks?: { zones: StackZone[]; covered: boolean[] };
     /**
@@ -2359,7 +2419,7 @@ function runArStrategyOne(
     return zoneAt(set.zones, dir === 'long' ? 'buy' : 'sell', price, asOf, tol) ? 'zone' : 'none';
   };
   const stackSkip = (flag: StackFlag | null, leg: Leg) =>
-    !(leg.fvg ? cfg.fvgRequireStack === true : leg.eq ? cfg.eqhRequireStack === true : leg.wk ? cfg.weeklyRequireStack === true : leg.vs ? cfg.valueStackRequireStack : leg.vm ? cfg.valueMigrationRequireStack : leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
+    !(leg.fvg ? cfg.fvgRequireStack === true : leg.cp ? cfg.compositeRequireStack === true : leg.eq ? cfg.eqhRequireStack === true : leg.wk ? cfg.weeklyRequireStack === true : leg.vs ? cfg.valueStackRequireStack : leg.vm ? cfg.valueMigrationRequireStack : leg.noun === 'gamma level' ? cfg.gammaRequireStack : leg.noun === 'session level' ? cfg.sessionRequireStack : leg.noun === 'ib level' ? cfg.ibRequireStack : cfg.requireStack)
       ? null
       : flag === 'zone'
         ? null
@@ -2461,8 +2521,10 @@ function runArStrategyOne(
   };
   const wkMode = weeklyMode(cfg);
   const wkOn = wkMode !== 'off';
+  const cpOn = cfg.compositeLevels === true;
+  const cpNote = cpOn || opts.compositeNote === true;
   /**
-   * `weeklyLevels`: the candle today's weekly levels were read at: the session's first, then, where a session starts the
+   * `weeklyLevels` / `compositeLevels`: the candle today's levels were read at: the session's first, then, where a session starts the
    * evening before (NQ, 18:00 ET), the day session's first (09:30), so the week's profile holds the overnight trading he
    * sees when he marks his levels "before the market ever opened". NSE has no overnight: always the session's first.
    */
@@ -2487,6 +2549,26 @@ function runArStrategyOne(
       if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
     }
     return best ?? sessionTarget(sessionStart > 0 ? levelsAt(sessionStart) : [], dir, from, bars, sessionStart, i, skip);
+  };
+  /** `compositeLevels`: the composite as read at candle `asOf` of the session starting at `ss`, finished candles only (memoised). */
+  const composites = new Map<number, CompositeRead>();
+  const compositeAt = (ss: number, asOf: number): CompositeRead => {
+    if (!composites.has(asOf)) composites.set(asOf, compositeLevelsAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, COMPOSITE_ROWS), asOf));
+    return composites.get(asOf)!;
+  };
+  /**
+   * `compositeLevels` target (OURS, he gives none): the nearer of the next composite level past `from` (the POC
+   * included) and a previous-session level's target. The composite's levels lie weeks of trading apart, so alone they
+   * would often be out of reach for a trade closed the same day.
+   */
+  const compositeTarget = (dir: 'long' | 'short', from: number, i: number, skip: number): { name: string; price: number } | null => {
+    const long = dir === 'long';
+    let best = sessionTarget(sessionStart > 0 ? levelsAt(sessionStart) : [], dir, from, bars, sessionStart, i, skip);
+    for (const l of compositeAt(sessionStart, wkAsOf).levels) {
+      if (Math.abs(l.price - skip) < 1e-9 || (long ? l.price <= from : l.price >= from)) continue;
+      if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
+    }
+    return best;
   };
   const eqOn = cfg.equalHighs === true;
   /** `equalHighs`: the run's 15-minute candles, and the levels standing after each finished one (memoised per session). */
@@ -3084,13 +3166,13 @@ function runArStrategyOne(
       }
     }
     // ── weekly value-area levels (`weeklyLevels`): wVAH, wPOC, wVAL, each a zone as a previous-session level ──
-    if (wkOn) {
+    if (wkOn || cpNote) {
       const dayOpens = arMarket(tz).hasAsia && i > sessionStart && minute >= arMarket(tz).window.start && minuteOf(bars[i - 1]!.time, tz) < arMarket(tz).window.start;
       if (i === sessionStart || dayOpens) wkAsOf = i;
       // the overnight read's zones end where the day session's read takes over (not one a waiting entry came from)
       if (dayOpens)
         for (const l of [...sLegs.values(), ...failLegs.values()])
-          if (l.wk && !l.dead && pending?.leg !== l) {
+          if ((l.wk || l.cp) && !l.dead && pending?.leg !== l) {
             l.dead = 'expired';
             l.deadAt = i;
           }
@@ -3125,6 +3207,42 @@ function runArStrategyOne(
             s.zoneFar = dir === 'up' ? l.price - sBand : l.price + sBand;
           }
           const t = weeklyTarget(dir === 'up' ? 'long' : 'short', l.price, i, l.price);
+          [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
+          sessLegs.push(s);
+        }
+      }
+    }
+    // ── 30-day composite levels (`compositeLevels`): cVAH and cVAL (and cPOC), each a zone as a previous-session level ──
+    if (cpOn && sessionStart > 0 && sBand > 0) {
+      const cp = compositeAt(sessionStart, wkAsOf);
+      // marked before the open, so on the first candle the open says which side price is on (as `weeklyLevels`)
+      const ref = i === wkAsOf ? b.open : b.close;
+      for (const l of cp.levels) {
+        if (l.name === 'cPOC' && cfg.compositePoc !== true) continue;
+        for (const dir of ['up', 'down'] as const) {
+          const key = `c${wkAsOf}|${l.name}|${dir}`;
+          let s = sLegs.get(key) ?? null;
+          const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
+          if ((!s || again) && (dir === 'up' ? ref > l.price + sBand : ref < l.price - sBand)) {
+            const made = makeSessionLeg(l, dir, sBand, i);
+            made.cp = true;
+            if (i === wkAsOf) {
+              made.fromOpen = i;
+              made.seen = i - 1; // `bring` reads this candle too
+            }
+            made.level = { ...made.level!, kind: 'composite', labels: [`${cp.sessions} sessions`] };
+            if (cfg.compositeRequireOutside === true) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
+            made.trades = s?.trades ?? 0;
+            s = made;
+            sLegs.set(key, s);
+          }
+          if (!s || s.dead) continue;
+          if (s.touchIndex == null) {
+            // the band follows ATR until price reaches it
+            s.zoneNear = dir === 'up' ? l.price + sBand : l.price - sBand;
+            s.zoneFar = dir === 'up' ? l.price - sBand : l.price + sBand;
+          }
+          const t = compositeTarget(dir === 'up' ? 'long' : 'short', l.price, i, l.price);
           [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
           sessLegs.push(s);
         }
@@ -3264,7 +3382,7 @@ function runArStrategyOne(
         if (cfg.levelFailureKey && l.level && (l.level.name.startsWith('pLVN') || firstTouch.get(`${sessionStart}|${l.noun}|${l.level.name}`) !== l.key)) continue;
         const touched = l.outsideTouch != null && i - l.outsideTouch <= cfg.confirmWithin ? l.outsideTouch : l.touchIndex;
         if (l.dead !== 'invalidated' || l.deadAt !== i || touched == null || touched >= i) continue;
-        if (l.trades > 0 || !l.level || l.vm || l.vs || l.fvg || l.eq || l.fail || failLegs.has(`${l.key}|fail`)) continue;
+        if (l.trades > 0 || !l.level || l.vm || l.vs || l.fvg || l.eq || l.cp || l.fail || failLegs.has(`${l.key}|fail`)) continue;
         const m = makeFailureLeg({ ...l, touchIndex: touched, outsideTouch: undefined }, bars, i);
         failLegs.set(m.key, m);
         allLevelLegs.push(m);
@@ -3362,7 +3480,7 @@ function runArStrategyOne(
     // `gamma: 'levels'`, "the place to trade is the one price is in now": a location price reached and has since left,
     // while this candle trades in another live zone that price has reached, gives way to that one (26 Nov: the HVL
     // short stayed the location for an hour after price had dropped into the Fib zone and the put wall)
-    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || vmOn || vsOn || wkOn || eqOn || cfg.ibLevels || fvgOn) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
+    if ((cfg.gamma === 'levels' || cfg.sessionLevels === 'on' || vmOn || vsOn || wkOn || eqOn || cpOn || cfg.ibLevels || fvgOn) && active && !active.dead && active.touchIndex != null && !inZone(active, b)) {
       const others = [...(cfg.fibZones ? [weekLeg, swingLeg] : []), ...levelLegs].filter(
         (l): l is Leg => l != null && l !== active && !l.dead && l.touchIndex != null && inZone(l, b),
       );
@@ -3433,6 +3551,7 @@ function runArStrategyOne(
     if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
     if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
     const mtf = mtfAt ? mtfAt(i) : null;
+    if (cpNote) checks.location = compositeNote(checks.location, sessionStart > 0 ? compositeAt(sessionStart, wkAsOf) : null, b.close);
     if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close, cfg.valueMigrationFlip === true ? readAt(i, true) : null);
     if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close, stackOptsOf(cfg));
     if (open) {
@@ -3544,6 +3663,11 @@ function runArStrategyOne(
         } else if (leg.wk && leg.level) {
           // a weekly level: the next weekly level past the entry, else as a previous-session level (OURS)
           const t = weeklyTarget(dir, entryPx, i, leg.level.price);
+          target = t ? t.price : NaN;
+          leg.targetName = t?.name;
+        } else if (leg.cp && leg.level) {
+          // a composite level traded on its own (OURS); inside a Fib zone the leg's end replaces it below
+          const t = compositeTarget(dir, entryPx, i, leg.level.price);
           target = t ? t.price : NaN;
           leg.targetName = t?.name;
         } else if (leg.vs && leg.level) {
@@ -4580,7 +4704,7 @@ export function gammaEnvCheck(
   range: { high: number; low: number } | null = null,
 ): Check {
   const idea = leg.dir === 'up' ? 'long' : 'short';
-  const t = `${leg.vs || leg.wk || leg.eq ? nounOf(leg) : leg.noun} ${idea}`;
+  const t = `${leg.vs || leg.wk || leg.eq || leg.cp ? nounOf(leg) : leg.noun} ${idea}`;
   if (choppy) return { state: 'fail', kind: 'choppy', text: `${t}; ${choppy}` };
   if (dir == null) return { state: 'wait', kind: 'data', text: `${t}; not enough 1h/4h candles to read the market yet` };
   const legDir: Bias = leg.dir === 'up' ? 'bull' : 'bear';
@@ -4774,7 +4898,7 @@ const MIN_LEVEL_SESSION_SECS = 3 * 3600;
 
 /** A previous-session level (`sessionLevels`): PDH, PDL, pVAH, pPOC or pVAL. */
 export interface SessionLevel {
-  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}` | 'wVAH' | 'wPOC' | 'wVAL' | 'EQH';
+  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}` | 'wVAH' | 'wPOC' | 'wVAL' | 'EQH' | 'cVAH' | 'cPOC' | 'cVAL';
   price: number;
   /** Where a value-area level came from when `sessionProfile` is 'ticks': the ticks, or the candles (not covered). */
   src?: 'ticks' | 'fallback';
@@ -5154,6 +5278,69 @@ export function weeklyLevelsAt(
     to,
     label: `${developing ? 'developing ' : ''}week of ${monday}, ${list.length} session${list.length === 1 ? '' : 's'}`,
   };
+}
+
+/**
+ * `compositeLevels`: fewer finished sessions than this in the last 30 days give no levels (OURS). 30 calendar days hold
+ * about 21 NSE sessions; half of that is the least that still says more than the weekly and previous-session profiles.
+ */
+export const COMPOSITE_MIN_SESSIONS = 10;
+/** `compositeLevels`: profile rows. A month's range is several times a week's, so twice the range profile's 100 (OURS). */
+export const COMPOSITE_ROWS = 200;
+/** `compositeLevels`: history starting this long after the 30 days do still counts as covering them: a weekend plus a holiday. */
+const COMPOSITE_START_SLACK = 4 * 86400;
+
+/** `compositeLevels`: the 30-day composite as seen at a session's open. */
+export interface CompositeRead {
+  /** cVAH, cPOC and cVAL; empty with fewer than `COMPOSITE_MIN_SESSIONS` sessions. */
+  levels: SessionLevel[];
+  /** Finished sessions it is built from (the overnight part of today's, on NQ, not counted). */
+  sessions: number;
+  /** False: the chart's history starts later than the 30 days do, so the profile covers fewer days than his. */
+  covers: boolean;
+  /** "21 sessions" / "14 sessions: the chart's history is shorter than 30 days". */
+  label: string;
+}
+
+/**
+ * `compositeLevels` as seen at the start of the session starting at `ss`: one profile over the full sessions (at least
+ * `MIN_LEVEL_SESSION_SECS` long) that started in the `VM_COMPOSITE_DAYS` calendar days before it and finished before it,
+ * overnight trading included where there is any, 70 % value area, from the 1-minute candles when they cover the range
+ * (`profileOver`), else the chart's. `asOf` past `ss`: also the session's own candles before it (NQ's overnight at 09:30
+ * ET, as `weeklyLevelsAt`). Only finished candles: no look-ahead.
+ */
+export function compositeLevelsAt(bars: Bar[], fine: Bar[] | null, secs: number, starts: number[], ss: number, rows: number, asOf: number = ss): CompositeRead {
+  const since = bars[ss]!.time - VM_COMPOSITE_DAYS * 86400;
+  const recent: [number, number][] = [];
+  for (let k = 0; k < starts.length; k++) {
+    const a = starts[k]!;
+    const z = (k + 1 < starts.length ? starts[k + 1]! : ss) - 1;
+    if (z >= a && bars[a]!.time >= since && bars[z]!.time + secs - bars[a]!.time >= MIN_LEVEL_SESSION_SECS) recent.push([a, z]);
+  }
+  const covers = bars[0]!.time <= since + COMPOSITE_START_SLACK;
+  const n = recent.length;
+  const label = `${n} session${n === 1 ? '' : 's'}${covers ? '' : ": the chart's history is shorter than 30 days"}`;
+  if (n < COMPOSITE_MIN_SESSIONS) return { levels: [], sessions: n, covers, label };
+  const p = profileOver(bars, fine, secs, recent[0]![0], Math.max(recent[n - 1]![1], asOf - 1), rows, VALUE_AREA);
+  const levels: SessionLevel[] = p
+    ? [
+        { name: 'cVAH', price: p.vah },
+        { name: 'cPOC', price: p.pocPrice },
+        { name: 'cVAL', price: p.val },
+      ]
+    : [];
+  return { levels: levels.filter((l) => Number.isFinite(l.price)), sessions: n, covers, label };
+}
+
+/** `compositeLevels`: write the composite on the location line, with the sessions behind it. Words only. */
+export function compositeNote(check: Check, cp: CompositeRead | null, price: number): Check {
+  const at = (n: SessionLevel['name']) => cp?.levels.find((l) => l.name === n)?.price;
+  const [vah, poc, val] = [at('cVAH'), at('cPOC'), at('cVAL')];
+  const words =
+    vah != null && poc != null && val != null
+      ? `30-day composite (${cp!.label}): value ${val.toFixed(2)}–${vah.toFixed(2)}, POC ${poc.toFixed(2)}, price ${price > vah ? 'above' : price < val ? 'below' : 'inside'} it`
+      : `30-day composite not read: ${cp?.label ?? '0 sessions'} (at least ${COMPOSITE_MIN_SESSIONS} finished sessions needed, our minimum)`;
+  return { ...check, text: `${check.text} · ${words}`, ...(check.lines ? { lines: [...check.lines, { state: 'pass' as CheckState, text: words }] } : {}) };
 }
 
 /** `equalHighs`: his chart for this example is the 15-minute one (`k41nIqVZaTg` 18:53); a slower chart uses its own candles. */
@@ -5694,7 +5881,7 @@ function gammaLocationCheck(leg: Leg, b: Bar, cfg: ArStrategyCfg, c: LegCtx): Ch
   if (leg.touchIndex == null)
     return { state: 'wait', text: `${nounOf(leg)} ${name}: ${idea} if ${who} fail there, ${Math.abs(b.close - (leg.vs || leg.fvg ? leg.zoneNear : lv.price)).toFixed(2)} away (${leg.vs ? 'box' : leg.fvg ? 'thin part to the gap’s far edge' : 'band'} ${bandText})` };
   const insideFail =
-    leg.insideValue && (leg.fvg ? cfg.fvgRequireOutside === true : leg.eq ? cfg.eqhRequireOutside === true : leg.wk ? cfg.weeklyRequireOutside === true : leg.vs ? cfg.valueStackRequireOutside : leg.vm ? cfg.valueMigrationRequireOutside : leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
+    leg.insideValue && (leg.fvg ? cfg.fvgRequireOutside === true : leg.cp ? cfg.compositeRequireOutside === true : leg.eq ? cfg.eqhRequireOutside === true : leg.wk ? cfg.weeklyRequireOutside === true : leg.vs ? cfg.valueStackRequireOutside : leg.vm ? cfg.valueMigrationRequireOutside : leg.noun === 'gamma level' ? cfg.gammaRequireOutside : cfg.sessionRequireOutside)
       ? leg.vm || leg.vs || leg.wk
         ? 'zone overlaps the 30-day composite’s value area: where most of the business was done'
         : 'zone overlaps the previous session’s value area: a busy price'

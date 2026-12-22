@@ -63,7 +63,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Overlapped', title: 'Confirmed setups of this technique that were dropped because another location\u2019s trade was already open (or was the very same trade found by two locations). Click a number to list them and see which trade took their place.' },
 ];
 
-export const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level', eqh: 'Broken equal highs' };
+export const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level', eqh: 'Broken equal highs', composite: '30-day composite level' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */

@@ -476,7 +476,7 @@ Transcript read in full on 2026-11-29 (no frames). Ten short lessons; it restate
 5. **Target = the plan's next level**: the HVL (31 Jul plan), the put wall 27,690 (28 Jul, hit), the middle of
    Asia's range / 29,250 (22 Jul, hit). A counter-trend trade at a key level gets no hard target: trail, take 50.
 6. **Management**: trail to the open of the 5-minute candle once a friction level (Asia low) is taken; to the open of
-   the 1-minute candle near composite VAH; breakeven after ~40 pts (22 Jul, then stopped at breakeven).
+   the 1-minute candle near composite VAH (31 Jul, 13:58–14:13); breakeven after ~40 pts (22 Jul, then stopped at breakeven).
 7. **Timing**: most trades in the first 15–20 minutes after the 09:30 open. **Done once the plan's scenario has
    played out; no new plan mid-session; do not trade chop** (22 Jul: "no one should be trading this").
 8. **Gamma**: the regime is volatility context ("negative gamma: more volatility; FOMC eve: could coil"); HVL and the
@@ -534,7 +534,7 @@ are P&L recaps, prop-firm talks and motivational videos.
    - The 50% midpoint matters only when it coincides with that LVN.
    - The "first presented FVG" of a range gets priority (`_tzR 2:21`).
    - A 5m FVG that price closes through (inverted) invalidates the idea (`k41n 12:02`).
-5. **Previous day high/low; broken equal highs retested from above** (`k41n 10:04`). London high as a target.
+5. **Previous day high/low; broken equal highs retested from above** (`k41n 18:53–22:57`, corrected 2026-12-22: 10:04 is his fair-value-gap example; built as `equalHighs`, below). London high as a target.
 6. **Session-range projections** (`_tzR 4:50–6:17`, his free "Session Range Projections" script).
    - Inputs: Asia, London or NY range, or the previous 15m/1h/4h/D/W/M candle.
    - It draws high/low, 50%, and "deep premium/discount" OTE boxes.
@@ -547,7 +547,8 @@ are P&L recaps, prop-firm talks and motivational videos.
    - Positive gamma: no breakouts, take profit quickly.
    - Negative gamma: hold winners.
    - When gamma and order flow disagree, order flow wins.
-8. **Bias gate** (`pAtJ`, his free "MTF Sentiment Pro" script): a weighted vote of EMA/OBV/MACD/BB/RSI on 5m/15m/30m and 1h/4h/D/W. He enters only when the lower and higher timeframes agree.
+   - Re-read 2026-12-22, and what was built: "Gamma refinements" at the end of this file.
+8. **Bias gate** (`pAtJ`, his free "MTF Sentiment Pro" script): a weighted vote of EMA/OBV/MACD/BB/RSI **and VWAP** (the heaviest; missed in the first note) on 5m/15m/30m and 1h/4h/D/W. He enters only when the lower and higher timeframes agree. Built as `mtfBias`, at the end of this file.
 
 **Session rules said here:** stop after 2 losses; hard stop about 1.5 h after the open (`4m4h 17:47–18:19`). He marks two levels before the open and watches the footprint only there (`XEQ 14:30`).
 
@@ -1001,7 +1002,8 @@ the VAHs of several sessions, drew them as one level, or asked for a breakout be
   session "started breaking to the upside".
 - 6:10–6:27: "this area becomes pretty important … we should be trying to hold above it … sellers fail to reclaim back
   into prior value and then we can start searching for higher prices."
-- 6:27–9:53: the trade. Price comes down into the location, sellers are aggressive at the candle's extremes and get no
+- 6:27–9:53: the confirmation, shown on a footprint as an illustration ("let's just imagine for the sake of … the
+  argument", 6:54; it is "a little bit higher up than what I'm pointing at", 13:16), not a trade at this box. Price comes down into the location, sellers are aggressive at the candle's extremes and get no
   further, the candle closes above, buyers step in: "sellers fail to get back below where that ceiling was that we
   built for value area".
 - 12:04–12:29: "we created a ceiling here over multiple sessions that are clustering around the same area … over the
@@ -1014,9 +1016,10 @@ the VAHs of several sessions, drew them as one level, or asked for a breakout be
 - `XEQGkLfirgo` 9:36–11:52 (13 Aug 2026): "price had been struggling to get past that level for weeks. Value area highs
   kept stacking in the same area and past that we did have a monthly ceiling target … if buyers are able to push above
   this level and we can actually hold outside of it and if we see sellers try and reclaim it … and they fail", it opens
-  the way to the monthly ceiling. **Frame 10:00:** the level is a red box ≈ 29,898–29,952; price rose into it from
-  29,820 overnight and "opened up right at this level"; the open candle pushed down to ≈ 29,880, buyers took over, long
-  ≈ 29,902, stop ≈ 29,861, about 100 points to ≈ 30,000, the bottom of the monthly-ceiling zone (≈ 30,000–30,110).
+  the way to the monthly ceiling. **Frames 10:00–11:40:** the level is a red box 29,900–29,950; price rose into it
+  overnight and "opened up right at this level". The 5-minute OPENING candle alone is the setup: open ≈ 29,912, low 29,863
+  (big sell orders at the extreme), close ≈ 29,947, delta +2,616 in total. Long 29,901.75, stop 29,861.50, box target
+  30,010.25; the monthly-ceiling zone starts at 30,000. (The first notes said low ≈ 29,880 and box 29,898–29,952.)
   "After the entry … we start pushing above this area": **no breakout before the entry** in this trade.
 - He gives no number for "clustering", does not say how the monthly ceiling is built, and shows only the ceiling and
   longs: no floor, no short.
@@ -1032,11 +1035,12 @@ same day and corrected (see "Review" below).
   last three are read; when they do not cluster, the three before the previous session are read, and used when that
   session closed at or above their box (it moved up into or through the ceiling, his overnight session). **Ours:** NSE
   has no overnight session, so his three profiles (RTH, ETH, prior RTH) are three regular sessions.
-- **Long location:** once a candle closes at or above the box's bottom (price up at the ceiling, as on 13 Aug, or
-  through it, as in `eFWFD`). Price trading in the box is the touch.
+- **Long location:** from the open when the session opens at or above the box's bottom (since 2026-12-22: the opening
+  candle can itself be the touch, as on 13 Aug), else once a candle closes there. Price trading in the box is the touch.
 - **Confirmation, entry, stop:** the model's own footprint rules, unchanged (sellers aggressive, no result, dominance
   shifts; "the candle closes above").
-- **Cancel:** a candle closing below the box ("back below that ceiling", accepted back into prior value).
+- **Cancel:** a candle closing below the box ("back below that ceiling"). **Ours:** ONE close; he says "accept below prior
+  value and … build value down here" (12:59). A later close back at or above its bottom makes it a location again.
 - **Target:** the monthly ceiling past the entry. **Ours:** read as the high of the last 30 days' full sessions; when
   price is already past it, the next previous-session level, else today's high.
 - **Ours:** "clustering" = the highs lie within 0.25 (`VS_SPREAD`) of those sessions' average value-area height. His
@@ -1082,6 +1086,29 @@ ticks, charges included), off vs on, corrected version:
   away and costs would dominate. One cleaner example per shape: `TATACHEM` 21 Apr 2026, box 709.69–711.07 (VAHs 709.69 ·
   711.07 · 710.75), long 710.63 stop 709.02, trailed out +1.1R. Estimates are a test switch, not the base rule (it
   confirms from recorded ticks only). Not adopted: negative on this sample.
+- **Final check against the videos (2026-12-22).** Mistake found and fixed: the location was created only at a candle's
+  close, so the opening candle could never be the touch, and his own 13 Aug trade was missed. Now a session opening at
+  or above the box's bottom has it from the first candle. Effect: box reached on 110 stock-days instead of 105 (`test`
+  preset, 80 stocks), the same 10 trades; the 155 recorded sessions are unchanged (48 trades, 3 boxes reached).
+  Still different from the videos:
+  - His 13 Aug flip is inside ONE 5-minute candle. The shared footprint rules need the selling and the shift in
+    separate candles, at every location, so that exact candle confirms at the earliest on the next one. Since the same
+    day `oneCandle` (next bullet, off by default) reads it.
+  - `valueStackInsideFib` is on for new settings (the nested model, from his premium / discount videos): the box then
+    counts only inside a Fib zone and the target is the Fib leg's end, not the monthly ceiling. Neither video does this;
+    "volume profile levels, gamma levels, or premium and discount" (`eFWFD` 22:27). Off = his rule here.
+  - The chart's box (volume profile settings) always uses his 3-session rule, not the tuning knobs.
+- **`oneCandle`: both steps inside one candle (2026-12-22, off by default, chart-only, every location and `flowRule`).**
+  From `XEQ` 10:45–11:32. Long: the candle makes the low since the touch; net selling in the lowest third of its range,
+  which lies below its open; it closes green with its whole delta positive. The third is **ours**. Tried only when the
+  `flowRule` does not confirm; not for the k41n gap recipe. It enters after the candle closes, he entered inside it
+  (29,901.75; the close was about 29,947), so `entry: 'mid'` is nearer to his fill. Replay, off → on (nothing tuned):
+  - 155 recorded sessions, default settings: 48 → 56 trades, net −₹32,026 → −₹34,859, median −₹563 → −₹623.
+  - The same with `entry: 'mid'`: 49 → 57 trades, net −₹27,179 → −₹33,523, median −₹613 both.
+  - `test` preset as saved 2026-12-22 10:41 (Fib zones, week range), same sessions: footprint confirmed 17 → 20, still 1
+    trade; the same with the stacked box on.
+  - 80 stocks, estimated footprints, `test` preset as of 2026-12-21 with the stacked box, no shorts, no costs: 10 → 14 trades, mean
+    −0.63R → −0.67R; with `entry: 'mid'` 11 → 14, −0.56R → −0.43R. Median −1R everywhere. Too few trades to judge.
 - **Tuning knobs (2026-12-21, all OURS, defaults = his rule, chart-only):** `valueStackSessions` (3), `valueStackLookback`
   (0: the tightest N of the last M sessions), `valueStackSpread` (0.25), `valueStackMinBand` (% of price, 0),
   `valueStackPrior` (true), `valueStackShort` (false: clustered lows, a short). Stock sweep on the user's `test`
@@ -1440,7 +1467,7 @@ runner, and is taken his way:
 | Delta flip: "goes from being in the negative … to being in the positive" | 11:22, 13:30–13:55 | the next candle: delta positive, closes green, does not trade below the absorption candle; absorption delta must be negative |
 | … or the absorption candle itself flips it | 19:44–20:07 | absorption candle with positive delta after a candle with negative delta: confirmed on its own close |
 | Breaking the absorption candle invalidates the setup | 15:16, 20:29 | a flip candle that trades past it does not confirm |
-| Entry: a limit "one or two points above the POC", wait for the retest, don't chase | 14:12–14:53 | limit at the top of the absorption candle's POC row (bottom, for a short), rests `entryWait` candles (**ours**: one footprint row, the wait) |
+| Entry: a limit "one or two points above the POC", wait for the retest, don't chase | 14:12–14:53 | limit at the top of the absorption candle's POC row (bottom, for a short), rests until the flat time (since 2026-12-22, was `entryWait` candles; **ours**: one footprint row, ending at the flat time) |
 | Stop "right below the candle" | 14:20, 15:32 | the absorption candle's low − `stopBuffer` × ATR (the buffer is **ours**) |
 | Target "a one to two on all these examples" | 15:40 | 2R (`FVG_K41N_R`); no level filter |
 | Buyers absorbed after entry (POC above the body, on the ask) "in this fair value gap that was on the way down" → stop to breakeven; POC there on the bid = "we do not care" | 15:56–16:54, 18:14; frame 16:41 | that candle, in an opposing gap overhead (a bearish 3-candle gap made after the trade's gap and before the fill, above the entry, not closed through), moves the stop to the entry; otherwise held to the target or the stop. Corrected 2026-12-21: first built as "in the trade's own gap", which the frame contradicts (the candle he acts on, ~20,905, is above his gap's top ~20,878). The window of gaps is **ours** |
@@ -1477,8 +1504,8 @@ Also: his FVG trade now never becomes a runner, whatever `runner` says (he takes
 Not changed, our rules that could refuse his k41n example (no data to settle it):
 - **Touch at the thin part** (34Mh 10:05) vs **the whole gap** (k41n: his absorption candles wicked only into the top of
   a ~90-point gap, 20,787–20,878; the gap was marked on candlesticks, so its thin part cannot be seen).
-- **`confirmWithin` 10 candles + the still-thin re-check at the next touch**: he sat in the top of the gap ~11–12
-  five-minute candles (≈17:05 → 18:05) before the absorption candle.
+- **`confirmWithin`**: this section first said he sat in the gap ~11–12 candles before the absorption candle. Wrong: read
+  off his delta strip it is 4 (17:15 → 17:35), so 10 (and the default 6) allows his example. See the third review below.
 - Strategy-wide steps he does not show (window, 4h trend, sideways block, `minVolume`); his second example's London-high
   target (21:12, discretion).
 
@@ -1515,6 +1542,29 @@ the still-thin check reads only what traded before the touch.
 Tests: `ar-fvg.test.mjs` 29 (new: a straddling POC row is refused; FVG against the trend fails under 'block', 'warn' and
 'extremes' while a gamma level keeps its own rules). `lib/tv` 477, tsc clean (one timing test,
 `ar-stock-recorder.test.mjs`, failed once under full-suite load and passes alone 3/3; not FVG code).
+
+### Third review, against his chart frames (2026-12-22) and two more fixes
+
+`34MhSJsRF_M` and `k41nIqVZaTg` re-read in full; k41n frames at 12:18, 14:26, 15:03, 16:48 read candle by candle
+(5-minute, delta strip): first dip into the gap 17:15 → absorption 17:35 (delta −915, POC ~20,862, gap 20,787–20,878) →
+flip 17:40 (+156) → fill **18:00** → buyer absorption 18:25 (POC ~20,915, on the ask, above the body) in the gap left on
+the way down (~20,904–20,922). Our rules on that sequence differed in two places, both fixed for `fvgTrade: 'k41n'` only:
+1. **The order rests until the flat time.** It was cancelled after `entryWait` (3) candles; his filled on the 4th after
+   the flip, so his own trade would have been missed. He gives no limit ("we want to see it come back, we need to be
+   patient", 14:44). OURS: ending it at the flat time, and keeping it even if price first runs to where the target is.
+2. **The POC itself must be in the gap** (its row at least partly): "absorbed by the buyers somewhere in this area" (11:54),
+   "a POC at the key area" (6:59). Before, a candle that only dipped into the gap passed with its POC above or below it.
+   Same for the breakeven candle: "absorbed a little bit in this fair value gap" (16:47). OURS: read strictly, so a POC
+   one row under the gap's edge is refused.
+
+Before / after, 14 recorded sessions (30 Nov + 8 Dec, 7 futures, preset `fvg-k41n`): 1 trade → 0. RELIANCE 30 Nov long
+(+2R before charges) is gone, its POC row 1387.00–1387.25 being under the gap 1387.40–1389.60; BANKNIFTY 30 Nov's unfilled order is
+gone too (POC 63,980–63,985 under 64,000–64,040). Far too few to judge profit; the 155-session replay is still to run.
+
+Still open: a touch needs the thin part nearest the CE (34Mh 10:05), while his k41n absorption low (~20,837) stopped above
+the CE (~20,832). His frames do not show which rows of that gap were thin, so whether we would take it is unknown.
+
+Tests: `ar-fvg.test.mjs` 32 (3 new), `lib/tv` 489/489, tsc clean.
 
 ## Whole-model calculation audit (2026-12-09)
 
@@ -1745,7 +1795,7 @@ week = 3+ full sessions, 70 % value area from 1-minute candles when they cover i
 no look-ahead), zones made with `makeSessionLeg` (band `gammaBand` × ATR, OURS) and flagged `wk`, source `'weekly'`, their
 own `weeklyRequireOutside` (reads the 30-day composite's value area, as `valueMigration` / `valueStack` do: OURS),
 `weeklyRequireStack`, `weeklyFillRatio` (0 = `stackRatio`), `weeklyInsideFib` (default true with `locVersion` 2, false in
-`LEGACY_LOCATIONS`). No value bias / flip of its own. Parallel runs put it in the previous-session bundle; level failure
+`LEGACY_LOCATIONS`). No value bias / flip of its own. Parallel runs give it a run of its own; level failure
 includes it. UI: "Weekly value-area levels (test)" card in `indicator-dialog.tsx`, labels in `strategy-tester-panel.tsx`,
 tag "Weekly VA" (`location-tag.tsx`), funnel row (`location-funnel.tsx`, `recorded-futures.ts`), all keys in
 `CHART_ONLY_KEYS` (the trader's control is never given them by the chart). Not drawn on the chart yet.
@@ -1792,6 +1842,46 @@ little time to be stopped, and the wide 2.2 R target turns into a time exit in p
 rule ('range' v1) that already showed 12/12 on these days and has never traded live; treat it as an in-sample fit, not an
 edge. Report only, the trader was not changed.
 
+### Weekly levels re-checked against his real trade day (2026-12-22)
+
+The replay table above is from before these fixes. Both transcripts were read in full again and his chart of
+**Thu 19 Nov 2026** (`KYzWjSurVqE`, frames 6:42, 7:43, 8:25, 11:50; screen clock in Pacific time) rebuilt on our NQ bars.
+His weekly lines read about VAH 27,507 / VAL 26,863 (box 27,501-27,516; short about 27,516, stop 27,541, target about 1:1).
+
+| | His | Ours before | Ours now |
+|---|---|---|---|
+| Same candles as his screen (to 16:27 ET), 100 rows | 27,507 / 26,863 | - | 27,517 / 26,878 |
+| wVAH the strategy used that morning | about 27,507 on screen (he says it may have moved since the open) | 27,324 | 27,453 |
+
+**Fixed:**
+1. *NQ's week started a day late.* The Sunday 18:00 ET session was put in the week before. His weekly lines start at
+   Sunday evening. `tradingWeekOf` (start + 6 h). NSE is not affected.
+2. *NQ's levels ignored the overnight session.* Read again at 09:30 ET with the overnight candles in it.
+3. *30 rows were too few.* At least 100 (`RANGE_ROWS`), as for the range profile. This one moves NSE levels too.
+4. *His own trade was refused.* It was about 42% up the range, not in premium, so "only inside the Fib zone" (on by default)
+   blocked it, and also erased the touch the failure needs. A failed weekly level now needs no Fib zone.
+5. *The first candle could miss a level.* The open now decides which side price is on, since he marks levels before it.
+
+**Still not his:** wPOC and wVAL as places to trade (he shows them; both videos only trade the VAH), the band, the target,
+NSE's Monday fallback. On 19 Nov the short zone now appears (10:22 on 1m, 10:25 on 5m, estimated footprint; he was in by
+about 10:18) but the confirmation rule does not fire on it, so **his trade is still not reproduced**. `valueMigrationAt`
+had the same Sunday grouping on NQ; fixed the same day with `tradingWeekOf`. On the NQ cache (Sep-Nov) the weekly read or the
+bias changed on 11 of 46 sessions; NSE and MCX day sessions read exactly the same.
+
+**Replay after the fixes** (same 155 sessions and config; weekly keys off = identical trades to the code before, 155 of 155):
+
+| Variant | Trades | Winners | Net Rs | Weekly trades (won) | Weekly net Rs |
+|---|---|---|---|---|---|
+| off | 10 | 10 | +28,222 | - | - |
+| developing, before the fixes | 21 | 13 | +11,333 | 11 (3) | -16,889 |
+| developing | 20 | 13 | +17,168 | 10 (3) | -11,054 |
+| developing, only inside the Fib zone | 11 | 10 | +26,781 | 1 (0) | -1,440 |
+| last finished week | 17 | 11 | +21,949 | 7 (1) | -6,273 |
+| developing + level failure | 20 | 13 | +17,168 | 10 (3), none from a failure | -11,054 |
+| developing, outside composite + stacked fill | 11 | 11 | +31,857 | 1 (1) | +3,635 |
+
+Still not adopted: the one good row is a single trade.
+
 ## Fib zone checked against the videos (2026-12-21, the new default)
 
 Watched frame by frame: `y11pylpC-5M` (premium & discount, full transcript + 2:50, 3:50, 9:52, 21:40–28:20),
@@ -1800,7 +1890,7 @@ Watched frame by frame: `y11pylpC-5M` (premium & discount, full transcript + 2:5
 | His rule | Where | Our code before | Now |
 |---|---|---|---|
 | Levels 0.5, 0.62, 0.705, 0.788, 0.886, 1.1; zone 0.705–0.886 | y11 7:13, slide 7:05 | same | same |
-| Range = significant swing high/low; hourly ≈ last week | y11 2:26, C 17:59, 19:10 frame | 7-day high/low (his 28 Oct zone to 2 pts) | same |
+| Range = significant swing high/low; hourly ≈ last week | y11 2:26, C 17:59, 19:10 frame | 7-day high/low (his 28 Oct zone to 2 pts) | **approximation**, see "Second check"; its older end is now a swing (`rangeAnchor`) |
 | One side only, in the higher-timeframe bias | y11 8:05–8:42, 10:19–11:19 | week range direction must agree with the 4h structure | same |
 | **Profile from the range's first swing, extended right to now** | 4m4ht 5:30 ("extend … to the right so that we can see all the volume from this existing range"); frames y11 9:52, course 8:40, C 19:10, 4m4ht 6:15 | the leg's own candles only | **`fibValue: 'range'`**: grown candle by candle to the candle before now, frozen at the touch |
 | **Discount = the part of the zone below VAL** (premium above VAH) | course 9:20 ("I'm using this area for discount that is below value area"), 9:50 ("break out of value area high to then fail in my zone") | the whole zone had to lie past value, else refused | **part**: with `requireOutsideValue` the zone is reached where price is in it AND past value (the nearer of 0.705 and VAL); wholly inside value fails |
@@ -1827,3 +1917,420 @@ touch; defaults and migration).
 
 **Not replayed.** The operator stopped the before/after replay and will run it.
 
+### Second check (2026-12-22): his dated charts rebuilt on our NQ bars
+
+Added sources: `zT5jcvUM6iU` 9:39–16:40 (frames 12:10, 13:17, 13:42, 16:25) and `0xc6IzoJ_Nc` (transcript). Both agree
+with the rules above: 0xc6 11:08 "draw a volume profile from swing high to swing low and extend it"; 0xc6 3:36 value
+area = 70% of volume (ours too); zT5 13:05 "Discount is below value area"; zT5 15:44 a new high moves the anchor.
+
+Value-area edge on the zone's side, his chart against ours (100 rows, NQ=F from Yahoo; his June, Jan lines read off the
+frame, so ± ~10 points):
+
+| His chart | His edge | Ours, to now | Leg's own candles (old) |
+|---|---|---|---|
+| 28 Oct week range, short (C 19:10) | VAH 29,570 | 29,573 at 09:00 PT (29,584 at 10:30) | 29,494 |
+| 18 Jun, long (course 8:40) | VAL ~30,492 | 30,494 | 30,479 |
+| 29 Jun, short (zT5 12:10) | VAH ~29,806 | 29,772 | 29,877 |
+| 29 Jun, long (zT5 13:17) | VAL ~29,371 | 29,346 | same (the leg ends about now) |
+| 30 Jan, long (y11 9:52) | VAL ~25,687 | 25,654 | 25,613 |
+
+**Three faults found and fixed:**
+1. **The anchor slid.** A plain 7-day window cuts through moves: after his 30,113 high of 21 Oct turned 7 days old the
+   range started at 30,093, 30,088, 30,056…, none a swing. On 12% of the 5m candles (11% of 1h) the older end was not a
+   swing; now 0%. New `rangeAnchor: 'swing' | 'window'` (default 'swing'; legacy and the trader 'window';
+   chart-only). OURS: a swing has nothing beyond it in the 4 hours of candles before it, at most 14 days back.
+2. **Too few rows.** 30 rows put the 28 Oct VAH 41 points off; his histogram shows about 110. The range profile and the
+   Range Fib overlay now use at least 100 (`RANGE_ROWS`). Other locations keep `valueRows`.
+3. **The confirmation ignored the value edge.** Where part of the zone is inside value, the touch waited for the value
+   edge but the footprint rules still accepted a candle anywhere inside the 0.705. They now use the same edge
+   (`nearEdge`). Also the dialog's "Use his model" button still switched the Fib zone off; it now sets his settings.
+
+**Not exact, and cannot be made so by a rule: which swing he picks.** He takes the "most significant" one by eye. Of
+the five charts above, 7 days gives his range on one (28 Oct); 1, 3, 4 and 5 days give one each, none gives more. On
+29 Jun ours starts at 30,968 (22 Jun), his at ~30,277 (25 Jun). 7 days stays, because it is the only length he states
+("the past week" on the hourly). Not tuned to the five.
+
+**Saved settings win over defaults.** The operator's own chart (saved 12-22) holds `fibZones: false`, `range: 'both'`
+and `requireOutsideValue: false` explicitly, so it does not follow him until those three are changed by hand.
+
+### Why the Fib zone alone gives one trade (2026-12-22)
+
+The operator's preset `test` (only the Fib zone on, `range: 'week'`, `flowRule: 'range'`, `minVolume: 1`, `minRR: 2`,
+fixed 2.2R target), 179 recorded sessions 30 Nov–22 Dec, 7 futures + stocks, recorded ticks only:
+**50 zones reached → 18 confirmed by the footprint → 1 trade.** The location is not what stops it. The 40 refusals
+(a zone can be refused several times): 4h sideways 21, against the 4h trend 9, volume floor 6, reward ÷ risk 2, other 2.
+
+| Rule | His words | Ours | Stricter than him? |
+|---|---|---|---|
+| 4h sideways | rotation: "maybe we fade the extremes and we look for reversals" (C 26:47); draws both sides when "we have been ranging for a very long time" (y11 11:05); only chop is not traded (C 27:13) | no trade (`sideways: 'block'`, the operator's call of 2026-11-30) | **yes** |
+| Low volume | chop = tight, overlapping candles, no distance | `minVolume: 1` (a candle must have the usual volume; default 0) | **yes**, the number is ours |
+| First gamma level as target, then reward ÷ risk | positive gamma: take profit quickly | a level 0.0–0.3R from the entry refuses the trade, even where a fixed 2.2R target is set | **yes, ours**: he never refuses a zone for a level at the entry |
+| Against the 4h trend | "you're just going to get wrecked" (y11 8:42) | no trade | no. But he reads the 4h over "the past 30 days or so" (C 14:36); our swings are smaller |
+| Range | 1h past week, 15m past 24 hours (C 14:44); one side on a 5m / 15m chart "more often than not" (y11 11:12) | `range: 'week'` only | **yes**: 'both' reaches 217 zones instead of 50. The 2026-12-22 advice to set week only was too narrow as a reading of him |
+
+Each change on the same 179 sessions, net after charges:
+
+| Variant | Trades | Winners | Net ₹ | Median ₹ | Net without the best |
+|---|---|---|---|---|---|
+| `test` as saved | 1 | 1 | +4,030 | +4,030 | 0 |
+| sideways warns | 6 | 4 | +8,241 | +2,725 | −734 |
+| no volume floor | 2 | 2 | +11,830 | +6,842 | +4,988 |
+| week + intraday range | 10 | 4 | −6,021 | −1,351 | −10,051 |
+| **sideways warns, no floor, value rule on, week** | **10** | **6** | **+9,844** | **+927** | **+869** |
+| the same, week + intraday range | 25 | 9 | −3,409 | −930 | −12,384 |
+| the same, `flowRule: 'tree'` | 37 | 12 | −34,243 | −1,559 | −43,217 |
+
+Ten trades in three and a half weeks prove nothing about profit, and the variants were compared on the same sessions.
+The 4h trend read with bigger swings (3×: 8 trades +898; 4×: not enough candles, 0 trades) or on the 1h (10 trades
++21,157) is noted, not adopted. No code or default changed: `sideways: 'block'` is the operator's decision to reverse.
+
+#### A gamma level next to the entry no longer refuses the trade (`gammaNearLevel`, 2026-12-22, operator's request)
+
+Before, the nearest gamma level past the entry was the target for the reward check, so a level 0.0–0.3R away refused the
+setup, even with a fixed `targetR` that never aims at it. Now (`'skip'`, default) a level too near to pay `minRR` is passed
+over for the next one that pays, else the zone's own target; in positive gamma a level that does pay is still the target
+("take profit quickly"). A zone whose own target is too near is still refused. `'refuse'` = before; settings saved
+without `locVersion`, the trader's live copy included, keep it. **Both are ours: he gives no rule for a level at the
+entry.** Not used by the k41n and broken-equal-highs entries, which have their own targets.
+
+179 recorded sessions (30 Nov–22 Dec), net after charges:
+
+| Preset | Trades | Winners | Net ₹ | Median ₹ | Net without the best |
+|---|---|---|---|---|---|
+| `test`, refuse → skip | 1 → 3 | 1 → 1 | +4,030 → −6,033 | +4,030 → −3,284 | 0 → −10,063 |
+| `fib-his-rules`, refuse → skip | 10 → 15 | 6 → 7 | +9,844 → +1,135 | +927 → −461 | +869 → −7,840 |
+| the same with the level target (`targetR: 0`) | 9 → 13 | 6 → 6 | +10,655 → −1 | +1,452 → −1,308 | +2,835 → −7,821 |
+| `imb_fixedR_against4h`, refuse → skip | 16 → 17 | 15 → 16 | +33,026 → +37,044 | +1,738 → +1,738 | +28,117 → +32,135 |
+| `fvg-k41n` | 10 → 10 | same trades | −7,806 | −761 | −8,608 |
+
+In `fib-his-rules` 7 trades are new (2 winners, 5 stopped out, −₹12,735) and 2 old ones drop out (−₹4,026). So the near
+levels were turning away mostly bad entries in this sample. Too few trades to decide.
+
+Decision (operator, 2026-12-22): the `fib-his-rules` preset is saved with `gammaNearLevel: 'refuse'`. The chart default stays
+`skip`, and `test` has no value of its own, so it follows that default.
+
+## Gamma refinements (`luMedeeFVug` re-read, built 2026-12-22)
+
+What he says, and what the engine now does:
+
+| His words | Built | Default (new settings) | Settings saved before, live trader |
+|---|---|---|---|
+| Dead strike: "a strike with a gamma tag but dead volume can still behave like noise"; thin open interest or volume (12:14–13:42). No number | `gammaDeadShare`: a level is ignored (location, target, wall zone) while its strike has under this share of the busiest strike's open interest **or** of its volume so far. The day's plan looks at open interest only. The HVL is never dead: it is a computed price, not a strike | 0.1 | 0 (off) |
+| Positive gamma: "more inclined to take profits quicker"; negative: "more inclined to actually hold that trade" (33:23–33:55) | `gammaPositiveRunner: false`: a trade confirmed in positive gamma exits at its target even with `runner` on. Negative gamma, or no fresh snapshot: the runner stays | false | true (runner ignores gamma) |
+| Stacked = higher odds of chop and several tests; a single level = a faster read. "You can't necessarily know in advance" (16:33–19:34) | Words on the Location line only; no rule. "One gamma label only" adds "unless price structure overlaps here too", because he counts both sides (17:24) | on | on |
+| The gamma flip is one of three key levels (14:36) | `gammaPlanHvl`: the HVL is always one of the day's `gammaPlan` levels and stays so as it moves. It has no labels, so the ranking all but never picks it | false | false |
+
+- **OURS:** the 10%; ignoring a dead strike outright (he: "we have to take that into account"); the plan reading open
+  interest only (it is made minutes after the open; a level quiet then is still refused if it is quiet when price gets
+  there); "quicker" as "at the target"; and which levels fill his one or two. On eight NSE chains (22 Dec, late morning) 10%
+  left every C1, P1 and stacked strike in; seven of the outer P2 / P3 levels were dead.
+- **Corrected the same day, on review against the transcript:** the first version needed open interest **and** volume to
+  be thin, on the argument that volume starts from zero each morning. That was wrong: he says "or", and the comparison is
+  with the busiest strike of the same moment, which starts from zero too. Also, a snapshot from before labels were
+  recorded (2026-11-28) was described as "a single level"; it now says nothing.
+- **Who gets the new defaults:** only settings with a `locVersion` (an indicator added or edited since the nested model).
+  The operator's own chart held empty saved settings on 12-22, which count as "saved before"; dead strikes were set to
+  10% on it by hand that day, at the operator's request. Its other settings, and the live trader, are unchanged.
+- **Data:** snapshots now store `sizes` (open interest and volume at each level's strike, and the busiest strike's).
+  Older ones have none, so the filter does nothing in them and **cannot be replayed on past days**. The AWS trader
+  stores sizes only once it is redeployed.
+- **Not built:** a breakout ban in positive gamma (he says "less likely", and the live trader has no breakout entry); a
+  tighter trailing stop in positive gamma ("more inclined to be prepared to trail my stop", 33:30; no distance given).
+  The existing `gammaBreakeven` (an earlier breakeven there) is the nearest thing, and its default changes nothing;
+  "session relevance" as part of a dead strike (12:23; not defined).
+
+**Replay, every recorded live session (179, 30 Nov–22 Dec), the live preset `imb_fixedR_against4h`, 1 lot, after charges:**
+
+| | Trades | Winners | Net | Median | Without the best trade |
+|---|---|---|---|---|---|
+| As live | 12 | 11 | ₹29,231 | ₹2,225 | ₹23,804 |
+| No runner in positive gamma | 12 | 11 | ₹25,166 | ₹1,732 | ₹20,212 |
+| HVL always planned | 12 | 9 | ₹22,148 | ₹1,608 | ₹16,722 |
+
+- No runner: all 12 trades were in positive gamma. The −₹4,065 is one trade (TCS 30 Nov, 7.55R → 2.2R, −₹4,111); the
+  rest net out to about zero. So his rule costs money here, on the strength of a single trade.
+- HVL planned: it replaced two winners (RELIANCE 7 Dec, HDFCBANK 21 Dec) with two losers (NIFTY 30 Nov, 11 Dec). Off.
+- 12 trades decide nothing, and these days are the ones the preset was chosen on.
+
+## Broken equal highs, retested from above, as a location — `equalHighs` (built 2026-12-22, off by default, chart-only, not adopted)
+
+**Was it built?** No. `equalSwings` / `equalMult` (`ar.ts`, `structureReads`) only decide how the 4h trend is read;
+`levelFailure` turns a gamma / session / weekly level that failed into the other side's location; `cvd-divergence.ts`
+only skips equal highs. Nothing found equal highs or traded their retest.
+
+**Source:** `k41nIqVZaTg`, transcript read in full, frames at 18:53, 19:08, 19:26, 19:50, 20:26, 21:30, 22:22 (NQ, 25 Mar
+2025). Our old note said 10:04; that is his fair-value-gap example. This is his second example, 18:53–22:57.
+
+| Question | What he says or shows | Where |
+|---|---|---|
+| The idea | "these equal highs that was acting as a resistance and we eventually broke through and we are looking to see if price comes down and respects this" | 19:01 |
+| Timeframe | 15 minutes; the same retest also gave the entry on a 3-minute chart | 18:53, 23:36 |
+| How many, how close | one line at 20,372 over the peaks: body tops ≈ 20,371, 20,374, 20,367, 20,372, 20,368 (four clear ones and a smaller one). No number given | frame 19:26 |
+| Bodies or wicks | the line runs along the **bodies**; wicks reach 20,381, 20,392 and 20,410 through it and he still calls it unbroken resistance | frame 19:26 |
+| How far back | about 22 hours: the previous day's session and the night | frame 19:26 |
+| Broken | "eventually broke through"; candles close above it, then run to 20,448 | frame 19:26 |
+| Retest | price falls back; one candle's low is just under the line, the next goes to ≈20,363 and closes at 20,413 | 19:10–19:36 |
+| Long if | "sellers try and push past this area but they can't": busiest price below the body, delta −2,000 → +2,000 | 19:27–19:53 |
+| Entry, stop | limit just above that busiest price (20,375); stop below the absorption candle (20,361) | 20:07–20:21 |
+| Cancelled | price breaks below the absorption candle | 20:29, 21:21 |
+| Target | "these highs up here or London highs" (20,449, the high made since the break), at least 1:2 | 20:21, 20:52 |
+| Broken equal lows, short | **not shown**, so not built | |
+
+**Built** (`equalHighBars`, `brokenEqualHighs` in ar-strategy.ts): a long-only zone that goes through the shared touch,
+cancel and footprint confirmation code, source `eqh`, tag "Equal highs", its own funnel row, and its own run with
+"side by side". Settings: `equalHighs` (false), `eqhInsideFib` (false: he marks no Fib zone here), `eqhRequireOutside`
+(the previous session's value area), `eqhRequireStack`, `eqhFillRatio`. Target: the high since the break, else as a
+previous-session level. All chart-only (`CHART_ONLY_KEYS`).
+
+**Ours, not his:**
+- two highs are enough;
+- a peak = a candle whose body top the 2 candles either side do not pass;
+- equal = body tops within 0.5 × the average 15-minute range (last 14 candles), with a pull-back of 1 × that range between two;
+- broken = a 15-minute close past that tolerance;
+- both peaks lie in today's or the previous session;
+- the line is the average of the body tops, the zone ± `gammaBand` × ATR, armed once price is above it;
+- a 15-minute close back below the highs, or a close through the band, ends the level for good;
+- (until the re-check below) the entry was the strategy's own rule, not his limit at the busiest price.
+
+No look-ahead: a peak counts 2 finished 15-minute candles later, and a 15-minute candle still forming is never read. On
+his chart, redrawn from the frame, the code gives a line within 2 points of his 20,372 and does not count the 20,410
+wick as the break.
+
+**Old presets:** keys absent, off, or a stray value give identical trades, skips, reads and funnel ends (tested, with
+and without `locVersion`, and side by side). No default changed. Tests: `lib/tv/ar-equal-highs.test.mjs`.
+
+**First replay (entry by the shared rules, now `eqhTrade: 'strategy'`), 167 recorded live sessions, 30 Nov → 21 Dec 2026**, after charges (`tradeMoney`, 1 lot):
+
+| Config | | Trades | Winners | Net ₹ | Median ₹ | Net without best |
+|---|---|---|---|---|---|---|
+| Trader's own | off | 12 | 11 | +29,231 | +2,225 | +23,804 |
+| | on | 13 | 12 | +32,956 | +2,572 | +27,530 |
+| | equal-highs trades | 1 | 1 | +3,726 | +3,726 | 0 |
+| Defaults | off | 25 | 7 | −7,202 | −437 | −10,720 |
+| | on | 28 | 8 | −8,323 | −439 | −12,085 |
+| | equal-highs trades | 3 | 1 | −1,121 | −1,255 | −4,883 |
+
+- *Trader's own* = `resolveCfg(controlCfg(ctl), !!ctl.live)`, live preset `imb_fixedR_against4h`. *Defaults* =
+  `resolveCfg({...ctl.nse, ...ctl.shared})`, one location at a time.
+- Every other trade was identical with the setting on: none lost, none changed.
+- On the trader's config a level was on the location line in 32 of 167 sessions and reached 66 times; 21 were confirmed by
+  the footprint and 1 became a trade. The rest were mostly refused by the environment step (4h sideways, or against the trend).
+- The trades: NIFTY 1 Dec 11:35 (both configs, +₹3,726 / +₹3,762) and BANKNIFTY 30 Nov 14:20 and 14:30 (defaults only,
+  −₹3,628, −₹1,255). All came from two-peak levels.
+
+**Not adopted.** One trade on the trader's config and three on the defaults decide nothing, and these are the days that
+preset was chosen on.
+
+### Re-checked against the video (2026-12-22): the location matched, the trade did not — `eqhTrade`
+
+Transcript 18:45–24:49 re-read, frames 18:55, 19:28, 20:00, 20:25, 20:45, 23:38, 23:50 zoomed. The first build took the
+trade with the shared footprint rule, entry, stop and minimum reward. He takes it with his absorption entry, so that is
+now how this location trades (`eqhTrade: 'k41n'`, the default once `equalHighs` is on; `'strategy'` = the first build).
+
+| Step | Video | Code now | |
+|---|---|---|---|
+| Level, break, retest | one line on the body tops, broken, price comes back (19:01) | unchanged; his chart redrawn gives 20,372 | same |
+| Absorption candle | closed, POC below its body (19:44), on the bid (frame 20:00: 1K × 987, a row above the line) | whole POC row in the lower wick, on the bid, in the level's band | was different |
+| Delta flip | −2,000 → +2,000 on that candle, else the next one (19:53–20:07) | the same | was different |
+| Entry | buy limit there, wait to be tagged (20:15); 20,375 | limit at the top of the POC row; 20,374 on his numbers | was different |
+| Stop | right below the absorption candle (20:21) | below that candle's low + `stopBuffer` | was the low since the touch |
+| Target | "these highs up here or London highs" (20:21) | the high since the break; 20,448 against his 20,449 | same |
+| Least reward | "at least a one to two" (20:52) | nearer than 2R = no trade | was `minRR` |
+| Afterwards | breakeven / trailing optional, not needed (21:47, 22:18) | none, no runner | was the shared exits |
+| Candle | 15-minute; a 3-minute one gave the same entry (23:36) | the chart's candle | same idea |
+| Short | not shown | not built | same |
+
+Still **ours**: the numbers in the list above (two highs, tolerance, pull-back, look-back, band, cancel closes), one
+footprint row for "just above", the order ending at the flat time, refusing under 2R rather than aiming past the high.
+The strategy's own trend, choppy, volume and time-window steps also still apply; he does not mention them in this example.
+
+Tests: his 25 Mar trade end to end (prices read off the frames, volumes partly made up), flip on the next candle, POC on
+the ask / in the body / off the level, a broken absorption candle, under 2R; `eqhTrade` changes nothing with `equalHighs` off.
+
+**Replay with his entry, same 167 sessions and configs:** **0 equal-highs trades** in all four runs, and no other trade
+lost or changed.
+
+| Config, candle | Total, off = on | Level reached | Confirmed his way | Traded |
+|---|---|---|---|---|
+| Trader's own, 5-minute | 12 trades, +₹29,231 | 60 | 6 | 0 |
+| Defaults, 5-minute | 25 trades, −₹7,202 | 59 | 6 | 0 |
+| Trader's own, 15-minute (scratch copy) | 5 trades, −₹4,027 | 26 | 1 | 0 |
+| Defaults, 15-minute (scratch copy) | 7 trades, −₹5,615 | 28 | 2 | 0 |
+
+The trader's six: 4 refused as 4h sideways, 1 for low volume, 1 limit never came back (HDFCBANK 30 Nov 11:50). The
+trades in the first replay are the shared rules', not his. **Not adopted**: there is nothing here to judge it on.
+
+## Multi-timeframe bias — `mtfBias` (built 2026-12-22, off by default, chart-only, not adopted)
+
+Source: `pAtJqUhTb5g` ("How to Avoid Bad Trades Using This Free TradingView Indicator!"), transcript read in full, the
+settings window (5:32, 6:12, 8:02) and his replay (11:40–13:20, every 4 s) read off the frames; and the public Pine source
+of "MTF Sentiment Pro" (tradingview.com/script/WFjlfPUB, dated 2 Mar 2025, a week after the video). Our code is our own.
+
+It gives a direction, not a price, so it is part of the **Environment** step and applies to every location. The video agrees:
+the location is a separate step after it, "a fair value gap or one of my other levels" (13:37).
+
+**What he says**
+- Seven timeframes, each bullish or bearish (0:56). Lower = 5m / 15m / 30m, 2 of 3; higher = 1h / 4h / day / week, 3 of 4 (1:22–1:53).
+- Indicators are scored by weight (6:25–7:00). His settings, "specifically for my strategy" (7:29), differ from the script's defaults.
+- Use: "I'm basically looking for the lower time frame and higher time frame overall sentiments to align and then I'm looking for
+  an entry" (13:30). The other side is "lower probabilities" (3:26–3:44), later "you don't really want to be looking at long
+  positions" (12:18). Never a trade on its own (4:07, 14:41). The higher group matters more (13:22).
+- Also an exit: get out, or trail, until the sentiment flips (12:41–13:06, 13:44). **Not built.**
+
+| Vote (OBV = on-balance volume, a running total that adds a candle's volume when it closes up) | His weight | Bullish when | Where from |
+|---|---|---|---|
+| VWAP (the session's volume-weighted average price) | 2.5 | close above it | weight: frame 6:12; rule: source |
+| EMA 21 (average that favours recent candles) | 2 | close above it | 7:54; source |
+| OBV | 2 | higher than one candle before | 8:02; source |
+| MACD 12/26/9 (momentum: gap between two averages) | 1.75 | histogram above 0 | 8:34; source |
+| Bollinger 20/2 (average with a band either side) | 1.25 | close above the middle (on it: 0) | 8:18; source |
+| RSI 14 (0–100 strength of recent rises) | 1 | above 50 | 8:10; source |
+| Price action | 1 | higher high and higher low | source only ("price action", 4:46) |
+
+Total above 0 = bullish, anything else bearish; no neutral. Fewer than 3 bullish higher timeframes = bearish, so 2–2 is
+bearish: in the source, and on his screen at 11:44–12:00.
+
+**An exact copy of his table is not possible, because the script does not do what he describes.** It asks TradingView only for
+each timeframe's prices, then runs EMA, RSI, MACD, Bollinger and VWAP over the *chart's* candles; OBV ignores the timeframe
+altogether. So the rows mostly repeat the chart (5m) reading. His own replay shows it: the weekly row is bullish with price at
+22,203 (18 Feb) and bearish at 22,240 the next day, and turns over several times in about a day. While a candle is forming the
+script uses its current price, and closed history uses the last closed one, so the table also depends on when the chart was opened.
+We built what he *says*: each timeframe judged on its own candles. **Our rows will not always match his indicator.**
+
+**Ours**
+- Each timeframe on its own candles, and only **closed** ones: an hour votes when it ends, a day from the next session, a week from
+  the next week. No look-ahead and no changing afterwards.
+- No vote before 34 closed candles (what MACD 12/26/9 needs). Pine counts the gap as bearish. A group with missing votes is read
+  only when they could not change the answer; otherwise "no read". 'block' refuses on "no read".
+- VWAP sits out on a session's first candle, so on every day and week candle (each is its own session VWAP); OBV sits out on a
+  candle without volume.
+- 'block' as a hard refusal (he words it as odds), and 'tag'. The weights are fixed at his; they are not settings.
+
+**Data limits.** NSE futures: a recorded session has 39–42 trading days of 5-minute candles, so 5m … day all vote (day only
+just) and the **week never does** (8–9 closed candles of 34; a contract does not live that long). In effect a long needs 1h, 4h
+and day all bullish; a short needs two of them bearish. A chart timeframe coarser than a row, or one that does not divide it, gives that
+row no vote. Each missing vote is named, with its count, on the Environment line. Early candles of a contract are thinly traded, which weakens VWAP and OBV.
+
+**Where it shows:** Settings → Market read → "Multi-timeframe bias"; all seven votes on the Environment line of the checklist; a pill on
+each trade; refusals as "timeframes do not agree with it" (`RefusalKey` 'mtf'). Code: `apps/web/lib/tv/mtf-sentiment.ts`,
+`mtfBias` in `ar-strategy.ts`; tests `ar-mtf-bias.test.mjs` (18: each vote alone, group rules, no look-ahead, old settings identical).
+
+**Replay, 167 recorded live sessions, 30 Nov → 21 Dec 2026**, after charges (`tradeMoney`, 1 lot):
+
+| Config | | Trades | Winners | Net ₹ | Median ₹ | Net without best |
+|---|---|---|---|---|---|---|
+| Trader's own | off = tag | 12 | 11 | +29,231 | +2,225 | +23,804 |
+| | block | 4 | 4 | +9,505 | +2,182 | +5,152 |
+| Defaults | off = tag | 25 | 7 | −7,202 | −437 | −10,720 |
+| | block | 5 | 1 | −1,513 | −589 | −4,539 |
+
+| Off trades by their tag | With | Against | Groups disagree | No read |
+|---|---|---|---|---|
+| Trader's own | 4, +9,505 | 4, +6,856 | 0 | 4, +12,870 |
+| Defaults | 5, −1,513 | 8, −7,419 | 5, +515 | 7, +1,215 |
+
+- Off is identical (trades, skips, reads, ends) to the code before this change on 167/167 sessions under both configs.
+- 'block' let **no** new trade through on either config; it only removed trades.
+- **Trader's own: it refused 8 trades, 7 of them winners, worth +₹19,726.** By day: 30 Nov TCS +5,426; 7 Dec RELIANCE +2,572; 8 Dec TCS +893;
+  11 Dec ICICIBANK +1,878; 14 Dec NIFTY +2,994; 18 Dec TCS +4,954; 21 Dec HDFCBANK +1,060 and TCS −52.
+- Defaults: it refused 20 (6 winners, −₹5,689), so it lost less by trading less. Per trade it is no better: −₹303 against −₹288.
+- Why it refuses so much: this strategy buys pull-backs, and in a pull-back the lower timeframes (5m–30m) point the other way.
+  On the trader's config the read was both-long 16% of the time, both-short 34%, disagreeing 23%, no read 27%.
+- His script's literal maths, approximated on the same trades (every row at the chart's current price): 5 of 12 "with" on the
+  trader's config, 3 of 25 on the defaults. It would refuse most trades too.
+
+**Not adopted.** The trader's preset was chosen on these same days, and 12 and 25 trades decide nothing; but nothing here
+supports blocking. 'tag' costs nothing and collects the evidence. The settings control was type-checked, not looked at in the browser.
+
+## 30-day composite levels as a location — `compositeLevels` (built 2026-12-22, off by default, chart-only, not adopted)
+
+**Was it built?** No. The composite (one volume profile over the last 30 days) was only calculated inside `valueMigrationAt`:
+words on the Location line, and the reference of three "outside value" filters. No setting made price reaching one of its
+levels start a setup.
+
+**Sources**, all read 2026-12-22: `WEHgjZhg5bI` 18:00–28:15 with frames 21:36, 22:55, 23:45; `eFWFD_fpW1Q` 9:26–15:00 with frame 11:00;
+the recaps `xaaKabrd9lM`, `ARUBelnCD3A`, `GfyeI6OozqA` in full, with frames 14:05 and 14:18 of the last.
+
+| Question | What he says or shows | Where |
+|---|---|---|
+| Is it a level? | Premium is about 200 points wide, so he looks for "location within location or finer levels": the session profiles, "the composite of the past 30 days, and the weekly profiles … we begin to mark these levels out" | `WEHgjZhg5bI` 20:37–21:15 |
+| Which level? | Not said there. In that example he then boxes the overnight VAL and the day session's POC, **nothing at the composite**. His software draws lines at the session profiles' levels but none at the composite's | frames 21:36, 22:55; `eFWFD_fpW1Q` 11:00 |
+| **VAH** in a real trade | 31 Jul, long from 28,040–28,080: "we're approaching basically the composite profile value area high. So, I need to be careful … I trail the stop right below the open of this one minute candle". Out for about 50 points; price went on up | `GfyeI6OozqA` 13:58–14:21 |
+| **POC** | Context only: the big high-volume node is where "all the business is being done" | `eFWFD_fpW1Q` 10:56–11:13 |
+| **VAL** | Never mentioned | — |
+| Entry at any of them | **Never shown.** The 22 and 28 Jul recaps do not mention the composite | — |
+| Only inside the Fib zone? | That is the one setting in which he lists it as a level | `WEHgjZhg5bI` 20:28–21:07 |
+| Direction, cancel, target | Not said for the composite. In general: accepted past the level = off; the range's other end is the draw | 23:01–23:33 |
+| What it covers | 30 days, overnight and regular sessions together, up to now | `eFWFD_fpW1Q` 10:48; frame 21:36 |
+
+So a composite level is a place where he is **careful with an open trade**, and one of the things he may stack inside
+premium / discount. Entering there is our reading, not something he shows.
+
+**The calculation matches his chart.** 28 Oct 2026, 14:09 ET, read off frame 21:36, against our Yahoo NQ bars to the same minute:
+
+| | VAH | POC | VAL |
+|---|---|---|---|
+| His | ≈ 30,830 | ≈ 29,840 | ≈ 29,000 |
+| Ours (30 calendar days, 70 %, 200 rows) | 30,815 | 29,835 | 29,000 |
+| Ours, read at 09:30 that morning | 31,617 | 30,637 | 29,789 |
+
+The last row is a warning: that month had two busy areas, and a few hours of volume tipped the value area from one to the
+other, about 800 points. On our NSE sessions the levels usually move little from day to day (median 0.05 % VAH, 0.01 %
+POC, 0.15 % VAL; nine in ten under 1 %), but the largest jumps were 6–11 %.
+
+**Built** (`compositeLevelsAt`, `compositeNote` in ar-strategy.ts): cVAH and cVAL as zones through the shared touch, cancel
+and footprint code, source `composite`, tag "30d composite", its own funnel row, and its own run with "side by side".
+Settings, all in `CHART_ONLY_KEYS`: `compositeLevels` (false), `compositePoc` (false: he does not trade from it),
+`compositeInsideFib` (true, also for old presets without the key), `compositeRequireOutside`, `compositeRequireStack`,
+`compositeFillRatio` (0 = `stackRatio`). Like the weekly levels: no value bias or flip of its own, and no chart lines.
+
+**Ours, not his:**
+- entering at a composite level at all, both directions (from above = long if sellers fail, from below = short if buyers fail), and the VAL;
+- the band (`gammaBand` × ATR), and a close through it cancelling the idea;
+- target inside the Fib zone = the leg's end, as for every nested level; on its own = the nearer of the next composite
+  level (POC included) and a previous-session level's target;
+- only sessions finished before today (his includes today so far); NQ adds the overnight at 09:30 ET;
+- at least 10 finished sessions, else no levels. The Location line always says how many were used, and when the chart holds less than 30 days;
+- "outside value" reads the **previous session's** value area. The other profile locations read the composite's own; cVAH
+  and cVAL are its edges, so that would refuse every setup;
+- 200 rows (`COMPOSITE_ROWS`). The value-migration context line keeps its own row count, so its numbers can differ slightly;
+- `levelFailure` does not use these levels: he shows no failure trade at one.
+
+**Old presets:** absent, off, or a stray value give identical trades, skips, reads and funnel ends (tests, and 167 of 167
+recorded sessions on both configs against the code before this change). Tests: `lib/tv/ar-composite-levels.test.mjs` (13).
+
+**Replay, 167 recorded live sessions, 30 Nov → 21 Dec 2026**, after charges (`tradeMoney`, 1 lot). Every session had the
+full 30 days (18–21 finished sessions).
+
+| Config | | Trades | Winners | Net ₹ | Median ₹ | Net without best |
+|---|---|---|---|---|---|---|
+| Trader's own | off | 12 | 11 | +29,231 | +2,225 | +23,804 |
+| | on, inside the Fib zone | 13 | 11 | +26,155 | +1,878 | +20,729 |
+| | on, standalone | 16 | 12 | +25,589 | +1,608 | +20,163 |
+| | on, standalone + POC | 19 | 12 | +18,857 | +1,060 | +13,430 |
+| Defaults | off | 25 | 7 | −7,202 | −437 | −10,720 |
+| | on, inside the Fib zone | 26 | 7 | −7,912 | −439 | −11,430 |
+| | on, standalone | 32 | 9 | −7,844 | −439 | −11,361 |
+| | on, standalone + POC | 34 | 10 | −6,693 | −514 | −10,210 |
+
+| Trades at a composite level | Reached | Confirmed | Trades | Winners | Net ₹ | Median ₹ | Net without best |
+|---|---|---|---|---|---|---|---|
+| Trader's own, inside the Fib zone | 140 | 9 | 1 | 0 | −3,075 | −3,075 | 0 |
+| Trader's own, standalone | 299 | 95 | 5 | 2 | +1,313 | −990 | −3,812 |
+| Defaults, inside the Fib zone | 134 | 7 | 1 | 0 | −710 | −710 | 0 |
+| Defaults, standalone | 305 | 114 | 7 | 2 | −642 | −683 | −3,570 |
+
+"Confirmed" counts setups that did not become a trade; most were refused as sideways or against the trend.
+
+- *Trader's own* = `resolveCfg(controlCfg(ctl), !!ctl.live)`, live preset `imb_fixedR_against4h`. *Defaults* =
+  `resolveCfg({...ctl.nse, ...ctl.shared})`, one location at a time.
+- **Side effect, one trade:** standalone on the trader's config, the TCS long of 18 Dec (09:55, previous-session level, +₹4,954)
+  is replaced by the same move entered 5 minutes earlier at cVAL (+₹5,125). Without that swap the four really new trades lost
+  ₹3,812. With the POC on the defaults, a RELIANCE long of 1 Dec (−₹437) also gave way to a cPOC one (−₹1,508). Nothing else was lost or changed.
+- The one trade inside the Fib zone is ICICIBANK 8 Dec, long at cVAH, on both configs, a loss on both.
+
+**Not adopted.** It made the trader's config worse in every form, and the +₹509 for the POC version on the defaults rests
+on one NIFTY trade (+₹3,239) at a level he does not trade. The numbers are far too small to prove anything (1–11 trades), and the
+trader's preset was chosen on these same days. But he shows no entry here either, so there is no case for switching it on.
+What he does show, tightening the stop as an open trade nears the composite VAH, is an exit rule and is **not built**.
+The settings card was type-checked, not looked at in the browser.
