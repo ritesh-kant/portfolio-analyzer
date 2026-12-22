@@ -20,6 +20,8 @@ export default function middleware(req: NextRequest) {
 
 // Everything is private except Next's static files, the login page itself and the sign-in endpoints. Each exception
 // is an exact path or a whole folder, so a future /login-history or /api/authors is not public by accident.
+// /m and /m/ are the phone app's page and icons (public/m): they hold no data, and must open from the phone's own copy
+// before anyone is signed in. Its numbers come from /api/phone/, which is private like every other API.
 export const config = {
-  matcher: ['/((?!_next/static/|favicon\\.ico$|login$|api/auth/).*)'],
+  matcher: ['/((?!_next/static/|favicon\\.ico$|login$|m$|m/|api/auth/).*)'],
 };
