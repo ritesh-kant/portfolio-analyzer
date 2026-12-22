@@ -60,6 +60,20 @@ type Ask =
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'delete'; preset: Preset };
 
+/** A hairline along the top of the results while a replay runs: it takes no room, and stays in sight when scrolled. */
+function ReplayLine({ done, total }: { done: number; total: number }) {
+  return (
+    <div className="pointer-events-none sticky top-[65px] z-10 -mx-4 -mt-3 mb-3 h-0 lg:-mx-5">
+      <div role="progressbar" aria-label="Replaying" aria-valuemin={0} aria-valuemax={total || undefined} aria-valuenow={total ? done : undefined} className="ar-line h-0.5 overflow-hidden">
+        <div
+          className={`h-full origin-left bg-[#2962ff] transition-transform duration-300 ${total ? '' : 'animate-pulse'}`}
+          style={{ transform: `scaleX(${total ? done / total : 1})` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ArStrategyPage() {
   const store$ = useArPresets();
   const { presets, live } = store$;
@@ -264,6 +278,7 @@ export function ArStrategyPage() {
         </aside>
 
         <div className="min-w-0 flex-1 px-4 py-3 lg:px-5">
+          {replay.running && <ReplayLine done={replay.done} total={replay.total} />}
           {message && (
             <p role={message.bad ? 'alert' : 'status'} className={`mb-3 flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-[13px] ${message.bad ? 'border-[#f7525f]/50 text-[#f7a1a8]' : 'border-[#26a69a]/40 text-[#8fd3ca]'}`}>
               {message.text}
@@ -330,14 +345,11 @@ export function ArStrategyPage() {
                     <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
                   </>
                 )}
-                {replay.running ? (
-                  <span role="status" className="flex items-center gap-2">
-                    {replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…'}
-                    <span className="h-1 w-24 overflow-hidden rounded bg-[#2a2e39]">
-                      <span className="block h-full bg-[#2962ff] transition-all" style={{ width: replay.total ? `${(100 * replay.done) / replay.total}%` : 0 }} />
-                    </span>
-                  </span>
-                ) : replay.items && !replay.stale && <span>{plural(symbols, one)}, {plural(replay.items.length, 'session')}</span>}
+                {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
+                <span className="min-h-5 min-w-40 tabular-nums">
+                  {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
+                    : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
+                </span>
               </div>
               {compared && <Different items={diff} />}
 

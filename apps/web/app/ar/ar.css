@@ -50,3 +50,14 @@ body:has(.ar-page) #main-content {
 .ar-brief :is(div.pb-1.leading-snug, div.mb-2.leading-snug):not([class*='f7a600']) {
   display: none;
 }
+
+/* the replay line waits a moment, so a replay that is already saved does not flash it */
+.ar-line {
+  animation: ar-line 200ms 250ms both;
+}
+
+@keyframes ar-line {
+  from {
+    opacity: 0;
+  }
+}
