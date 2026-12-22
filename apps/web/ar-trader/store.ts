@@ -1,6 +1,7 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { Binary, type Collection, type Db, MongoClient } from 'mongodb';
 import type { ArStrategyCfg, Check, StepKey } from '../lib/tv/ar-strategy.ts';
+import { type LiveSettings, type PresetMarket, presetId, withLive } from '../lib/tv/ar-presets.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import type { ArchiveRef } from './archive.ts';
 import type { BookedTrade, Contract, SessionData } from './core.ts';
@@ -12,8 +13,9 @@ import { loadEnv } from './env.ts';
  *   ar_auto_control    _id 'nifty': the chart's switch and settings — { enabled, shared, nse, lots, initial }
  *   ar_auto_heartbeat  _id = '<account>:<market>' ('live:NIFTY', 'replay:RELIANCE'): one future's status every few
  *                      seconds; '<account>' alone = the process (holiday, error before any future started)
- *   ar_auto_trades     _id = '<account>:<key>' (key = '<market>:<confirm time>:<dir>'): one paper trade (BookedTrade),
- *                      order to exit, with its settings snapshot and the checklist at confirmation
+ *   ar_auto_trades     _id = '<account>:<key>' (key = '<market>:<confirm time>:<dir>', then '~<preset>' for a trade of
+ *                      a live preset): one paper trade (BookedTrade), order to exit, with its settings snapshot and the
+ *                      checklist at confirmation
  *   ar_auto_sessions   _id = '<account>:<market>:<day>': what the session's decisions depended on (history at start, the
  *                      session's 1-minute candles, ticks and gamma snapshots), gzipped, for the replay check and the
  *                      trade charts on /ar-auto
@@ -38,31 +40,30 @@ export interface Control {
   lots: number;
   initial: number;
   /**
-   * A saved preset made live: its settings (a snapshot, so editing the preset later changes nothing live) win over
-   * `shared` and `nse`, and the chart's own edits stop reaching the trader until it is cleared.
+   * Every preset live now, each with its own book: its settings (a snapshot, so editing the preset later changes
+   * nothing live) win over `shared` and `nse`. An empty list = nothing trades. Absent = no preset was made live since
+   * the list exists: `live` below is then the one live preset, and without it the trader follows the chart's settings.
    */
+  lives?: LiveSettings[];
+  /** The first live futures preset: all that a trader from before `lives` reads. Kept in step by `setLive`. */
   live?: LiveSettings | null;
   updatedAt: number;
 }
 
-export interface LiveSettings {
-  name: string;
-  cfg: Partial<ArStrategyCfg>;
-  appliedAt: number;
-}
-
 /** A saved Strategy Tester variant: a name and its AR Strategy settings. */
 export interface PresetDoc {
-  /** The name, lower-cased: names are unique whatever their case. */
+  /** `presetId`: names are unique within a market, whatever their case. */
   _id: string;
   name: string;
+  /** Absent on presets saved before stocks had their own: futures. */
+  market?: PresetMarket;
   settings: Partial<ArStrategyCfg>;
   updatedAt: number;
 }
 
 export const DEFAULT_CONTROL: Omit<Control, '_id' | 'updatedAt'> = { enabled: false, shared: {}, nse: {}, lots: 1, initial: 500_000, live: null };
 
-/** The settings the trader runs: the chart's, then the live preset over them. */
+/** The settings the trader runs for one live preset (`live`; null = none): the chart's, then the preset's over them. */
 export function controlCfg(c: Pick<Control, 'shared' | 'nse' | 'live'>): Partial<ArStrategyCfg> {
   return { ...c.nse, ...c.shared, ...(c.live?.cfg ?? {}) };
 }
@@ -89,6 +90,8 @@ export interface Heartbeat {
   enabled: boolean;
   openTrades: number;
   working: number;
+  /** The live presets this future runs (absent from a trader that follows only one). */
+  presets?: { name: string; on: boolean; openTrades: number; working: number }[];
   /** Settings the last run used (resolved). */
   cfg: ArStrategyCfg | null;
   step: number | null;
@@ -227,13 +230,33 @@ export class ArStore {
     return this.presets.find({}).sort({ updatedAt: 1 }).toArray();
   }
 
-  async savePreset(name: string, settings: Partial<ArStrategyCfg>, rename?: string): Promise<void> {
-    if (rename && rename.toLowerCase() !== name.toLowerCase()) await this.presets.deleteOne({ _id: rename.toLowerCase() });
-    await this.presets.replaceOne({ _id: name.toLowerCase() }, { name, settings, updatedAt: Date.now() }, { upsert: true });
+  async findPreset(name: string, market: PresetMarket): Promise<PresetDoc | null> {
+    return this.presets.findOne({ _id: presetId(name, market) });
   }
 
-  async deletePreset(name: string): Promise<boolean> {
-    return (await this.presets.deleteOne({ _id: name.toLowerCase() })).deletedCount > 0;
+  async savePreset(name: string, settings: Partial<ArStrategyCfg>, rename?: string, market: PresetMarket = 'futures'): Promise<void> {
+    const _id = presetId(name, market);
+    // the new one first: a failure in between leaves two copies, never none
+    await this.presets.replaceOne({ _id }, { name, market, settings, updatedAt: Date.now() }, { upsert: true });
+    if (rename && presetId(rename, market) !== _id) await this.presets.deleteOne({ _id: presetId(rename, market) });
+  }
+
+  async deletePreset(name: string, market: PresetMarket = 'futures'): Promise<boolean> {
+    return (await this.presets.deleteOne({ _id: presetId(name, market) })).deletedCount > 0;
+  }
+
+  /** Switch one preset live (`on` = its settings now) or off (`null`), the others untouched. */
+  async setLive(name: string, market: PresetMarket, on: Partial<ArStrategyCfg> | null): Promise<void> {
+    await this.control.updateOne({ _id: CONTROL_ID }, { $setOnInsert: { ...DEFAULT_CONTROL, updatedAt: Date.now() } }, { upsert: true });
+    // written only over the control it was worked out from, so two switches at once cannot undo each other
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const c = await this.readControl();
+      const lives = withLive(c, name, market, on, Date.now());
+      const live = lives.find((l) => l.market === 'futures') ?? null;
+      const r = await this.control.updateOne({ _id: CONTROL_ID, updatedAt: c.updatedAt }, { $set: { lives, live, updatedAt: Math.max(Date.now(), c.updatedAt + 1) } });
+      if (r.matchedCount) return;
+    }
+    throw new Error('the live presets are being changed from somewhere else: try again');
   }
 
   async readControl(): Promise<Control> {

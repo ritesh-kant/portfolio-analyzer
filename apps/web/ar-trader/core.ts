@@ -280,7 +280,7 @@ export interface BookEvent {
 
 /** One AR trade on the paper account, from its order to its exit. Prices in index points, P&L in ₹ before costs. */
 export interface BookedTrade {
-  /** `<market>:<confirmation candle time>:<dir>`: stable across runs. */
+  /** `<market>:<confirmation candle time>:<dir>`, then `~<preset>` for a live preset's trade: stable across runs. */
   key: string;
   account: string;
   day: string;
@@ -348,6 +348,8 @@ export interface BookCtx {
   cfg: ArStrategyCfg;
   /** The saved preset made live now (null = the chart's settings): stamped on each trade booked. */
   preset?: string | null;
+  /** What this book's keys end with (`presetKeySuffix`): '' for the chart's settings. */
+  keySuffix?: string;
   lots: number;
   enabled: boolean;
   /** Trades confirmed on candles that closed before this (unix s) are not booked: the service was not running. */
@@ -392,6 +394,11 @@ export class Book {
   apply(run: Run, ctx: BookCtx): { changes: BookChange[]; declined: { key: string; reason: string }[] } {
     const { bars, result } = run;
     const market = marketOf(ctx.contract.symbol);
+    // a trade booked before keys carried the preset keeps its key
+    const keyAt = (confirmIndex: number, dir: 'long' | 'short') => {
+      const base = keyOf(bars, confirmIndex, dir, market);
+      return this.trades.has(base) ? base : `${base}${ctx.keySuffix ?? ''}`;
+    };
     const changes = new Map<string, BookChange>();
     const declinedNow: { key: string; reason: string }[] = [];
     const touch = (t: BookedTrade, ev?: Omit<BookEvent, 'at'>) => {
@@ -424,7 +431,7 @@ export class Book {
       return true;
     };
     const fresh = (dir: 'long' | 'short', confirmIndex: number, o: { limit: number; stop: number; target: number; rule: ArTrade['entryRule']; warnings: string[]; until: number | null }): BookedTrade => ({
-      key: keyOf(bars, confirmIndex, dir, market),
+      key: keyAt(confirmIndex, dir),
       account: ctx.account,
       day: ctx.day,
       market,
@@ -470,7 +477,7 @@ export class Book {
     // a resting order
     const p: ArPendingOrder | null | undefined = result.pending;
     if (p) {
-      const key = keyOf(bars, p.confirmIndex, p.dir, market);
+      const key = keyAt(p.confirmIndex, p.dir);
       seen.add(key);
       if (admit(key, p.confirmIndex)) {
         let t = this.trades.get(key);
@@ -494,7 +501,7 @@ export class Book {
 
     // fills and exits
     for (const tr of result.trades) {
-      const key = keyOf(bars, tr.confirmIndex, tr.dir, market);
+      const key = keyAt(tr.confirmIndex, tr.dir);
       seen.add(key);
       if (!admit(key, tr.confirmIndex)) continue;
       let t = this.trades.get(key);

@@ -6,7 +6,7 @@ import type { ArTradeChartResponse } from '../../../../../lib/tv/ar-auto';
 
 /**
  * One AR auto trade's review chart, rebuilt from what the service recorded that session (ar_auto_sessions):
- *   GET ?account=live&key=<market>:<confirmation time>:<dir>
+ *   GET ?account=live&key=<market>:<confirmation time>:<dir>[~<preset>]
  * → the trade, the 5-minute candles of its session and the one before, a footprint per candle (recorded ticks where
  *   the service's feed covered the candle, else the 1-minute estimate: the same code the strategy used), and the
  *   gamma levels as known when the trade was confirmed.
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const account = q.get('account') ?? 'live';
   const key = q.get('key') ?? '';
-  if (!/^[a-z0-9_-]{1,20}$/.test(account) || !/^[A-Z0-9&-]{1,20}:\d{9,11}:(long|short)$/.test(key)) {
+  if (!/^[a-z0-9_-]{1,20}$/.test(account) || !/^[A-Z0-9&-]{1,20}:\d{9,11}:(long|short)(~[0-9a-f]{8})?$/.test(key)) {
     return NextResponse.json({ error: 'bad account or key' }, { status: 400 });
   }
   try {

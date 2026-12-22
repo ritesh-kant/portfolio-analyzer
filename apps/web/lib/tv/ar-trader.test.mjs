@@ -423,3 +423,113 @@ test('cleanCfg keeps only known settings of the right type, never gamma', () => 
   const out = cleanCfg({ targetR: 2.2, runner: true, nonsense: 1, minRR: 'two', gamma: 'off', swing4hMult: Number.NaN, fibZones: false });
   assert.deepEqual(out, { targetR: 2.2, runner: true, fibZones: false });
 });
+
+// ── several presets live at once ───────────────────────────────────────────
+
+const presetsOf = () => import('./ar-presets.ts');
+
+test('ar presets: ids per market, the live list before and after it exists, and key suffixes', async () => {
+  const { presetId, livePresets, presetKeySuffix, baseTradeKey } = await presetsOf();
+  assert.equal(presetId('Test'), 'test');
+  assert.equal(presetId('Test', 'stocks'), 'stocks:test');
+  const old = { name: 'a', cfg: {}, appliedAt: 1 };
+  assert.deepEqual(livePresets({ live: old }), [old], 'one preset made live before the list existed');
+  assert.deepEqual(livePresets({ live: old, lives: [] }), [], 'an empty list means none, whatever `live` says');
+  const lives = [{ ...old, market: 'futures' }, { ...old, name: 'b', market: 'stocks' }];
+  assert.deepEqual(livePresets({ lives }, 'stocks').map((l) => l.name), ['b']);
+  assert.equal(presetKeySuffix(''), '');
+  assert.match(presetKeySuffix('a b/ç'), /^~[0-9a-f]{8}$/);
+  assert.notEqual(presetKeySuffix('test'), presetKeySuffix('stocks:test'));
+  assert.equal(baseTradeKey(`NIFTY:1764129600:long${presetKeySuffix('test')}`), 'NIFTY:1764129600:long');
+  assert.equal(baseTradeKey('NIFTY:1764129600:long'), 'NIFTY:1764129600:long');
+});
+
+test('ar presets: switching one live or off leaves the others alone, starting from the single one live before', async () => {
+  const { withLive } = await presetsOf();
+  const old = { live: { name: 'A', cfg: { minRR: 2 }, appliedAt: 1 } };
+  const two = withLive(old, 'b', 'futures', { minRR: 5 }, 9);
+  assert.deepEqual(two.map((l) => [l.name, l.market, l.cfg.minRR, l.appliedAt]), [['A', 'futures', 2, 1], ['b', 'futures', 5, 9]]);
+  const updated = withLive({ lives: two }, 'a', 'futures', { minRR: 3 }, 10);
+  assert.deepEqual(updated.map((l) => [l.name, l.cfg.minRR]), [['a', 3], ['b', 5]], 'made live again: replaced in place');
+  assert.deepEqual(withLive({ lives: two }, 'A', 'stocks', null, 10), two, 'the same name in the other market is another preset');
+  assert.deepEqual(withLive({ lives: two }, 'a', 'futures', null, 10).map((l) => l.name), ['b']);
+});
+
+/** A store that keeps trades in memory and reads `control` from the test. */
+function fakeStore(control, booked = []) {
+  const saved = new Map(booked.map((t) => [t.key, t]));
+  return {
+    control, saved,
+    readControl: async () => ({ enabled: true, shared: {}, nse: {}, lots: 1, initial: 1, updatedAt: 0, ...control.now }),
+    tradesOf: async () => booked,
+    saveTrade: async (t) => { saved.set(t.key, structuredClone(t)); },
+    saveSession: async () => {}, writeHeartbeat: async (h) => { control.beat = h; },
+  };
+}
+const multi = async (control, booked, wall = { now: OPEN * 1000 }) => {
+  const store = fakeStore(control, booked);
+  const tr = new Trader({ account: 'live', mode: 'live', store, localDir: null, log: () => {}, evalEveryMs: 1000, settleMs: 0, heartbeatEveryMs: 0, saveEveryMs: 1e9, tickSource: 'feed', wallNow: () => wall.now });
+  await tr.init({ contract, history: { bars5: [], bars1: [], daily: [], from5: 0 }, day: DAY, nowMs: OPEN * 1000 });
+  return { tr, store, wall };
+};
+const live = (name, cfg = {}, market = 'futures') => ({ name, market, cfg, appliedAt: 1 });
+const openTrade = (over) => ({ key: `NIFTY:${OPEN}:long`, account: 'live', market: 'NIFTY', day: DAY, dir: 'long', status: 'open', confirmTime: OPEN, limit: 100, stop: 90, stopNow: 90, target: 120, stopMoves: [], events: [], settings: { minRR: 3 }, ...over });
+
+test('ar-trader: every live futures preset runs with its own settings and book; stock presets are not traded', async () => {
+  const { tr } = await multi({ now: { lives: [live('A', { minRR: 2 }), live('B', { minRR: 5 }), live('S', {}, 'stocks')] } });
+  assert.deepEqual(tr.slots.map((s) => [s.preset, s.cfg.minRR, s.on]), [['A', 2, true], ['B', 5, true]]);
+  assert.notEqual(tr.slots[0].book, tr.slots[1].book);
+});
+
+test('ar-trader: no preset ever made live follows the chart; an emptied list trades nothing', async () => {
+  const chart = await multi({ now: { shared: { minRR: 4 } } });
+  assert.deepEqual(chart.tr.slots.map((s) => [s.id, s.preset, s.cfg.minRR]), [['', null, 4]]);
+  const none = await multi({ now: { lives: [] } });
+  assert.deepEqual(none.tr.slots, []);
+  none.tr.onMarket({ ltpc: null, quotes: [], ohlc: [{ interval: 'I1', ts: OPEN * 1000, open: 1, high: 2, low: 1, close: 2, vol: 5 }], vtt: null }, 0);
+  await none.tr.step(OPEN * 1000 + 61_000);
+  assert.equal(none.tr.trades().length, 0);
+});
+
+test('ar-trader: switching presets mid-session starts, updates and stops slots without touching the others', async () => {
+  const control = { now: { lives: [live('A', { minRR: 2 })] } };
+  const { tr, wall } = await multi(control);
+  const first = tr.slots[0];
+  first.book.trades.set('x', openTrade({ key: 'x', preset: 'A', settings: first.cfg }));
+  wall.now += 60_000;
+  control.now = { lives: [live('B', { minRR: 5 })] };
+  await tr.step(OPEN * 1000 + 60_000);
+  assert.deepEqual(tr.slots.map((s) => [s.preset, s.on]), [['B', true], ['A', false]]);
+  assert.equal(tr.slots[0].settingsFromS, OPEN + 60, 'a preset that joins late books only setups confirmed from then on');
+  assert.equal(tr.slots[1].cfg.minRR, 2, 'the stopped one keeps its settings for its open trade');
+  assert.deepEqual(control.beat.presets, [{ name: 'B', on: true, openTrades: 0, working: 0 }, { name: 'A', on: false, openTrades: 1, working: 0 }]);
+  wall.now += 60_000;
+  control.now = { lives: [live('B', { minRR: 5 }), live('A', { minRR: 3 })] };
+  await tr.step(OPEN * 1000 + 120_000);
+  assert.deepEqual(tr.slots.map((s) => [s.preset, s.on, s.cfg.minRR, s.settingsFromS]), [['B', true, 5, OPEN + 60], ['A', true, 3, OPEN + 120]]);
+});
+
+test('ar-trader: after a restart each preset gets its own trades back, and a stopped one still manages its open trade', async () => {
+  const booked = [openTrade({ key: 'a', preset: 'A', status: 'closed' }), openTrade({ key: 'gone', preset: 'Gone' }), openTrade({ key: 'old', preset: 'Old', status: 'closed' })];
+  const { tr } = await multi({ now: { lives: [live('A'), live('B')] } }, booked);
+  assert.deepEqual(tr.slots.map((s) => [s.preset, s.on, s.book.list().map((t) => t.key)]), [['A', true, ['a']], ['B', true, []], ['Gone', false, ['gone']]]);
+  assert.equal(tr.slots[2].cfg.minRR, 3, 'under the settings the trade was taken with');
+});
+
+test('ar-trader book: two presets taking the same setup book two trades; a trade booked before keeps its key', async () => {
+  const { presetKeySuffix } = await presetsOf();
+  const bars = [0, 1, 2].map((k) => ({ time: OPEN + k * 300, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+  const pending = { confirmIndex: 1, dir: 'long', limit: 100, stop: 90, target: 120, rule: 'close', warnings: [], until: 2, flow: null, gamma: null };
+  const run = { bars, footprints: [], formingLast: false, firstToday: 0, tickCandles: 0, result: { trades: [], skips: [], reads: [], pending } };
+  const ctx = { nowMs: (OPEN + 700) * 1000, account: 'live', day: DAY, contract, cfg, lots: 1, enabled: true, bookFromS: OPEN };
+  const keys = ['a', 'b'].map((id) => {
+    const book = new Book();
+    book.apply(run, { ...ctx, preset: id, keySuffix: presetKeySuffix(id) });
+    return book.list().map((t) => [t.key, t.preset]);
+  });
+  const base = `NIFTY:${OPEN + 300}:long`;
+  assert.deepEqual(keys, ['a', 'b'].map((id) => [[`${base}${presetKeySuffix(id)}`, id]]));
+  const before = new Book([openTrade({ key: base, status: 'working', confirmTime: OPEN + 300, preset: 'a' })]);
+  before.apply(run, { ...ctx, preset: 'a', keySuffix: presetKeySuffix('a') });
+  assert.deepEqual(before.list().map((t) => t.key), [base], 'not booked twice');
+});
