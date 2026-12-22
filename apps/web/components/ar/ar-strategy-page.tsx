@@ -82,6 +82,8 @@ export function ArStrategyPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [chartCfg, setChartCfg] = useState<Settings | null>(null);
+  /** What an unsaved preset is compared with, when that was picked while editing it: else its own saved version. */
+  const [against, setAgainst] = useState<{ id: string; pick: string } | null>(null);
   const setView = (patch: Partial<View> | ((v: View) => Partial<View>)) =>
     setViewState((v) => {
       const next = { ...v!, ...(typeof patch === 'function' ? patch(v!) : patch) };
@@ -118,16 +120,18 @@ export function ArStrategyPage() {
   const settings = draft ?? selected?.settings ?? null;
   const unsaved = !!selected && !!draft && !sameCfg(full(draft), full(selected.settings));
 
-  // compared with: what was picked, else another preset that is live, else nothing
+  // compared with: an edited preset's own saved version, so the page shows what the edit did; otherwise what was picked,
+  // else another preset that is live, else nothing
   const others = mine.filter((p) => p !== selected);
-  const picked = view?.compare[market];
+  const picked = unsaved ? (against?.id === idOf(selected) ? against.pick : 'saved') : view?.compare[market];
   const compareId =
-    picked === 'none' || (picked === 'chart' && chartCfg) || others.some((p) => idOf(p) === picked)
+    picked === 'none' || picked === 'saved' && unsaved || (picked === 'chart' && chartCfg) || others.some((p) => idOf(p) === picked)
       ? picked!
       : (others.find((p) => liveOf(p)) ? idOf(others.find((p) => liveOf(p))!) : 'none');
   const comparePreset = others.find((p) => idOf(p) === compareId);
   const compared: Side | null =
-    compareId === 'chart' ? { name: 'The chart’s settings', cfg: full(chartCfg!) } : comparePreset ? { name: comparePreset.name, cfg: full(comparePreset.settings) } : null;
+    compareId === 'saved' ? { name: `${selected!.name} (saved)`, cfg: full(selected!.settings) }
+      : compareId === 'chart' ? { name: 'The chart’s settings', cfg: full(chartCfg!) } : comparePreset ? { name: comparePreset.name, cfg: full(comparePreset.settings) } : null;
   const side: Side | null = selected && settings ? { name: selected.name, cfg: full(settings) } : null;
 
   const range = view?.range ?? DEFAULT_RANGE;
@@ -327,7 +331,13 @@ export function ArStrategyPage() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
                 <label htmlFor="ar-compare">Compare with</label>
-                <select id="ar-compare" value={compareId} onChange={(e) => setView((v) => ({ compare: { ...v.compare, [market]: e.target.value } }))} className={`${field} max-w-[220px]`}>
+                <select id="ar-compare" value={compareId} onChange={(e) => {
+                  const pick = e.target.value;
+                  // a pick made while editing lasts for that edit
+                  if (unsaved) setAgainst({ id: idOf(selected), pick });
+                  else setView((v) => ({ compare: { ...v.compare, [market]: pick } }));
+                }} className={`${field} max-w-[220px]`}>
+                  {unsaved && <option value="saved">Its saved version</option>}
                   <option value="none">Nothing</option>
                   {others.map((p) => <option key={idOf(p)} value={idOf(p)}>{p.name}{liveOf(p) ? ' (live)' : ''}</option>)}
                   {chartCfg && <option value="chart">The chart’s settings</option>}
@@ -351,7 +361,7 @@ export function ArStrategyPage() {
                     : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
                 </span>
               </div>
-              {compared && <Different items={diff} />}
+              {compared && <Different items={diff} label={compareId === 'saved' ? 'Changed:' : 'Different:'} />}
 
               {replay.error && (
                 <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{replay.error} <button type="button" onClick={() => runAgain()} className={link}>Try again</button></p>
@@ -359,7 +369,7 @@ export function ArStrategyPage() {
               {replay.items && !(replay.stale && replay.error) && (
                 // the last results, until the new ones are in: not to be opened as this preset's
                 <div className={replay.stale ? 'pointer-events-none opacity-50' : ''} inert={replay.stale} aria-busy={replay.running}>
-                  <Results items={replay.items} preset={side} compared={compared} onOpen={showOnChart} />
+                  <Results items={replay.items} preset={side} compared={compared} was={compareId === 'saved' ? 'saved' : 'compared'} onOpen={showOnChart} />
                 </div>
               )}
             </>
@@ -381,7 +391,7 @@ export function ArStrategyPage() {
                 key={idOf(selected)}
                 cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
                 timeZone={TZ}
-                baseline={compared ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
+                baseline={compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
                 onChange={(c) => edit({ ...(c.arStrat ?? {}) })}
               />
             </div>
@@ -430,13 +440,13 @@ export function ArStrategyPage() {
 const FIRST_CHIPS = 6;
 
 /** The settings that differ from the compared preset, before → after. */
-function Different({ items }: { items: string[] }) {
+function Different({ items, label }: { items: string[]; label: string }) {
   const [all, setAll] = useState(false);
   if (!items.length) return <p className="mt-2 text-[13px] text-[#9598a1]">Same settings as the preset it is compared with.</p>;
   const shown = all ? items : items.slice(0, FIRST_CHIPS);
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-      <span className="text-[13px] text-[#9598a1]">Different:</span>
+      <span className="text-[13px] text-[#9598a1]">{label}</span>
       {shown.map((item) => <span key={item} className="rounded bg-[#1e222d] px-2 py-1">{item}</span>)}
       {items.length > FIRST_CHIPS && (
         <button type="button" onClick={() => setAll(!all)} className={`${link} px-1 py-1`}>{all ? 'Fewer' : `${items.length - FIRST_CHIPS} more`}</button>

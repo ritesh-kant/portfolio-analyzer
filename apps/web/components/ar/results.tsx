@@ -36,17 +36,28 @@ const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
 const chip = (on: boolean) =>
   `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
+/** How a trade differs from the other side's; the rest are the same. */
+const CHANGES = { added: 'New', dropped: 'Not taken', altered: 'Different result' };
+type Change = keyof typeof CHANGES;
+const changeOf = (p: { chart?: unknown; variant?: unknown; same: boolean }): Change | null =>
+  !p.chart ? 'added' : !p.variant ? 'dropped' : p.same ? null : 'altered';
+const signed = (n: number) => `${Math.round(n) > 0 ? '+' : ''}${money(n)}`;
+
 /** The preset's replay: four numbers, its trades, and where the other setups stopped. */
-export function Results({ items, preset, compared, onOpen }: {
+export function Results({ items, preset, compared, was, onOpen }: {
   items: RecordedComparison[];
   preset: Side;
   /** Null = nothing to compare with. */
   compared: Side | null;
+  /** The word before the other side's numbers. */
+  was: 'saved' | 'compared';
   onOpen: (focus: TradeFocus) => void;
 }) {
   const [all, setAll] = useState(false);
   /** The location whose trades are listed; null = every one. */
   const [place, setPlace] = useState<LocationSource | null>(null);
+  /** The kind of change whose trades are listed; null = every trade. */
+  const [change, setChange] = useState<Change | null>(null);
   const covered = items.filter((i): i is Extract<RecordedComparison, { a: unknown }> => 'a' in i);
   const skipped = items.filter((i) => 'skipped' in i);
   if (!covered.length) return <p className="mt-6 text-[13px] text-[#b2b5be]">No recorded sessions in these days.</p>;
@@ -72,7 +83,15 @@ export function Results({ items, preset, compared, onOpen }: {
     places.set(source, { count: p.count + 1, net: p.net + net });
   }
   const at = place && places.has(place) ? place : null;
-  const listed = at ? trades.filter((t) => t.trade.source === at) : trades;
+  // what the preset does differently from the one it is compared with, and what each kind is worth
+  const kinds = compared
+    ? (Object.keys(CHANGES) as Change[]).flatMap((kind) => {
+        const pairs = trades.filter((t) => changeOf(t) === kind);
+        return pairs.length ? [{ kind, count: pairs.length, net: pairs.reduce((sum, p) => sum + p.net, 0) }] : [];
+      })
+    : [];
+  const only = kinds.some((k) => k.kind === change) ? change : null;
+  const listed = trades.filter((t) => (!at || t.trade.source === at) && (!only || changeOf(t) === only));
   const shown = all ? listed : listed.slice(0, FIRST_TRADES);
   return (
     <>
@@ -82,7 +101,7 @@ export function Results({ items, preset, compared, onOpen }: {
             <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
             <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
             {c.note && <dd className="text-[12px] tabular-nums text-[#9598a1]">{c.note}</dd>}
-            {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">compared: {c.was}</dd>}
+            {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">{was}: {c.was}</dd>}
           </div>
         ))}
       </dl>
@@ -97,6 +116,20 @@ export function Results({ items, preset, compared, onOpen }: {
           <h3 className="text-[14px] font-semibold text-white">
             Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
           </h3>
+          {compared && (
+            <div role="group" aria-label="What changed" className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums">
+              {kinds.length ? (
+                <>
+                  <span className="text-[13px] text-[#9598a1]">Against {was === 'saved' ? 'the saved version' : compared.name}: <b className={tone(b.net - a.net)}>{signed(b.net - a.net)}</b></span>
+                  {kinds.map((k) => (
+                    <button key={k.kind} type="button" aria-pressed={only === k.kind} onClick={() => setChange(only === k.kind ? null : k.kind)} className={chip(only === k.kind)}>
+                      {CHANGES[k.kind]} <b>{k.count}</b> <span className={tone(k.net)}>{signed(k.net)}</span>
+                    </button>
+                  ))}
+                </>
+              ) : <span className="text-[13px] text-[#9598a1]">Same trades, same results as {was === 'saved' ? 'the saved version' : compared.name}.</span>}
+            </div>
+          )}
           {places.size > 1 && (
             <div role="group" aria-label="Location" className="mb-1 mt-2 flex flex-wrap gap-1.5 text-[12px] tabular-nums">
               <button type="button" aria-pressed={!at} onClick={() => setPlace(null)} className={chip(!at)}>All <b>{b.count}</b></button>
