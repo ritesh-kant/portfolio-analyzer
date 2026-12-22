@@ -419,6 +419,8 @@ header p{margin:4px 0;color:var(--dim);max-width:1100px}
 .chip b{color:var(--ink)}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 26px}
 .bar input,.bar select{background:#0f1620;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:12.5px}
+/* The browser draws its own dropdown arrow against the right border and ignores the padding, so draw ours 10px in. */
+html body select:not([multiple]):not([size]){appearance:none;-webkit-appearance:none;padding-right:28px;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23868993' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:10px 6px}
 .bar input{width:280px}
 .bar label{color:var(--dim);font-size:12px;display:flex;gap:6px;align-items:center}
 main{padding:0 26px 50px}

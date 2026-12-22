@@ -13,6 +13,19 @@ body {
   @apply bg-bg font-body text-ink antialiased;
 }
 
+/* Every dropdown: the browser draws its own arrow against the right border and ignores the padding, so draw ours
+   10px in. The extra element names outrank Tailwind's px-* and the pages' `background:` shorthands. The grey reads
+   on both the light and the dark pages. */
+html body select:not([multiple]):not([size]) {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23868993' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 10px 6px;
+  text-overflow: ellipsis;
+}
+
 .bg-grain {
   background-image:
     radial-gradient(circle at 25% 20%, rgba(15, 118, 110, 0.14), transparent 45%),

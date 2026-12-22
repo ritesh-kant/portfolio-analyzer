@@ -34,6 +34,8 @@ h3{font-size:14px;margin:16px 0 6px}
 label{font-size:13px;color:var(--dim);display:flex;flex-direction:column;gap:4px}
 label.inline{flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
 input[type=number],input[type=time],input[type=search],select,textarea{background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:7px;padding:7px 10px;font:inherit;font-size:14.5px;width:100%;min-height:40px}
+/* The browser draws its own dropdown arrow against the right border and ignores the padding, so draw ours 10px in. */
+html body select:not([multiple]):not([size]){appearance:none;-webkit-appearance:none;padding-right:28px;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23868993' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:10px 6px}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);flex:none;margin:0}
 textarea{min-height:56px;resize:vertical}
 fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 14px 14px;margin:12px 0}
