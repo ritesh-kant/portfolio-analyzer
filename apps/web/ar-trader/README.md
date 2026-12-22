@@ -3,7 +3,8 @@
 An always-on process that runs the chart's **AR Strategy** (`lib/tv/ar-strategy.ts`, Christopher Creamer's
 Auction Resolution model) on **twelve NSE front-month futures** for the whole NSE session and paper-trades them:
 **NIFTY, BANKNIFTY, RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS, SBIN, AXISBANK, HINDALCO, DIVISLAB and BHARTIARTL**
-(`LIVE_SYMBOLS` in `main.ts`; `--symbols` to change). Nothing is ever sent to a broker. The chart shows the account as **AR auto** in the Paper Trading panel, its
+(`LIVE_SYMBOLS` in `main.ts`; `--symbols` to change). It sends nothing to a broker itself; real orders that follow it are a
+separate layer, off by default: [broker/README.md](broker/README.md). The chart shows the account as **AR auto** in the Paper Trading panel, its
 status and on/off switch in the AR model panel, and the open position of the future on screen as purple **AR**
 lines. Every trade, with its recorded chart, is on the **/ar-auto** page (nav: "AR auto"), filterable by future.
 

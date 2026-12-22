@@ -5,6 +5,7 @@ import './ar-review.css';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
+import { ArLivePanel } from '../../components/ar-live-panel';
 import { ArTradeChart } from '../../components/ar-trade-chart';
 import { focusOf } from '../../components/tv/ar-auto-account';
 import { chartUrlFor } from '../../lib/tv/trade-focus';
@@ -1000,6 +1001,7 @@ export default function ArAutoPage() {
           </div>
         </div>
       </header>
+      {account === 'live' ? <ArLivePanel /> : null}
       {res && allTrades.length > 0 && period.mode === 'custom' ? <CustomPeriod period={period} onChange={setPeriod} options={options} /> : null}
 
       {account === 'replay' ? (
