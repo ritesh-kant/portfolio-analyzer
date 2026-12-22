@@ -11,16 +11,16 @@
 <link rel="manifest" href="/m/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/m/icon-180.png">
 <!--
-  The phone app's Trades screen. One file, no framework, on purpose: the service worker (sw.js) keeps this file on the
-  phone, so opening the app waits for nothing. It holds no data and no secrets; every number comes from
-  /api/phone/home, which needs the Google sign-in. The numbers are worked out in lib/phone/home.ts.
+  The phone app: Trades, Charts, Strategy, one trade, Alerts. One file, no framework, on purpose: the service worker
+  (sw.js) keeps this file on the phone, so opening the app waits for nothing. It holds no data and no secrets; every
+  number comes from /api/phone/*, which needs the Google sign-in, and is worked out in lib/phone/*.ts.
 -->
 <style>
 :root { --ground: #0b0f0e; --card: #182120; --line: #202b28; --text: #eef4f1; --muted: #a3b5ad; --dim: #7f928a; --up: #3ed6a0; --down: #ff9180; --warn: #ffc36b; color-scheme: dark; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--ground); -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--text); font: 17px/22px -apple-system, 'SF Pro Text', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 12px) 20px calc(env(safe-area-inset-bottom) + 32px); }
+main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 12px) 20px calc(env(safe-area-inset-bottom) + 122px); }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
 button:focus-visible { outline: 2px solid var(--up); outline-offset: 4px; border-radius: 6px; }
 h1, p { margin: 0; }
@@ -74,6 +74,34 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 .switch input:checked::after { transform: translateX(20px); }
 .switch input:focus-visible { outline: 2px solid var(--up); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .switch input, .switch input::after { transition: none; } }
+.tap { width: 100%; text-align: left; }
+.back { display: inline-flex; align-items: center; min-height: 44px; margin-left: -4px; padding-right: 16px; color: var(--muted); }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.head > :last-child { text-align: right; flex: none; }
+.head h1, .head .amount { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -.4px; }
+h2 { margin: 26px 0 4px; font-size: 19px; line-height: 24px; }
+canvas { display: block; width: calc(100% + 40px); margin: 14px -20px 0; }
+canvas.move { touch-action: none; }
+.switch.top { border: 0; margin-bottom: 14px; }
+.quiet.tap { text-align: center; }
+dialog h2:focus { outline: none; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.facts b { display: block; font-weight: 600; }
+.step { display: flex; gap: 12px; padding: 9px 0; }
+.step svg { flex: none; }
+.step b { display: block; font-size: 16px; line-height: 21px; font-weight: 600; }
+.pick { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 28px; font-weight: 700; letter-spacing: -.4px; }
+.pick::after { content: ''; width: 9px; height: 9px; margin-top: -6px; border: solid var(--muted); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+.frames { display: flex; gap: 4px; margin-top: 10px; }
+.frames button { flex: 1; min-height: 44px; border-radius: 22px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.frames button[aria-pressed=true] { background: #3a4b46; color: var(--text); }
+nav { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) * .5 + 14px); transform: translateX(-50%); width: min(calc(100% - 40px), 440px); height: 64px; padding: 5px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 32px; background: #22302c; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 27px; font-size: 11px; line-height: 14px; font-weight: 600; color: #b4c4bd; }
+nav button[aria-current=page] { background: #3a4b46; color: var(--text); }
+dialog { width: 100%; max-width: 480px; max-height: 82vh; margin: auto auto 0; padding: 20px 20px calc(env(safe-area-inset-bottom) + 20px); border: 0; border-radius: 30px 30px 0 0; background: var(--card); color: var(--text); overflow-y: auto; }
+dialog::backdrop { background: rgba(0,0,0,.55); }
+dialog h2 { margin: 0 0 6px; font-size: 22px; line-height: 28px; }
+dialog .row { min-height: 52px; border-color: #2a3734; }
 .hint { margin-top: 28px; font-size: 14px; line-height: 19px; color: var(--muted); }
 #login { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; max-width: 480px; margin: 0 auto; padding: 0 20px calc(env(safe-area-inset-bottom) + 40px); background: var(--ground); }
 #login h1 { font-size: 40px; line-height: 46px; font-weight: 700; letter-spacing: -.8px; }
@@ -92,6 +120,12 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
   <div id="view"></div>
   <p class="hint" id="install" hidden>To use this as an app, tap Share, then Add to Home Screen.</p>
 </main>
+<nav id="nav" aria-label="Main" hidden>
+  <button type="button" data-tab="day"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h14M4 11h14M4 16h9"/></svg>Trades</button>
+  <button type="button" data-tab="charts"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v3M7 14v4M15 4v4M15 15v4M5 6h4v8H5zM13 8h4v7h-4z"/></svg>Charts</button>
+  <button type="button" data-tab="strategy"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l2 2 3-4M3 15l2 2 3-4M12 6h7M12 15h7"/></svg>Strategy</button>
+</nav>
+<dialog id="sheet"></dialog>
 <section id="login" hidden>
   <h1>AR trades</h1>
   <p>Your auto trades, on your phone.</p>
@@ -102,7 +136,10 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 (() => {
   const KEY = 'ar-home-v1';
   const $ = (id) => document.getElementById(id);
-  let data = null, view = 'day', failed = '', timer = 0, busy = false;
+  let data = null, view = 'day', failed = '', timer = 0, asking = null;
+  let prefs = null, note = '', working = false, vapid = '';
+  // the last answer of every screen, by name; what a closed app shows first when it opens again
+  const got = {};
 
   // ---- words and numbers
   const inr = (v) => { const n = Math.round(v); return (n > 0 ? '+' : n < 0 ? '−' : '') + '₹' + Math.abs(n).toLocaleString('en-IN'); };
@@ -148,8 +185,9 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     if (o.at != null) part('u', `left:${o.at * 100}%`);
     rail.setAttribute('role', 'img');
     rail.setAttribute('aria-label', o.at == null ? 'No price yet' : `Price is ${Math.round(o.at * 100)} percent of the way from the stop to the target`);
-    return el('div.card', pair('', o.name, o.text, o.pnl == null ? '—' : inr(o.pnl), o.pnl, o.price == null ? 'waiting for a price' : 'at ' + px(o.price)), rail, el('div.ends', el('span', 'Stop ' + px(o.stop)), el('span', 'Target ' + px(o.target))));
+    return tap(o.key, el('button.card.tap', pair('', o.name, o.text, o.pnl == null ? '—' : inr(o.pnl), o.pnl, o.price == null ? 'waiting for a price' : 'at ' + px(o.price)), rail, el('div.ends', el('span', 'Stop ' + px(o.stop)), el('span', 'Target ' + px(o.target)))));
   };
+  const tap = (key, b) => { b.type = 'button'; b.onclick = () => openTrade(key); return b; };
 
   const drawDay = () => {
     const { today, open, closest, recent, auto } = data;
@@ -165,7 +203,7 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     }
     for (const d of recent) {
       if (d.day !== data.day) out.push(el('div.day.small', el('span', dayName(d.day)), el('span', inr(d.net))));
-      for (const t of d.trades) out.push(pair('.row', t.name, t.text, inr(t.net), t.net));
+      for (const t of d.trades) { const p = pair('', t.name, t.text, inr(t.net), t.net), b = el('button.row.pair.tap'); b.append(...p.childNodes); out.push(tap(t.key, b)); }
     }
     return out;
   };
@@ -186,6 +224,182 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     return out;
   };
 
+  // ---- candles on a canvas: `count` bars ending at bar `end`, prices fitted to what is visible
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const short = (v) => v.toLocaleString('en-IN', { minimumFractionDigits: v >= 5000 ? 0 : 1, maximumFractionDigits: v >= 5000 ? 0 : 1 });
+  function drawChart(cv, o) {
+    const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (!W || !o.bars.length) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const right = 64, w = W - right, bottom = H - 22;
+    const first = Math.max(0, Math.floor(o.end - o.count)), last = Math.min(o.bars.length - 1, Math.ceil(o.end));
+    const step = w / o.count, x = (i) => w - (o.end - i + 0.5) * step;
+    const seen = o.bars.slice(first, last + 1), fit = [...seen.flatMap((b) => [b[2], b[3]]), ...(o.fit || [])];
+    const hi = Math.max(...fit), lo = Math.min(...fit), span = hi - lo || hi * 0.001;
+    const y = (p) => 14 + ((hi - p) / span) * (bottom - 28);
+    g.font = '500 12px -apple-system, system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    const [up, down, muted, text] = ['--up', '--down', '--muted', '--text'].map(css);
+    const taken = (o.lines || []).map((l) => y(l.price));
+    // price grid
+    const raw = span / 4, mag = 10 ** Math.floor(Math.log10(raw)), gap = [1, 2, 2.5, 5, 10].find((k) => k * mag >= raw) * mag;
+    for (let p = Math.ceil(lo / gap) * gap; p <= hi; p += gap) {
+      g.fillStyle = '#1b2523'; g.fillRect(0, Math.round(y(p)), w, 1);
+      if (taken.some((t) => Math.abs(t - y(p)) < 18)) continue;
+      g.fillStyle = muted; g.fillText(short(p), w + 6, y(p));
+    }
+    g.save(); g.beginPath(); g.rect(0, 0, w, bottom); g.clip();
+    for (const b of o.boxes || []) { g.globalAlpha = 0.16; g.fillStyle = b.color; const x0 = b.from == null ? 0 : x(b.from), x1 = b.to == null ? w : x(b.to); g.fillRect(x0, y(b.hi), Math.max(2, x1 - x0), Math.max(2, y(b.lo) - y(b.hi))); g.globalAlpha = 1; if (b.name) { g.fillStyle = b.color; g.fillText(b.name, 12, Math.max(12, y(b.hi) - 9)); } }
+    const bw = Math.max(1, step * 0.64);
+    for (let i = first; i <= last; i++) {
+      const [, op, h, l, c] = o.bars[i], cx = x(i);
+      g.fillStyle = c >= op ? up : down;
+      g.fillRect(cx - 0.5, y(h), 1, Math.max(1, y(l) - y(h)));
+      g.fillRect(cx - bw / 2, y(Math.max(op, c)), bw, Math.max(1, Math.abs(y(op) - y(c))));
+    }
+    for (const m of o.marks || []) {
+      const pts = [[m.from, m.entry], ...(m.exit == null ? [] : [[m.to, m.exit]])].map(([i, p]) => [x(i), y(p)]);
+      g.strokeStyle = text; g.lineWidth = 1.5;
+      if (pts[1]) { g.setLineDash([2, 4]); g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.stroke(); g.setLineDash([]); }
+      for (const [px0, py] of pts) { g.beginPath(); g.arc(px0, py, 4.5, 0, 7); g.fillStyle = css('--ground'); g.fill(); g.lineWidth = 2.2; g.stroke(); }
+    }
+    g.restore();
+    // labelled prices, kept apart
+    let floor = -99;
+    for (const l of (o.lines || []).slice().sort((a, b) => b.price - a.price)) {
+      const ly = y(l.price); if (ly < 0 || ly > bottom) continue;
+      g.strokeStyle = l.color; g.lineWidth = 1; g.setLineDash([2, 4]); g.beginPath(); g.moveTo(0, ly); g.lineTo(w, ly); g.stroke(); g.setLineDash([]);
+      const ty = Math.max(ly, floor + 18); floor = ty;
+      if (l.tag) { g.fillStyle = text; g.beginPath(); g.roundRect(w + 2, ty - 11, right - 6, 22, 6); g.fill(); g.fillStyle = css('--ground'); g.fillText(l.tag, w + 7, ty + 0.5); }
+      else { g.fillStyle = l.color; g.fillText(l.name, w + 6, ty); }
+    }
+    // three times along the bottom
+    g.fillStyle = muted;
+    for (const f of [0.02, 0.5, 0.98]) {
+      const i = Math.round(o.end + 0.5 - (1 - f) * o.count), b = o.bars[i]; if (!b) continue;
+      const d = new Date((b[0] + 19800) * 1000), t = o.days ? d.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' }) : (o.dated ? d.getUTCDate() + ' ' + d.toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'short' }) + ' ' : '') + d.toISOString().slice(11, 16);
+      g.textAlign = f < 0.1 ? 'left' : f > 0.9 ? 'right' : 'center'; g.fillText(t, f < 0.1 ? 12 : f > 0.9 ? w - 4 : w / 2, H - 9);
+    }
+    g.textAlign = 'left';
+  }
+  // the bar a time falls in
+  const barAt = (bars, t) => { let i = bars.findIndex((b) => b[0] > t); i = i < 0 ? bars.length : i; return Math.max(0, i - 1); };
+  const canvas = (h, label) => { const c = document.createElement('canvas'); c.style.height = h; c.setAttribute('role', 'img'); c.setAttribute('aria-label', label); return c; };
+  const loading = (what) => el('p.sub', failed ? failed + ' Trying again.' : 'Loading ' + what + '…');
+
+  const ICON = { done: '<circle cx="11" cy="11" r="10" fill="#1d4a3b"/><path d="M6.8 11.3l2.8 2.8 5.6-6" stroke="#3ed6a0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', no: '<circle cx="11" cy="11" r="10" fill="#4b2a25"/><path d="M7.5 7.5l7 7M14.5 7.5l-7 7" stroke="#ff9180" stroke-width="2" stroke-linecap="round"/>', wait: '<circle cx="11" cy="11" r="9" stroke="#7f928a" stroke-width="2" stroke-dasharray="3 3.6"/>', skip: '<circle cx="11" cy="11" r="10" fill="#26332f"/><path d="M7 11h8" stroke="#7f928a" stroke-width="2" stroke-linecap="round"/>' };
+  const SAID = { done: 'done', no: 'stops the trade', wait: 'waiting', skip: 'not checked' };
+  const stepRow = (s) => { const n = el('div.step', el('span', el('b', s.name), el('span.small', s.text))); const i = document.createElement('span'); i.innerHTML = `<svg width="22" height="22" viewBox="0 0 22 22" fill="none" role="img" aria-label="${SAID[s.state]}">${ICON[s.state]}</svg>`; n.prepend(i); return n; };
+
+  // ---- one trade
+  let trade = null, cameFrom = 'day';
+  const openTrade = (key) => { cameFrom = view; trade = key; history.pushState({ sub: 1 }, ''); show('trade'); };
+  const drawTrade = () => {
+    const t = got['trade:' + trade], out = [button('button.back', '‹ Back', () => history.back())];
+    if (!t) return [...out, loading('the trade')];
+    out.push(el('div.head', el('div', el('h1', t.name), el('p.small', t.text)), el('div', el('div.amount.' + tone(t.net ?? t.open ?? 0), t.net != null ? inr(t.net) : t.open != null ? inr(t.open) : '—'), el('p.small', t.net != null ? 'after ₹' + Math.round(t.charges).toLocaleString('en-IN') + ' charges' : 'before charges'))));
+    if (t.bars.length) {
+      const a = barAt(t.bars, t.entryTime), b = t.exitTime == null ? t.bars.length - 1 : barAt(t.bars, t.exitTime);
+      const end = Math.min(t.bars.length - 1, b + 10), from = Math.max(0, Math.min(a - 24, end - 44)), cv = canvas('264px', `${t.name} 5 minute chart: entry ${px(t.entry)}, stop ${px(t.stop)}, target ${px(t.target)}${t.exit == null ? '' : ', exit ' + px(t.exit)}`);
+      const band = (p, q, color) => ({ from: a, to: b, hi: Math.max(p, q), lo: Math.min(p, q), color });
+      paint = () => drawChart(cv, { bars: t.bars, end, count: end - from + 1, fit: [t.stop, t.entry, t.target], boxes: [band(t.entry, t.stop, css('--down')), band(t.entry, t.target, css('--up'))], marks: [{ from: a, entry: t.entry, to: b, exit: t.exit }], lines: [{ price: t.stop, color: css('--down'), name: 'Stop' }, { price: t.entry, color: css('--text'), name: 'Entry' }, { price: t.target, color: css('--up'), name: 'Target' }] });
+      out.push(cv);
+    } else out.push(el('p.hint', 'The candles of this trade could not be loaded.'));
+    const [first, second] = t.dir === 'long' ? ['Bought', 'Sold'] : ['Sold', 'Bought'];
+    const fact = (name, v) => el('div', el('span.small', name), el('b', v));
+    out.push(el('div.facts', fact(first + ' ' + clock(t.entryAt), px(t.entry)), t.exit == null ? fact('Target', px(t.target)) : fact(second + ' ' + clock(t.exitAt), px(t.exit)), fact('Risked', '₹' + Math.round(t.risk).toLocaleString('en-IN'))));
+    if (t.steps.length) out.push(el('h2', 'Why it traded'), ...t.steps.map(stepRow));
+    return out;
+  };
+
+  // ---- charts
+  const MARKETS = ['NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'ICICIBANK', 'INFY', 'TCS', 'SBIN', 'AXISBANK', 'HINDALCO', 'DIVISLAB', 'BHARTIARTL'];
+  let market = MARKETS.includes(localStorage.getItem('ar-market')) ? localStorage.getItem('ar-market') : 'NIFTY', frame = '5m', win = null, paint = null, held = false;
+  const chartKey = () => 'chart:' + market + ':' + frame;
+  const setMarket = (m) => { market = m; localStorage.setItem('ar-market', m); win = null; };
+  const sheet = $('sheet');
+  sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
+  // opens the sheet with its title focused, so no button looks chosen
+  const openSheet = (title, ...kids) => { const h = el('h2', title); h.tabIndex = -1; sheet.replaceChildren(h, ...kids); sheet.showModal(); h.focus(); sheet.scrollTop = 0; };
+  const pickMarket = () => {
+    const prices = Object.fromEntries((got.strategy ? got.strategy.futures : []).map((f) => [f.name, f.price]));
+    openSheet('Futures', ...MARKETS.map((m) => { const b = button('button.row.pair.tap', '', () => { sheet.close(); setMarket(m); show('charts'); }); b.append(el('span.name', m), el('span', prices[m] == null ? '' : px(prices[m]))); return b; }));
+  };
+  const drawCharts = () => {
+    const c = got[chartKey()];
+    const name = button('button.pick', market, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
+    const out = [el('div.head', el('h1', name), c && el('div', el('div.name', px(c.last)), el('div.small.' + (c.change == null ? '' : tone(c.change * 100)), c.change == null ? '' : (c.change >= 0 ? '+' : '−') + Math.abs(c.change).toFixed(2) + '%')))];
+    if (c) {
+      const n = c.bars.length;
+      if (!win) win = { count: Math.min(60, n), back: 0 };
+      const cv = canvas('max(260px, calc(100dvh - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))', `${market} ${frame} candles, last price ${px(c.last)}`);
+      cv.className = 'move';
+      const marks = c.trades.map((t) => ({ from: barAt(c.bars, t.entryTime), entry: t.entry, to: t.exitTime == null ? n - 1 : barAt(c.bars, t.exitTime), exit: t.exit }));
+      paint = () => drawChart(cv, { bars: c.bars, end: n - 1 - win.back, count: win.count, days: frame === '1D', dated: frame === '1h' || frame === '15m', marks, boxes: c.zone ? [{ ...c.zone, color: css('--warn'), name: c.zone.side === 'long' ? 'Buy zone' : c.zone.side === 'short' ? 'Sell zone' : 'Key price' }] : [], lines: [{ price: c.last, color: css('--muted'), tag: short(c.last) }] });
+      drag(cv, n);
+      out.push(cv);
+    } else out.push(loading('the chart'));
+    out.push(el('div.frames', ...['5m', '15m', '1h', '1D'].map((f) => { const b = button('button', f, () => { frame = f; win = null; show('charts'); }); b.setAttribute('aria-pressed', f === frame); return b; })));
+    if (c && (failed || (c.refreshMs && Date.now() - c.at > 120_000))) out.push(el('p.sub', (failed ? failed + ' ' : '') + 'Last updated ' + clock(c.at)));
+    return out;
+  };
+  // one finger moves through time, two zoom; the screen redraws at most once a frame
+  const drag = (cv, n) => {
+    const at = new Map(); let raf = 0;
+    const redraw = () => { raf ||= requestAnimationFrame(() => { raf = 0; paint && paint(); }); };
+    cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); at.set(e.pointerId, e.clientX); held = true; };
+    cv.onpointermove = (e) => {
+      if (!at.has(e.pointerId)) return;
+      const before = [...at.values()], step = (cv.clientWidth - 64) / win.count;
+      at.set(e.pointerId, e.clientX);
+      const now = [...at.values()];
+      if (now.length === 2) { const d0 = Math.abs(before[0] - before[1]), d1 = Math.abs(now[0] - now[1]); if (d0 > 8 && d1 > 8) win.count = Math.min(n, 220, Math.max(15, win.count * d0 / d1)); }
+      else win.back += (now[0] - before[0]) / step;
+      win.back = Math.min(Math.max(0, n - win.count), Math.max(0, win.back));
+      redraw();
+    };
+    cv.onpointerup = cv.onpointercancel = (e) => { at.delete(e.pointerId); held = at.size > 0; };
+  };
+
+  // ---- strategy: the switch, the closest future in full, the others in a line
+  const setAuto = act0(async (on) => {
+    const r = await fetch('/api/chart/ar-auto/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) });
+    if (!r.ok) throw new Error('Auto could not be changed. Try again.');
+    await load();
+  });
+  const askAuto = (on) => {
+    const say = on ? ['Turn auto on?', 'It takes new trades on its own from now on.', 'Turn on'] : ['Turn auto off?', 'No new trades. Open ones still run to their exit.', 'Turn off'];
+    openSheet(say[0], el('p.sub', say[1]), button('button.main', say[2], () => { sheet.close(); setAuto(on); }), button('button.quiet.tap', 'Cancel', () => sheet.close()));
+  };
+  const drawStrategy = () => {
+    const s = got.strategy;
+    if (!s) return [el('h1.title', 'Strategy'), loading('the strategy')];
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: s.enabled, disabled: working });
+    box.setAttribute('role', 'switch'); box.setAttribute('aria-label', 'Auto trading');
+    box.onclick = (e) => { e.preventDefault(); askAuto(!s.enabled); };
+    const old = s.refreshMs && Date.now() - s.at > 90_000;
+    const out = [el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
+    const go = (f, b) => { b.type = 'button'; b.onclick = () => { setMarket(f.name); show('charts'); }; return b; };
+    const [top, ...rest] = s.futures.filter((f) => f.steps.length);
+    if (top) {
+      out.push(go(top, el('button.card.tap', el('div.pair', el('span.name', top.name), el('span.small', top.inTrade ? 'In a trade' : 'Closest to a trade')), ...top.steps.map(stepRow))));
+      if (rest.length) out.push(el('h2', 'Also watching'));
+      for (const f of rest) {
+        const wait = f.steps.find((x) => x.state === 'no') || f.steps.find((x) => x.state === 'wait');
+        const bar = el('div.steps', ...Array.from({ length: f.of }, (_, i) => el('i.' + (i < f.done ? 'done' : ''))));
+        bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', f.done + ' of ' + f.of + ' steps done');
+        out.push(go(f, el('button.row.pair.tap', el('div', el('div.name', f.name), el('div.small', f.inTrade ? 'In a trade' : wait ? wait.text : 'Ready')), bar)));
+      }
+    } else {
+      out.push(el('h2', 'Futures it watches'));
+      for (const f of s.futures) out.push(go(f, el('button.row.slim.pair.tap', el('span.name', f.name), el('span', f.price == null ? '' : px(f.price)))));
+    }
+    return out;
+  };
+
   // ---- alerts: the switches live on the server, with this phone's address (/api/phone/push)
   const SWITCHES = [
     ['closed', 'Trade closed', 'Won or lost, after charges'],
@@ -195,7 +409,6 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
   ];
   const ON = 'ar-alerts-v1', SEEN = 'ar-alerts-seen';
   const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  let prefs = null, note = '', working = false, vapid = '';
   try { prefs = JSON.parse(localStorage.getItem(ON)); } catch { prefs = null; }
 
   const api = async (method, body) => {
@@ -218,12 +431,13 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     return sub || within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), 40_000, 'The phone did not answer. Try again.');
   };
   // one thing at a time, and what went wrong is said on the screen
-  const act = (fn) => async () => {
+  function act0(fn) { return async (...a) => {
     if (working) return;
     working = true; note = ''; draw();
-    try { await fn(); } catch (e) { note = e instanceof TypeError ? 'No connection. Try again.' : e.message || 'That did not work. Try again.'; }
+    try { await fn(...a); } catch (e) { note = e instanceof TypeError ? 'No connection. Try again.' : e.message || 'That did not work. Try again.'; }
     working = false; draw();
-  };
+  }; }
+  const act = act0;
   const turnOn = act(async () => {
     // asked first: the iPhone only shows its question straight after a tap
     if ((await Notification.requestPermission()) !== 'granted') return;
@@ -248,12 +462,14 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     try { keep((await api('POST', { subscription: await subscribe() })).prefs); } catch { /* next time */ }
   };
 
-  const button = (sel, text, fn) => { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; };
-  const show = (v) => { view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); };
-  const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
+  function button(sel, text, fn) { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; }
+  function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); }
+  window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); };
+  $('nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
+  const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { history.pushState({ sub: 1 }, ''); show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
 
   const drawAlerts = () => {
-    const out = [button('button.quiet', '‹ Trades', () => show('day')), el('h1.title', 'Alerts')];
+    const out = [button('button.back', '‹ Back', () => history.back()), el('h1.title', 'Alerts')];
     const say = (t) => { const n = el('p.hint', t); n.setAttribute('role', 'status'); return n; };
     if (navigator.standalone === false) return [...out, el('p.sub', 'Alerts work once this is on your Home Screen. Tap Share, then Add to Home Screen, and open it from there.')];
     if (!canPush) return [...out, el('p.sub', 'This phone cannot receive alerts from a web app. It needs iOS 16.4 or later.')];
@@ -270,7 +486,16 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 
   const draw = () => {
     if (!data) return;
-    $('top').hidden = view === 'alerts';
+    paint = null;
+    const home = view === 'day' || view === 'month', sub = view === 'alerts' || view === 'trade';
+    $('top').hidden = !home;
+    $('nav').hidden = sub;
+    for (const b of $('nav').children) { if (b.dataset.tab === (view === 'month' ? 'day' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+    if (!home) {
+      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : drawStrategy()));
+      if (paint) paint();
+      return;
+    }
     $('login').hidden = true;
     $('app').hidden = false;
     $('t-day').textContent = dayName(data.day);
@@ -281,7 +506,6 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     const fresh = !data.refreshMs ? data.day === istDay(Date.now()) : Date.now() - data.at < 90_000;
     $('auto').textContent = fresh ? data.auto.text : 'Checking';
     $('auto').className = 'auto ' + (fresh ? data.auto.tone : 'off');
-    if (view === 'alerts') return $('view').replaceChildren(...drawAlerts());
     const out = view === 'day' ? drawDay() : drawMonth();
     // offered once under the headline, then only as a line at the end
     if (view === 'day' && !prefs && !localStorage.getItem(SEEN) && navigator.standalone !== false && canPush) out.splice(1, 0, alertsLink('button.card.link', 'Get trade alerts', 'Set up'));
@@ -289,43 +513,63 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     $('view').replaceChildren(...out);
   };
 
-  // ---- loading: only while the screen is visible, as often as the answer asks (never, once the session is over)
+  // ---- loading: the screen on show, only while it is visible, as often as its answer asks (never after the session)
   const later = (ms) => { clearTimeout(timer); if (ms && !document.hidden) timer = setTimeout(load, ms); };
+  const source = () => view === 'alerts' ? null
+    : view === 'trade' ? ['trade:' + trade, '/api/phone/trade?key=' + encodeURIComponent(trade)]
+    : view === 'charts' ? [chartKey(), '/api/phone/chart?market=' + encodeURIComponent(market) + '&tf=' + frame]
+    : view === 'strategy' ? ['strategy', '/api/phone/strategy']
+    : ['home', '/api/phone/home'];
+  const keepable = (k) => k === 'home' || k === 'strategy' || k.startsWith('chart:');
+  const signedOut = () => {
+    data = null;
+    for (const k of Object.keys(got)) delete got[k];
+    for (const k of Object.keys(localStorage)) if (k === KEY || k.startsWith('ar:')) localStorage.removeItem(k);
+    if (sheet.open) sheet.close();
+    $('app').hidden = $('nav').hidden = true;
+    $('login').hidden = false;
+  };
   async function load() {
-    if (busy) return;
-    busy = true;
-    const ctl = new AbortController(), cut = setTimeout(() => ctl.abort(), 20_000);
+    clearTimeout(timer);
+    const src = source();
+    if (!src) return;
+    const [name, url] = src;
+    // the same question is already out; another screen's question no longer matters
+    if (asking) { if (asking.name === name) return asking.done; asking.ctl.abort(); }
+    const mine = (asking = { name, ctl: new AbortController() });
+    return (mine.done = ask(mine, name, url));
+  }
+  async function ask(mine, name, url) {
+    const cut = setTimeout(() => mine.ctl.abort(), 25_000);
     let next = 30_000;
     try {
-      const r = await fetch('/api/phone/home', { cache: 'no-store', signal: ctl.signal });
-      if (r.status === 401) {
-        data = null;
-        localStorage.removeItem(KEY);
-        $('app').hidden = true;
-        $('login').hidden = false;
-        next = 0;
-        return;
-      }
+      const r = await fetch(url, { cache: 'no-store', signal: mine.ctl.signal });
+      if (r.status === 401) { next = 0; return signedOut(); }
       if (!r.ok) throw new Error('server');
-      data = await r.json();
+      const v = await r.json();
+      if (asking !== mine) return;
+      got[name] = v;
       failed = '';
-      next = data.refreshMs;
-      try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* storage full or off: it still works */ }
-      if (view !== 'alerts') draw();
+      next = v.refreshMs;
+      if (name === 'home') data = v;
+      if (keepable(name)) try { localStorage.setItem(name === 'home' ? KEY : 'ar:' + name, JSON.stringify(v)); } catch { /* storage full or off: it still works */ }
+      if (!held) draw();
     } catch (e) {
-      failed = navigator.onLine === false ? 'You are offline.' : e.message === 'server' ? 'The trades could not be read.' : 'No answer from the server.';
-      if (data) { if (view !== 'alerts') draw(); }
+      if (asking !== mine) return;
+      failed = navigator.onLine === false ? 'You are offline.' : e.message === 'server' ? 'The server could not answer.' : 'No answer from the server.';
+      if (data) { if (!held) draw(); }
       else { $('app').hidden = false; $('view').replaceChildren(el('div.hero', el('h1.big.words', 'No connection'), el('p.sub', failed + ' Trying again.'))); }
     } finally {
       clearTimeout(cut);
-      busy = false;
-      later(next);
+      if (asking === mine) { asking = null; later(next); }
     }
   }
+  const saved = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) { draw(); load(); } });
   window.addEventListener('online', load);
-  $('t-day').onclick = () => { view = 'day'; draw(); scrollTo(0, 0); };
-  $('t-month').onclick = () => { view = 'month'; draw(); scrollTo(0, 0); };
+  window.addEventListener('resize', () => paint && paint());
+  $('t-day').onclick = () => show('day');
+  $('t-month').onclick = () => show('month');
 
   // ---- Google sign-in: the website's own (Auth.js), coming back here
   $('google').onclick = async () => {
@@ -348,7 +592,8 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
   window.addEventListener('pageshow', () => { $('google').disabled = false; });
 
   // ---- start: the last numbers at once, then the new ones
-  try { data = JSON.parse(localStorage.getItem(KEY)); } catch { data = null; }
+  data = saved(KEY);
+  for (const k of Object.keys(localStorage)) if (k.startsWith('ar:')) got[k.slice(3)] = saved(k);
   if (data) draw();
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
   load().then(() => data && renewAlerts());

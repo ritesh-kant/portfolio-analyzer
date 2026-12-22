@@ -77,12 +77,12 @@ export function homeSince(nowMs: number): string {
 const side = (t: HomeTrade) => (t.dir === 'long' ? 'Long' : 'Short');
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 /** Steps passed in a row from the first; a warning lets a trade through, so it counts. */
-const stepsDone = (b: HomeBeat) => {
+export const stepsDone = (b: Pick<HomeBeat, 'checklist'>) => {
   const n = STEPS.findIndex(({ key }) => !['pass', 'warn'].includes(b.checklist?.[key]?.state ?? 'wait'));
   return n < 0 ? STEPS.length : n;
 };
 
-function autoState(enabled: boolean, beats: HomeBeat[], nowMs: number, day: string): HomeResponse['auto'] {
+export function autoState(enabled: boolean, beats: Pick<HomeBeat, '_id' | 'at' | 'status'>[], nowMs: number, day: string): HomeResponse['auto'] {
   if (!enabled) return { text: 'Auto is off', tone: 'off' };
   const min = istMinuteOf(nowMs);
   if (beats.some((b) => nowMs - b.at < AR_AUTO_STALE_MS && b.status !== 'error' && b.status !== 'holiday')) return { text: 'Auto is on', tone: 'on' };
@@ -92,10 +92,16 @@ function autoState(enabled: boolean, beats: HomeBeat[], nowMs: number, day: stri
   return { text: 'Market closed', tone: 'off' };
 }
 
+/** How soon a screen should ask again: often with a trade open, never once the session is over. */
+export function refreshOf(nowMs: number, open: boolean): number | null {
+  const min = istMinuteOf(nowMs);
+  if (!isNseTradingDay(istDayOf(nowMs)) || min >= CLOSE_MIN) return null;
+  return min < START_MIN ? 60_000 : open ? 5_000 : 30_000;
+}
+
 export function buildHome(a: { trades: HomeTrade[]; beats: HomeBeat[]; enabled: boolean; nowMs: number }): HomeResponse {
   const { nowMs, beats } = a;
   const day = istDayOf(nowMs);
-  const min = istMinuteOf(nowMs);
 
   const open = a.trades
     .filter((t) => t.status === 'open' && t.entry != null)
@@ -135,11 +141,10 @@ export function buildHome(a: { trades: HomeTrade[]; beats: HomeBeat[]; enabled: 
     .map((b) => ({ name: b._id.slice(5), done: stepsDone(b), of: STEPS.length }))
     .sort((x, y) => y.done - x.done || x.name.localeCompare(y.name))[0];
 
-  const session = isNseTradingDay(day) && min < CLOSE_MIN;
   return {
     at: nowMs,
     day,
-    refreshMs: !session ? null : min < START_MIN ? 60_000 : open.length ? 5_000 : 30_000,
+    refreshMs: refreshOf(nowMs, open.length > 0),
     auto,
     today: { net: sum(today), closed: today.length },
     open,

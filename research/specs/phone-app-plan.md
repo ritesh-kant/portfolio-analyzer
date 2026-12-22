@@ -10,8 +10,8 @@ Web apps on the Home Screen can receive push alerts without a developer account
 | Trades screen (`public/m/index.html`, `/api/phone/home`) | live 2026-12-22 |
 | Google sign-in | the website's own |
 | Push alerts | built 2026-12-22 |
-| Charts, Strategy, one-trade screen | not built |
-| Auto on/off from the phone | not built |
+| Charts, Strategy, one-trade screen (`/api/phone/chart`, `/strategy`, `/trade`) | built 2026-12-22 |
+| Auto on/off from the phone (asks first; `/api/chart/ar-auto/control`) | built 2026-12-22 |
 | Zerodha login | not built, last |
 
 ## Rules
@@ -21,6 +21,16 @@ Web apps on the Home Screen can receive push alerts without a developer account
   never after the session.
 - Few options. Strategy settings, presets, replays, footprint and gamma stay on the website.
 - `/m` holds no data. Every number needs the sign-in.
+
+## Screens
+
+- **Trade**: the candles of its session, entry, stop and target, and the four steps in one plain line each.
+- **Charts**: one future at a time, 5m / 15m / 1h / 1D, from Upstox's public candles (so the newest candle can be up to a
+  minute behind; the price tag is the trader's last tick). The band is the price the strategy watches now. Drag to go
+  back, pinch to zoom.
+- **Strategy**: the switch, the future closest to a trade with its steps, then the others with how far each got.
+- The plain lines come from `lib/phone/words.ts`, which reads the texts `lib/tv/ar-strategy.ts` writes. A wording it does
+  not know becomes a general line. If those texts change, change it too (`lib/phone/screens.test.mjs`).
 
 ## Alerts
 
