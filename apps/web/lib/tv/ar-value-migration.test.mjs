@@ -399,3 +399,18 @@ test('value flip latches: once today accepted back inside prior value, a later P
   // flipped from the first candle (today's POC 250 ≤ pVAH) and still flipped at the end, when the POC is ~400
   assert.ok(today.every((s) => /flipped: today's POC 2\d\d\.\d\d is back inside prior value/.test(s)), today[today.length - 1]);
 });
+
+test("NQ: Sunday evening's session belongs to the week it opens, so it is not compared as part of the old week", () => {
+  // hourly sessions from 18:00 ET: Sun 8 Nov … Thu 12 Nov at 100–110, then Sun 15 Nov at 300–310; read on Mon 16 Nov 18:00
+  const bars = [];
+  const starts = [];
+  [...Array(5).fill([100, 110]), [300, 310], [300, 310]].forEach(([lo, hi], d) => {
+    const t0 = Date.parse('2026-11-08T18:00:00-05:00') / 1000 + (d + Math.floor(d / 5) * 2) * 86400;
+    starts.push(bars.length);
+    for (let k = 0; k < 23; k++) bars.push({ time: t0 + k * 3600, open: lo, high: hi, low: lo, close: hi, volume: 100 });
+  });
+  const vm = valueMigrationAt(bars, null, 3600, 'America/New_York', starts.slice(0, 6), starts[6], 30);
+  // before: all six sessions counted as one week, so there was nothing to compare
+  assert.deepEqual(vm.weeks, ['up']);
+  assert.equal(vm.week, 'up');
+});

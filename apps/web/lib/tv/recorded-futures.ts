@@ -35,6 +35,8 @@ export interface RecordedTrade {
   against?: string;
   /** With / against the day's value-migration read (`ArTrade.valueBias`). */
   valueBias?: 'with' | 'against';
+  /** The multi-timeframe bias at entry (`ArTrade.mtfBias`). */
+  mtfBias?: 'with' | 'against' | 'mixed';
   /** A thin fair value gap trade: the gap, so the chart can draw it (`ArTrade.fvg`, with c1 as a time). */
   fvg?: import('./trade-focus').TradeGap;
 }
@@ -58,6 +60,8 @@ export interface FunnelLocation {
   against?: string;
   /** Traded with / against the day's value-migration read (`ArTrade.valueBias`, `valueBias` on). */
   valueBias?: 'with' | 'against';
+  /** Traded: the multi-timeframe bias at entry (`ArTrade.mtfBias`, `mtfBias` on). */
+  mtfBias?: 'with' | 'against' | 'mixed';
   /** The checklist's words for the refusal. */
   note?: string;
 }
@@ -85,7 +89,7 @@ export interface FunnelRow {
  */
 export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: SourceFunnel } }[]): FunnelRow[] {
   if (!items.length || items.some((item) => !item.funnel)) return [];
-  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly'] as const)
+  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly', 'eqh'] as const)
     .map((source) => {
       let reached = 0;
       let confirmed = 0;
@@ -106,7 +110,7 @@ export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: Source
 
 /** His steps after a location is reached, and the refusals that belong to each. */
 export const DROP_STEPS = [
-  { key: 'market', name: 'Market read', checks: ['trend', 'sideways', 'choppy', 'volume', 'data'] },
+  { key: 'market', name: 'Market read', checks: ['trend', 'sideways', 'choppy', 'volume', 'data', 'mtf'] },
   { key: 'path', name: 'Path', checks: ['location', 'room', 'reward'] },
   { key: 'entry', name: 'Entry', checks: ['stack', 'time', 'order', 'busy'] },
 ] as const satisfies readonly { key: string; name: string; checks: readonly RefusalKey[] }[];

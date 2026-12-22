@@ -1,4 +1,4 @@
-import type { GexLevels, GexResponse } from './gex.ts';
+import type { GexLevels, GexResponse, GexSizes } from './gex.ts';
 
 /**
  * Recorded gamma snapshots (phase 5 of research/specs/ar-model-chart-strategy-plan.md): the course's gamma regime and
@@ -32,6 +32,11 @@ export interface GammaSet {
   pT?: number | null;
   /** Strikes carrying two or more TanukiTrade labels (his "stacked" levels), with the labels; absent before 2026-11-28. */
   stacks?: { strike: number; labels: string[] }[];
+  /**
+   * Open interest and today's volume at each level's strike, and the busiest strike's of each (`deadStrike`); absent
+   * before 2026-12-22, when no strike can be called dead.
+   */
+  sizes?: GexSizes;
 }
 
 export interface GammaSnap {
@@ -78,6 +83,25 @@ export interface GammaLevelInfo extends GammaLevel {
   kind: 'flip' | 'wall' | 'wall2' | 'stack' | 'gamma wall';
   /** TanukiTrade labels on that strike (empty when the snapshot has none). */
   labels: string[];
+  /** Too thin to matter (`deadStrike`): in open interest, or only in today's volume so far. Absent = live. */
+  dead?: 'oi' | 'volume';
+  /** One label or none on a strike whose snapshot does record labels: a "single" level. Absent = stacked, or unknown. */
+  single?: true;
+}
+
+/**
+ * His "dead gamma": "a strike that is on the board … but it's not backed by meaningful interest … thin open interest or
+ * volume at that node" (`luMedeeFVug` 12:14–12:39), and "a strike with a gamma tag but dead volume can still behave like
+ * noise" (13:34): EITHER one being thin is enough. He gives no number; OURS: thin = under `share` of the busiest
+ * strike's. Compared with the busiest strike, so volume starting from zero each morning does not by itself make a level
+ * dead. Returns which one is thin ('oi' first), or null: live, no sizes (snapshots before 2026-12-22), nothing traded yet.
+ */
+export function deadStrike(g: GammaSet, strike: number, share: number): 'oi' | 'volume' | null {
+  const z = g.sizes;
+  const s = share > 0 ? z?.levels.find((x) => x.strike === strike) : undefined;
+  if (!z || !s) return null;
+  if (s.oi < share * z.maxOi) return 'oi';
+  return s.vol < share * z.maxVol ? 'volume' : null;
 }
 
 /** Snapshots older than this (4 days: a Friday read still covers Monday) are not used. */
@@ -95,6 +119,7 @@ const set = (l: GexLevels | undefined): GammaSet | null =>
         ...(l.cTrans !== undefined ? { cT: l.cTrans } : {}),
         ...(l.pTrans !== undefined ? { pT: l.pTrans } : {}),
         ...(l.tags ? { stacks: l.tags.filter((t) => t.labels.length >= 2) } : {}),
+        ...(l.sizes ? { sizes: l.sizes } : {}),
       }
     : null;
 
@@ -191,15 +216,21 @@ export function gammaLevels(s: GammaSnap, scope: GammaScope = 'all'): GammaLevel
 /**
  * Every level with what it is, in chart prices: the flip (HVL), C1/P1 ('wall'), the other walls ('wall2'), strikes
  * with at least `stackMin` TanukiTrade labels that are not already a wall ('stack'), and the gamma wall. One entry
- * per price: a stacked wall stays a wall and carries its labels.
+ * per price: a stacked wall stays a wall and carries its labels. With `deadShare`, thin strikes are flagged `dead`
+ * (the caller leaves them out); the HVL never is, being the price where the total changes sign, not a strike.
  */
-export function gammaLevelInfo(s: GammaSnap, scope: GammaScope = 'all', stackMin = 3): GammaLevelInfo[] {
+export function gammaLevelInfo(s: GammaSnap, scope: GammaScope = 'all', stackMin = 3, deadShare = 0): GammaLevelInfo[] {
   const k = s.scale;
   const g = gammaSet(s, scope);
   const labelsAt = new Map((g.stacks ?? []).map((t) => [t.strike, t.labels]));
   const out = new Map<number, GammaLevelInfo>();
   const add = (strike: number, name: string, kind: GammaLevelInfo['kind']) => {
-    if (!out.has(strike)) out.set(strike, { name, price: strike * k, kind, labels: labelsAt.get(strike) ?? [] });
+    if (out.has(strike)) return;
+    const labels = labelsAt.get(strike) ?? [];
+    const dead = deadStrike(g, strike, deadShare);
+    // `stacks` keeps strikes with two or more labels, so a strike missing from it has one at most; no `stacks`, unknown
+    const single = g.stacks != null && labels.length < 2;
+    out.set(strike, { name, price: strike * k, kind, labels, ...(dead ? { dead } : {}), ...(single ? { single: true as const } : {}) });
   };
   if (g.flip != null) out.set(g.flip, { name: 'HVL', price: g.flip * k, kind: 'flip', labels: [] });
   // Snapshots from before 2026-11-28 only have the older walls (call gamma above spot, put gamma below it). On his
@@ -222,7 +253,7 @@ export function gammaLevelInfo(s: GammaSnap, scope: GammaScope = 'all', stackMin
  * prices, when that strike carries at least `minLabels` TanukiTrade labels; else null. The strike step is the
  * smallest gap between the set's strikes. `minLabels` 2 is OUR number (his example had three).
  */
-export function wallZoneEdge(s: GammaSnap, scope: GammaScope, strike: number, dir: 'up' | 'down', minLabels = 2): number | null {
+export function wallZoneEdge(s: GammaSnap, scope: GammaScope, strike: number, dir: 'up' | 'down', minLabels = 2, deadShare = 0): number | null {
   const g = gammaSet(s, scope);
   const strikes = [...new Set([...(g.tw?.calls ?? g.callWalls), ...(g.tw?.puts ?? g.putWalls), ...(g.stacks ?? []).map((t) => t.strike)])].sort((a, b) => a - b);
   let step = Infinity;
@@ -230,7 +261,7 @@ export function wallZoneEdge(s: GammaSnap, scope: GammaScope, strike: number, di
   if (!Number.isFinite(step) || step <= 0) return null;
   const next = dir === 'up' ? strike - step : strike + step;
   const hit = (g.stacks ?? []).find((t) => Math.abs(t.strike - next) < step * 1e-6);
-  return hit && hit.labels.length >= minLabels ? next * s.scale : null;
+  return hit && hit.labels.length >= minLabels && !deadStrike(g, hit.strike, deadShare) ? next * s.scale : null;
 }
 
 /** The levels he trades at and holds toward: the HVL, C1, P1 and stacked strikes (not C2/P2… or the gamma wall). */
@@ -267,7 +298,8 @@ export function gammaRegime(
 
 /**
  * The first gamma level a trade meets on its way to the target: strictly between entry and target, nearest the
- * entry. `which: 'major'` only counts the HVL, C1, P1 and stacked strikes. Null when none lies in between.
+ * entry. `which: 'major'` only counts the HVL, C1, P1 and stacked strikes; `deadShare` skips dead strikes. Null when
+ * none lies in between. `minDist`: a level nearer to the entry than this is passed over for the next one.
  */
 export function firstLevelBefore(
   s: GammaSnap,
@@ -277,13 +309,16 @@ export function firstLevelBefore(
   scope: GammaScope = 'all',
   which: 'any' | 'major' = 'any',
   stackMin = 3,
+  deadShare = 0,
+  minDist = 0,
 ): GammaLevelInfo | null {
   const long = dir === 'long';
   let best: GammaLevelInfo | null = null;
-  for (const l of gammaLevelInfo(s, scope, stackMin)) {
+  for (const l of gammaLevelInfo(s, scope, stackMin, deadShare)) {
+    if (l.dead) continue;
     if (which === 'major' && !isMajor(l)) continue;
     const between = long ? l.price > entry && l.price < target : l.price < entry && l.price > target;
-    if (!between) continue;
+    if (!between || Math.abs(l.price - entry) < minDist) continue;
     if (!best || (long ? l.price < best.price : l.price > best.price)) best = l;
   }
   return best;

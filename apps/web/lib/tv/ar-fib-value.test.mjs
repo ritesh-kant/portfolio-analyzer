@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AR_STRATEGY_DEFAULTS, LEGACY_LOCATIONS, growRangeProfile, migrateLocations, rangeValueAt } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, untestedLive } from './ar-shared.ts';
+import { weekRanges } from './ar.ts';
 import { buildProfile, valueAreaOf } from './volume-profile.ts';
 
 // `fibValue` (2026-12-21): his Fib zone's value area is a fixed-range profile from the range's first swing "extended to
@@ -111,4 +112,32 @@ test("defaults: his range profile; settings saved before keep the leg's own; cha
   assert.ok(CHART_ONLY_KEYS.includes('fibValue'));
   assert.ok(untestedLive({ locVersion: 2 }).includes('fibValue'));
   assert.ok(!untestedLive({}).includes('fibValue'));
+});
+
+test('the week range keeps the swing it came from when the window cuts through the move behind it', () => {
+  // hourly: up to a swing high of 200 at candle 48, down a slope to 100, then flat
+  const H = 3600;
+  const t0 = Date.parse('2026-10-01T00:00:00Z') / 1000;
+  const px = (i) => (i <= 48 ? 152 + i : i <= 98 ? 200 - 2 * (i - 48) : 100 + (i % 5));
+  const bars = Array.from({ length: 48 + 7 * 24 + 40 }, (_, i) => ({ time: t0 + i * H, open: px(i), high: px(i) + 0.5, low: px(i) - 0.5, close: px(i), volume: 100 }));
+  const last = bars.length - 1;
+  const cut = weekRanges(bars, 7).at(-1);
+  const kept = weekRanges(bars, 7, true).at(-1);
+  assert.ok(cut.from > 48 && bars[cut.from].high < 200, 'the plain window starts part way down the slope');
+  assert.deepEqual([kept.from, kept.down], [48, true]);
+  // while the swing is inside the window both agree, and neither looks ahead
+  assert.deepEqual(weekRanges(bars, 7, true)[48 + 7 * 24 - 1], weekRanges(bars, 7)[48 + 7 * 24 - 1]);
+  for (const i of [200, 230, last]) assert.deepEqual(weekRanges(bars.slice(0, i + 1), 7, true)[i], weekRanges(bars, 7, true)[i]);
+  // a slope longer than twice the window is not followed for ever
+  const long = Array.from({ length: 30 * 24 }, (_, i) => ({ time: t0 + i * H, open: 1000 - i, high: 1000.5 - i, low: 999.5 - i, close: 1000 - i, volume: 100 }));
+  const r = weekRanges(long, 7, true).at(-1);
+  assert.ok(long.at(-1).time - long[r.from].time <= 14 * 86400);
+});
+
+test('range anchor: his swing by default, the plain window for settings saved before and for the trader', () => {
+  assert.equal(AR_STRATEGY_DEFAULTS.rangeAnchor, 'swing');
+  assert.equal(migrateLocations({}).rangeAnchor, 'window');
+  assert.equal(migrateLocations({ locVersion: 2 }).rangeAnchor, undefined);
+  assert.ok(CHART_ONLY_KEYS.includes('rangeAnchor'));
+  assert.ok(untestedLive({ locVersion: 2 }).includes('rangeAnchor'));
 });

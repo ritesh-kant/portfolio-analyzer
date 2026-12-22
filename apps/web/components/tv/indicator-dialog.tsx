@@ -17,7 +17,7 @@ import {
   VOL_UP_DEFAULT,
 } from '../../lib/tv/indicator-defs';
 import { arMarket } from '../../lib/tv/ar';
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, arStrategyDefaults, type FvgMode, fvgMode, type FvgTrade, fvgTradeOf, migrateLocations, stampLocations, type ValueBiasMode, type WeeklyMode, weeklyMode } from '../../lib/tv/ar-strategy';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, arStrategyDefaults, type FvgMode, fvgMode, type FvgTrade, fvgTradeOf, type EqhTrade, eqhTradeOf, migrateLocations, type MtfBiasMode, mtfBiasMode, stampLocations, type ValueBiasMode, type WeeklyMode, weeklyMode } from '../../lib/tv/ar-strategy';
 import { CVD_ANCHORS, type CvdAnchor } from '../../lib/tv/cvd';
 import { GEX_LINES, type GexConvention, gexHistogramMode, gexLineColor, gexLineOn } from '../../lib/tv/gex';
 import { GexHistogramField } from './gex-histogram';
@@ -646,26 +646,27 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 type ValueBiasKey = 'fibValueBias' | 'gammaValueBias' | 'sessionValueBias' | 'valueStackValueBias' | 'ibValueBias';
 type ValueFlipKey = 'fibValueFlip' | 'gammaValueFlip' | 'sessionValueFlip' | 'valueStackValueFlip' | 'ibValueFlip' | 'valueMigrationFlip';
 
-type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib';
-type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio';
+type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib' | 'eqhInsideFib';
+type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio' | 'eqhFillRatio';
 
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
-  market: ['envRule', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead', 'chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
+  market: ['envRule', 'mtfBias', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead', 'chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
   location: [
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
-    'fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
-    'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack',
+    'fibZones', 'range', 'legRule', 'rangeDays', 'rangeAnchor', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
+    'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaPlanHvl', 'gammaDeadShare',
     'levelFailure', 'levelFailureKey', 'sessionLevels', 'sessionProfile', 'sessionLvn', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack',
     'requireOutsideValue', 'fibValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'parallelZones',
     'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib',
     'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'allowOverlap',
     'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib',
+    'equalHighs', 'eqhTrade', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib',
   ],
-  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'absorbVol', 'flipShare', 'confirmWithin'],
+  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
-  entry: ['entry', 'entryWait', 'stopBuffer', 'minRR'],
-  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR'],
+  entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'],
   session: ['windowStart', 'windowEnd', 'flatAt', 'flatExact', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
@@ -673,7 +674,7 @@ const GROUP_IDS = Object.keys(GROUP_KEYS) as GroupId[];
 
 /** One collapsible section of the AR strategy settings; the header counts the settings that differ. */
 /** The location cards' on/off switches: a reset ↺ never changes them. */
-const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels']);
+const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels', 'equalHighs']);
 
 /** What a reset-to-defaults icon needs: how many settings differ from his defaults, and how to put them back. */
 interface ResetDefaults {
@@ -862,6 +863,7 @@ export function ArStrategyFields({
           ? `choppy at Choppiness Index ${r1(v.chopIndex)} or more`
           : `choppy under ${r1(v.compress)}× a normal day's range`
       : null,
+    mtfBiasMode(v) === 'block' ? 'only when the lower and higher timeframes both agree' : mtfBiasMode(v) === 'tag' ? 'trades tagged with / against the timeframes' : null,
     v.minVolume > 0 ? `no trade under ${r1(v.minVolume)}× usual volume` : 'no volume floor',
     v.range === 'swing' ? (v.trendRule === 'swings' ? 'swing trend: up / down / unclear' : 'swing trend: break of structure') : null,
   ].filter(Boolean).join(' · ');
@@ -870,12 +872,13 @@ export function ArStrategyFields({
   const fillRatio = (k: FillRatioKey) => ((v[k] ?? 0) > 0 ? v[k] : v.stackRatio ?? 3);
   const nested = (on: boolean | undefined) => (on ? ' inside the Fib zone' : '');
   const nestedAny =
-    (v.gammaLocations && v.gammaInsideFib) || (v.sessionLevels === 'on' && v.sessionInsideFib) || (v.valueMigration === true && v.valueMigrationInsideFib) || (v.valueStack === true && v.valueStackInsideFib) || (!!v.ibLevels && v.ibInsideFib) || (weeklyMode(v) !== 'off' && v.weeklyInsideFib === true);
+    (v.gammaLocations && v.gammaInsideFib) || (v.sessionLevels === 'on' && v.sessionInsideFib) || (v.valueMigration === true && v.valueMigrationInsideFib) || (v.valueStack === true && v.valueStackInsideFib) || (!!v.ibLevels && v.ibInsideFib) || (weeklyMode(v) !== 'off' && v.weeklyInsideFib === true) || (v.equalHighs === true && v.eqhInsideFib === true);
   const fvgOn = fvgMode(v) !== 'off';
   const weeklyOn = weeklyMode(v) !== 'off';
-  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn;
+  const eqhOn = v.equalHighs === true;
+  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn;
   /** Location sources switched on: side by side only matters with two or more. */
-  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn].filter(Boolean).length;
+  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn, eqhOn].filter(Boolean).length;
   const locationPlan = noLocation
     ? 'Every location is off: no trades'
     : [
@@ -903,6 +906,9 @@ export function ArStrategyFields({
         weeklyOn ? `weekly value-area levels (${weeklyMode(v) === 'last' ? 'last finished week' : 'developing week'})${nested(v.weeklyInsideFib === true)}` : null,
         weeklyOn && v.weeklyRequireOutside ? 'weekly zone outside the 30-day composite value area' : null,
         weeklyOn && v.weeklyRequireStack ? `weekly fill in a ${fillRatio('weeklyFillRatio')}× stacked imbalance` : null,
+        eqhOn ? `broken equal highs retested from above (long only${eqhTradeOf(v) === 'k41n' ? ', his absorption entry' : ''})${nested(v.eqhInsideFib === true)}` : null,
+        eqhOn && v.eqhRequireOutside ? 'equal-highs zone outside the previous value area' : null,
+        eqhOn && v.eqhRequireStack ? `equal-highs fill in a ${fillRatio('eqhFillRatio')}× stacked imbalance` : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
         (v.fibZones || nestedAny) && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
         v.fibZones && v.requireStack ? `Fib fill in a ${fillRatio('fibFillRatio')}× stacked imbalance` : null,
@@ -925,9 +931,10 @@ export function ArStrategyFields({
   }[v.flowRule];
   const confirmationPlan = [
     flowName,
+    v.oneCandle === true ? 'or inside a single candle (test)' : null,
     (v.footprint ?? 'ticks') === 'ticks' ? 'recorded ticks only' : 'ticks + 1-minute estimates',
     `within ${v.confirmWithin} candles of the touch`,
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
   const cont = v.continuation ?? 'off';
   const contSignal = v.contSignal ?? 'stack';
   const continuationPlan = cont === 'off'
@@ -1012,7 +1019,8 @@ export function ArStrategyFields({
     (v.valueMigration === true && v.valueMigrationInsideFib) ||
     (v.valueStack === true && v.valueStackInsideFib) ||
     (!!v.ibLevels && v.ibInsideFib) ||
-    (weeklyOn && v.weeklyInsideFib === true);
+    (weeklyOn && v.weeklyInsideFib === true) ||
+    (eqhOn && v.eqhInsideFib === true);
   /** The location settings as saved before the nested model: Fib zones traded, every level on its own. */
   const legacyLocations = v.fibZones && !v.gammaInsideFib && !v.sessionInsideFib && !v.valueMigrationInsideFib && !v.valueStackInsideFib && !v.ibInsideFib;
   const zoneFilters = (
@@ -1133,7 +1141,7 @@ export function ArStrategyFields({
         </button>
       </div>
       <Group title="Market (environment)" {...group('market')} summary={marketPlan}>
-        {sub('Market read', ['envRule', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead'], <>
+        {sub('Market read', ['envRule', 'mtfBias', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Market read
           <select
@@ -1145,6 +1153,30 @@ export function ArStrategyFields({
             <option value="efficiency">Efficiency (older)</option>
           </select>
         </label>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          Multi-timeframe bias
+          <select
+            value={mtfBiasMode(v)}
+            onChange={(e) => set({ mtfBias: e.target.value as MtfBiasMode })}
+            {...controlStyle('mtfBias', 'w-40')}
+          >
+            <option value="off">Off</option>
+            <option value="tag">Tag only</option>
+            <option value="block">No trade unless both agree</option>
+          </select>
+        </label>
+        {mtfBiasMode(v) !== 'off' && (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            His &quot;MTF Sentiment Pro&quot; (video pAtJqUhTb5g): seven timeframes vote bullish or bearish from EMA 21,
+            on-balance volume, MACD, Bollinger middle, RSI 50, VWAP and price action, with his weights. Lower = 2 of
+            5m / 15m / 30m; higher = 3 of 1h / 4h / day / week, otherwise bearish. He enters when lower and higher point
+            the same way. The votes are on the Environment line of the checklist. Ours: each timeframe is read on its
+            own closed candles, as he describes it. His published script runs most of it on the chart&apos;s candles
+            instead, so its table will not always match. A timeframe with fewer than 34 closed candles has no vote; on
+            NSE futures the week never has them, so longs need 1h, 4h and day all bullish. Applies to every location.
+            Chart only.
+          </div>
+        )}
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Sideways market
           <select
@@ -1450,13 +1482,13 @@ export function ArStrategyFields({
             <button
               type="button"
               className="text-[#7ea4ff] hover:underline"
-              onClick={() => set({ fibZones: false, gammaInsideFib: true, sessionInsideFib: true, valueMigrationInsideFib: true, valueStackInsideFib: true, ibInsideFib: true })}
+              onClick={() => set({ fibZones: true, range: 'week', rangeAnchor: 'swing', fibValue: 'range', requireOutsideValue: true, gammaInsideFib: true, sessionInsideFib: true, valueMigrationInsideFib: true, valueStackInsideFib: true, ibInsideFib: true })}
             >
-              Use his model: levels only inside the Fib zone
+              Use his model: the Fib zone past value, and levels only inside it
             </button>
           </div>
         )}
-        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'fibValue', 'requireStack', 'fibFillRatio', 'fibValueBias', 'fibValueFlip'], <>
+        {sub('Fib zone (leg and band)', ['fibZones', 'range', 'legRule', 'rangeDays', 'rangeAnchor', 'legTrades', 'zone', 'swingMult', 'sessionLegs', 'requireOutsideValue', 'fibValue', 'requireStack', 'fibFillRatio', 'fibValueBias', 'fibValueFlip'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Range (where the Fib is drawn)
           <select
@@ -1485,6 +1517,17 @@ export function ArStrategyFields({
         {v.range !== 'swing' ? (
           <>
             <NumberField label="Week range (days back)" changed={changed('rangeDays')} value={v.rangeDays} min={2} onChange={(n) => set({ rangeDays: Math.min(60, n) })} />
+            <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+              Week range starts at
+              <select
+                value={v.rangeAnchor}
+                onChange={(e) => set({ rangeAnchor: e.target.value as ArStrategyCfg['rangeAnchor'] })}
+                {...controlStyle('rangeAnchor', 'w-40')}
+              >
+                <option value="swing">The swing high / low (his)</option>
+                <option value="window">Exactly that many days back (older)</option>
+              </select>
+            </label>
             <NumberField label="Trades per week range" changed={changed('legTrades')} value={v.legTrades} min={1} onChange={(n) => set({ legTrades: Math.min(10, n) })} />
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               His &quot;most active range&quot;: the highest high and lowest low of the last week, drawn from the earlier one to
@@ -1547,7 +1590,7 @@ export function ArStrategyFields({
             : 'Off: Fib zones are not traded. The week range and swings are still followed, so the week range still sets the trend.',
           tips: { on: 'On: a Fib zone is also traded by itself. Click to use it only as the frame for levels inside it', off: 'Off: click to also trade a Fib zone by itself' },
         })}
-        {sub('Gamma levels', ['gammaInsideFib', 'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaRequireOutside', 'gammaRequireStack', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip'], <>
+        {sub('Gamma levels', ['gammaInsideFib', 'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaPlanHvl', 'gammaDeadShare', 'gammaRequireOutside', 'gammaRequireStack', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Gamma read from
           <select
@@ -1586,6 +1629,22 @@ export function ArStrategyFields({
               min={2}
               step={1}
               onChange={(n) => set({ gammaStack: Math.min(8, Math.round(n)) })}
+            />
+            <NumberField
+              label="Ignore dead strikes below (% of the busiest strike, 0 = off; ours)"
+              hint="His rule: a gamma level with thin open interest or volume behind it is noise (video luMedeeFVug 12:14). He gives no number. Here a level is ignored, as a location and as a target, while its strike has less than this share of the busiest strike's open interest, or of its volume so far today. The day's two key levels are picked on open interest only, because volume has hardly started then. Gamma snapshots recorded before 22 Dec 2026 have no sizes, so nothing is ignored in them."
+              changed={changed('gammaDeadShare')}
+              value={Math.round((v.gammaDeadShare ?? 0) * 1000) / 10}
+              min={0}
+              step={5}
+              onChange={(n) => set({ gammaDeadShare: Math.min(100, n) / 100 })}
+            />
+            <Check
+              label="The gamma flip (HVL) is always one of the day's two key levels"
+              hint="Off: the two levels are picked by most labels, then nearest to price; the flip has no labels, so it is almost never picked. On: the flip is one of the two and the other is picked as before. Test."
+              changed={changed('gammaPlanHvl')}
+              checked={v.gammaPlanHvl === true}
+              onChange={(on) => set({ gammaPlanHvl: on })}
             />
           </>
         ) : null}
@@ -1683,12 +1742,14 @@ export function ArStrategyFields({
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           His multi-session ceiling: the value-area highs of three sessions cluster around the same price (&quot;we
           created a ceiling here over multiple sessions&quot;). The location is the box from the lowest to the highest
-          of those highs, as he draws it. It is a long location once a candle closes at or above the box&apos;s bottom:
-          price has come up to the ceiling or broken through it (his two trades: a retest after an overnight breakout,
-          and an open right at the level). Price in the box is the touch; the footprint must show sellers failing to
-          push back below it. A candle closing below the box (back into prior value) cancels it. The target is the
-          monthly ceiling: the high of the last 30 days&apos; sessions (our reading), else the next previous-session
-          level. He shows only the ceiling and longs; the settings below are ours, for testing.
+          of those highs, as he draws it. It is a long location from the open when the session opens at or above the
+          box&apos;s bottom (his 13 Aug trade was the opening candle), else once a candle closes there. Price in the box
+          is the touch; the footprint must show sellers failing to push back below it. One candle closing below the box
+          cancels it (ours: he says price must &quot;accept&quot; and build value below). The target is the monthly
+          ceiling: the high of the last 30 days&apos; sessions (our reading), else the next previous-session
+          level. With &quot;only inside the Fib zone&quot; on, the target is that zone&apos;s end instead; these two
+          videos do not do that, so leave it off for his exact rule. He shows only the ceiling and longs; the settings
+          below are ours, for testing.
         </div>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           Ours: NSE has no overnight session, so his three profiles are three regular sessions: the last three, or,
@@ -1719,8 +1780,14 @@ export function ArStrategyFields({
           there, short when below it and buyers fail; a close through the band cancels it. With Level failure on, a
           weekly level closed through gives his short (buyers failed at the weekly VAH).
         </div>
+        {weeklyOn && v.levelFailure !== true && (
+          <div className="pb-1 text-[11px] leading-snug text-[#f7a600]">
+            Level failure is off: the one weekly trade he shows (19 Nov, short after buyers failed at the weekly VAH) cannot
+            be taken. Turn on the Level failure card for it.
+          </div>
+        )}
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]"
-          title="Developing week: the profile of this week's finished sessions as it stood at the open (his DeepCharts profile is 'the profile for this week'); on the week's first session, the last finished week. Last finished week: always the week before.">
+          title="Developing week: the profile of this week's finished sessions as it stood at the open (his DeepCharts profile is 'the profile for this week'). NQ: the week starts on Sunday evening, and at 09:30 New York the overnight session is included. On NSE's first session of the week, the last finished week. Last finished week: always the week before.">
           Which week
           <select
             value={weeklyMode(v) === 'last' ? 'last' : 'developing'}
@@ -1732,11 +1799,17 @@ export function ArStrategyFields({
           </select>
         </label>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          Ours: the band (the gamma level band × ATR), a finished week = 3 or more full sessions, the developing week on a
-          Monday = last week, the target (the next weekly level past the entry, else the next previous-session level,
+          Ours: the band (the gamma level band × ATR), a finished week = 3 or more full sessions, the developing week on an
+          NSE Monday = last week, the target (the next weekly level past the entry, else the next previous-session level,
           else today&apos;s high / low; he took about 1:1). Chart only, the AR auto trader does not read it.
         </div>
         {insideFibCheck('weeklyInsideFib', 'a weekly level (wVAH / wPOC / wVAL)')}
+        {v.weeklyInsideFib === true && (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            From his course (the weekly VAH stacked in premium). His 19 Nov trade had no Fib zone, so a failed weekly level
+            (Level failure) counts without one.
+          </div>
+        )}
         <Check
           label="Zone must sit outside the 30-day composite’s value area"
           changed={changed('weeklyRequireOutside')}
@@ -1766,6 +1839,67 @@ export function ArStrategyFields({
           on: weeklyOn,
           onChange: (on) => set({ weeklyLevels: on ? 'developing' : 'off' }),
           offNote: 'Off (default): the weekly value area is not a location (value migration still reads it as a bias when that is on).',
+        })}
+        {sub('Broken equal highs, retested (test)', ['equalHighs', 'eqhTrade', 'eqhInsideFib', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio'], <>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          His second absorption example (video k41nIqVZaTg 18:53–22:57, 15-minute chart): several highs stop at about the
+          same price (&quot;equal highs that was acting as a resistance&quot;), price breaks through, then comes back down to
+          that price. If sellers fail to push it back below, it is a long; the target is the high made since the break. His
+          line runs along the tops of the candle bodies; wicks through it are not a break. Long only: he shows no broken
+          equal lows.
+        </div>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Ours: two highs are enough (his chart has four or five); equal = body tops within half of the average 15-minute candle range,
+          with a pull-back of one such range between them; broken = a 15-minute close past that; both highs from today or
+          the previous session; the zone is the gamma level band × ATR either side. A close through the band, or a
+          15-minute close back below the highs, cancels it. Chart only, the AR auto trader does not read it.
+        </div>
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          How to trade it
+          <select
+            value={eqhTradeOf(v)}
+            onChange={(e) => set({ eqhTrade: e.target.value as EqhTrade })}
+            {...controlStyle('eqhTrade', 'w-40')}
+          >
+            <option value="k41n">His entry (k41n)</option>
+            <option value="strategy">Like every location</option>
+          </select>
+        </label>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          {eqhTradeOf(v) === 'k41n'
+            ? 'His entry from the same example (19:19–22:57): a candle whose POC (busiest price) is at the level, wholly in the wick below the body and on the bid, the delta flipping from negative to positive on it or on the next candle (which closes green without breaking it), a buy limit at the top of that POC row, the stop below that candle, and the high made since the break as the target. No trade when that high is nearer than 1:2, and no breakeven, trailing or runner. It reads this chart’s candles: his is the 15-minute one, and he says the 3-minute gave the same entry. Ours: one footprint row for “just above the POC”, and the order rests until the flat time (the order-wait setting is not used).'
+            : 'The order-flow rule, entry, target and stop set for every location.'}
+        </div>
+        {insideFibCheck('eqhInsideFib', 'a broken equal-highs level')}
+        <Check
+          label="Zone must sit outside the previous session’s value area"
+          changed={changed('eqhRequireOutside')}
+          checked={v.eqhRequireOutside === true}
+          onChange={(on) => set({ eqhRequireOutside: on })}
+        />
+        <Check
+          label="Fill must be in a stacked-imbalance zone (estimated)"
+          changed={changed('eqhRequireStack')}
+          checked={v.eqhRequireStack === true}
+          onChange={(on) => set({ eqhRequireStack: on })}
+        />
+        {v.eqhRequireStack === true && (
+          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+            Stacked imbalance ratio
+            <select
+              value={fillRatio('eqhFillRatio')}
+              onChange={(e) => set({ eqhFillRatio: Number(e.target.value) })}
+              {...controlStyle('eqhFillRatio', 'w-40')}
+            >
+              <option value={3}>3× (ours, the AR trader&apos;s)</option>
+              <option value={4}>4× (his 400 % filter)</option>
+            </select>
+          </label>
+        )}
+        </>, {
+          on: eqhOn,
+          onChange: (on) => set({ equalHighs: on }),
+          offNote: 'Off (default): equal highs are not read and add no location.',
         })}
         {sub('Thin fair value gaps (test)', ['fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
@@ -1814,7 +1948,7 @@ export function ArStrategyFields({
         </label>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           {fvgTradeOf(v) === 'k41n'
-            ? 'His absorption entry from the FVG example (k41nIqVZaTg 10:04–18:30): a candle in the gap with its whole POC row in the wick below the body and on the bid (a long; mirrored for a short), the delta flipping from negative to positive on it or on the next candle (which closes green without breaking it), a limit at the top of that POC row, the stop below that candle, a 1:2 target, and the stop to breakeven when, after the fill, buyers get absorbed in a gap left on the way down (overhead, for a long). Ours: one footprint row for his "one or two points", the order rests the entry-wait candles.'
+            ? 'His absorption entry from the FVG example (k41nIqVZaTg 10:04–18:30): a candle whose POC is inside the gap, wholly in the wick below the body and on the bid (a long; mirrored for a short), the delta flipping from negative to positive on it or on the next candle (which closes green without breaking it), a limit at the top of that POC row that waits for the retest until the flat time (the order-wait setting is not used), the stop below that candle, a 1:2 target, and the stop to breakeven when, after the fill, buyers get absorbed in a gap left on the way down (overhead, for a long). Ours: one footprint row for his "one or two points", and ending the order at the flat time.'
             : 'The order-flow rule, entry, target and stop set for every location.'}
         </div>
         <Check
@@ -1877,7 +2011,7 @@ export function ArStrategyFields({
         })}
       </Group>
       <Group title="Confirmation (footprint)" {...group('confirmation')} summary={confirmationPlan}>
-        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'absorbVol', 'flipShare'], <>
+        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Rule
           <select
@@ -1903,6 +2037,16 @@ export function ArStrategyFields({
             <option value="estimates">Also 1-minute estimates (exploration)</option>
           </select>
         </label>
+        <Check label="Also confirm inside a single candle (test)" changed={changed('oneCandle')} checked={v.oneCandle === true} onChange={(on) => set({ oneCandle: on })} />
+        {v.oneCandle === true && (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            His 13 Aug trade: the opening candle pushed down, sellers were aggressive at its low, and the same candle
+            flipped up on buying. For a long the candle must make the low since the touch, have net selling in the
+            lowest third of its range with that third below its open, and close green with its whole delta positive
+            (mirror for shorts). The third is ours. It works at every location, on top of the rule above, and enters
+            after the candle closes; he entered while it was still forming.
+          </div>
+        )}
         {v.flowRule === 'range' && (
           <>
             <NumberField
@@ -2108,9 +2252,23 @@ export function ArStrategyFields({
           <NumberField label="Order waits (candles)" changed={changed('entryWait')} value={v.entryWait} min={1} onChange={(n) => set({ entryWait: Math.min(20, n) })} />
         ) : null}
         </>)}
-        {sub('Stop and reward', ['stopBuffer', 'minRR'], <>
+        {sub('Stop and reward', ['stopBuffer', 'minRR', 'gammaNearLevel'], <>
         <NumberField label="Stop buffer (× ATR 14)" changed={changed('stopBuffer')} value={v.stopBuffer} min={0} onChange={(n) => set({ stopBuffer: Math.min(2, n) })} />
         <NumberField label="Min reward ÷ risk" changed={changed('minRR')} value={v.minRR} min={0} onChange={(n) => set({ minRR: Math.min(10, n) })} />
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          <HintLabel
+            label="Gamma level too close to pay that"
+            hint="A gamma level just past the entry, nearer than the minimum reward. Skip it: aim at the next level that pays the minimum, else at the zone's own target. Refuse the trade: the near level is the target, so the reward check cancels the setup, even with a fixed-R target. Both are ours; he gives no rule for it."
+          />
+          <select
+            value={v.gammaNearLevel}
+            onChange={(e) => set({ gammaNearLevel: e.target.value as ArStrategyCfg['gammaNearLevel'] })}
+            {...controlStyle('gammaNearLevel', 'w-40')}
+          >
+            <option value="skip">Skip the level</option>
+            <option value="refuse">Refuse the trade</option>
+          </select>
+        </label>
         </>)}
       </Group>
       <Group title="Exits (breakeven, trail, target)" {...group('exits')} summary={exitPlan}>
@@ -2230,7 +2388,7 @@ export function ArStrategyFields({
           onChange={(n) => set({ targetR: Math.min(10, n) })}
         />
         </>)}
-        {sub('After the target (run past it)', ['runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR'], <>
+        {sub('After the target (run past it)', ['runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'], <>
         <NumberField
           label="Stop goes to (R, 0 = the target)"
           hint="Where the stop goes when a candle closes beyond the target, in R from the entry. 0 = on the target itself (its profit locked). With a 2.2 R target, 2 leaves 0.2 R of room so a small pull-back does not stop the trade out. Never above the target. Test."
@@ -2271,6 +2429,13 @@ export function ArStrategyFields({
           changed={changed('runnerOnTouch')}
           checked={v.runnerOnTouch ?? false}
           onChange={(runnerOnTouch) => set({ runnerOnTouch })}
+        />
+        <Check
+          label="Also in positive gamma"
+          hint="Off (his rule): a trade confirmed in positive gamma exits at its target, because he takes profit quickly there (video luMedeeFVug 33:23); in negative gamma it runs on. On: the trade runs on in both. Without a recent gamma snapshot it runs on."
+          changed={changed('gammaPositiveRunner')}
+          checked={v.gammaPositiveRunner === true}
+          onChange={(gammaPositiveRunner) => set({ gammaPositiveRunner })}
         />
         </>, {
           on: v.runner ?? false,

@@ -34,7 +34,7 @@ import {
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
-import { CounterTag, LocationTag, ValueBiasTag } from './location-tag';
+import { CounterTag, LocationTag, MtfBiasTag, ValueBiasTag } from './location-tag';
 import { ArStrategyFields, NumberField } from './indicator-dialog';
 import { type RecordedFutures, RecordedFuturesBacktest, type RecordedKind, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -155,6 +155,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   flipPastAgg: 'Tree: flip closes past the failed candle',
   rangeShare: 'Range: buying after the low ≥ × selling into it',
   rangePast: 'Range: close past the low candle',
+  oneCandle: 'Also confirm inside a single candle',
   range2Share: 'Stretches v2: buying after the low ≥ × absorbed selling',
   range2Move: 'Stretches v2: absorbed selling moved price at most (× ATR)',
   range2Entry: 'Stretches v2: entry',
@@ -203,6 +204,10 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   counterRank: 'Against the trend: larger than (share of sessions)',
   gammaPlan: 'Key gamma levels per day',
   gammaPositiveTarget: 'Positive-gamma target',
+  gammaPlanHvl: 'Gamma flip always a key level',
+  gammaDeadShare: 'Dead strikes: ignore below (share of the busiest)',
+  gammaPositiveRunner: 'Runner in positive gamma',
+  gammaNearLevel: 'Gamma level too close',
   sessionLevels: 'Previous-session levels as locations',
   ibLevels: 'First-hour range (IB) as a location',
   ibMinutes: 'First-hour range: minutes',
@@ -234,6 +239,12 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   weeklyRequireStack: 'Weekly levels: fill in a stacked-imbalance zone',
   weeklyFillRatio: 'Weekly levels: stacked imbalance ratio',
   weeklyInsideFib: 'Weekly levels: only inside the Fib zone',
+  equalHighs: 'Broken equal highs, retested from above, as a location',
+  eqhTrade: 'Broken equal highs: how to trade them',
+  eqhRequireOutside: 'Broken equal highs: zone outside the previous value area',
+  eqhRequireStack: 'Broken equal highs: fill in a stacked-imbalance zone',
+  eqhFillRatio: 'Broken equal highs: stacked imbalance ratio',
+  eqhInsideFib: 'Broken equal highs: only inside the Fib zone',
   fvg: 'Thin fair value gaps as a location',
   fvgRequireOutside: 'Thin FVGs: zone outside the previous value area',
   fvgRequireStack: 'Thin FVGs: fill in a stacked-imbalance zone',
@@ -246,6 +257,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   trendRule: '1h trend rule',
   legRule: 'Intraday leg',
   envRule: 'Market read',
+  mtfBias: 'Multi-timeframe bias',
   chopRule: 'Choppy read',
   compress: 'Choppy below (× usual range)',
   chopVolume: 'Choppy also needs volume below (× usual)',
@@ -259,6 +271,7 @@ const SETTING: Record<keyof ArStrategyCfg, string> = {
   sidewaysWhen: 'Sideways means',
   range: 'Range',
   rangeDays: 'Week range (days)',
+  rangeAnchor: 'Week range: older end (swing / window)',
   legTrades: 'Trades per week range',
   breakeven: 'Breakeven after',
   breakevenUnit: 'Breakeven unit',
@@ -891,7 +904,7 @@ function TradesTable({
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
-            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /></td>
+            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /><MtfBiasTag bias={t.mtfBias} /></td>
             <td className={td}>{OUT[t.outcome]}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}
@@ -1311,6 +1324,7 @@ function VariantPresets({
   const [presets, setPresets] = useState<VariantPreset[]>([]);
   const [draft, setDraft] = useState<{ name: string; originalName?: string; updateSettings?: boolean } | null>(null);
   const [message, setMessage] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [loadedName, setLoadedNameState] = useState<string | null>(null);
   // Which preset was loaded survives a page refresh, like the variant itself.
   const setLoadedName = (name: string | null) => {
@@ -1376,6 +1390,26 @@ function VariantPresets({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Presets saved in another browser or tab, or by a script, since this page was loaded.
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const { presets: list } = await api<{ presets: VariantPreset[] }>(PRESETS_API);
+      const added = list.filter((p) => !presets.some((old) => sameName(old.name, p.name))).map((p) => p.name);
+      const gone = presets.filter((old) => !list.some((p) => sameName(old.name, p.name))).length;
+      persist(list);
+      await refreshLive();
+      setMessage([
+        added.length ? `New: ${added.join(', ')}` : '',
+        gone ? `${gone} deleted elsewhere` : '',
+      ].filter(Boolean).join(' · ') || 'Presets are up to date');
+    } catch (e) {
+      setMessage(`Could not refresh: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const persist = (next: VariantPreset[]) => {
     localStorage.setItem(VARIANT_PRESETS_KEY, JSON.stringify(next));
@@ -1506,9 +1540,19 @@ function VariantPresets({
             }}
           />
           <button type="submit" className={compareButton}>Save</button>
+          <button
+            type="button"
+            className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#d1d4dc] disabled:opacity-50"
+            title="Refresh the list: presets saved in another tab or browser"
+            aria-label="Refresh presets"
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            <svg {...iconProps} className={refreshing ? 'animate-spin' : undefined}><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5" /></svg>
+          </button>
         </form>
         {presets.length > 0 && (
-          <ul className="mt-2 max-h-56 overflow-auto border-t border-[#2a2e39] pt-1">
+          <ul className="mt-2 max-h-80 overflow-auto border-t border-[#2a2e39] pt-1">
             {presets.map((preset) => (
               <li
                 key={preset.name}

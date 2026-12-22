@@ -64,6 +64,22 @@ export interface StrikeTags {
   labels: string[];
 }
 
+/** Open interest and today's volume at one strike, calls + puts, in units of the underlying. */
+export interface StrikeSize {
+  strike: number;
+  oi: number;
+  vol: number;
+}
+
+/** The sizes behind the levels, and the chain's busiest strike of each to compare them with. */
+export interface GexSizes {
+  /** Highest call + put open interest, and highest call + put volume, on any one strike of the set. */
+  maxOi: number;
+  maxVol: number;
+  /** Only the strikes that are a level (walls, gamma wall, any label). */
+  levels: StrikeSize[];
+}
+
 export interface GexLevels {
   spot: number;
   /** ₹ per 1% move summed over every row. */
@@ -98,6 +114,8 @@ export interface GexLevels {
   /** Put/call totals and net delta (absent in responses from before it existed). */
   activity?: GexActivity;
   strikes: StrikeGex[];
+  /** Open interest and volume at the levels, for the "dead strike" check (absent in responses from before 2026-12-22). */
+  sizes?: GexSizes;
 }
 
 export const RISK_FREE = 0.065;
@@ -464,6 +482,28 @@ export function transitionEdges(
   };
 }
 
+/** Open interest and volume on the strikes in `wanted`, beside the busiest strike's (`GexSizes`). */
+export function strikeSizes(rows: OptionRow[], now: number, wanted: Iterable<number>): GexSizes {
+  const by = new Map<number, StrikeSize>();
+  for (const r of rows) {
+    if (r.expiry <= now) continue;
+    let s = by.get(r.strike);
+    if (!s) by.set(r.strike, (s = { strike: r.strike, oi: 0, vol: 0 }));
+    s.oi += r.oi;
+    s.vol += r.volume ?? 0;
+  }
+  let maxOi = 0;
+  let maxVol = 0;
+  for (const s of by.values()) {
+    maxOi = Math.max(maxOi, s.oi);
+    maxVol = Math.max(maxVol, s.vol);
+  }
+  const levels = [...new Set(wanted)]
+    .flatMap((k) => by.get(k) ?? [])
+    .sort((a, b) => a.strike - b.strike);
+  return { maxOi, maxVol, levels };
+}
+
 /** TanukiTrade's words for a confluence count. */
 export function confluenceWord(n: number): string | null {
   if (n >= 4) return 'Exceptional';
@@ -513,10 +553,12 @@ export function computeLevels(
     .filter((s) => s.net !== 0)
     .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
   const crPs = new Set([callWalls[0], putWalls[0]]);
+  const tags = strikeTags(rows, strikes, spot, now, walls, flip);
+  const gammaWall = byNet[0]?.strike ?? null;
   return {
     spot,
     netGex: strikes.reduce((a, s) => a + s.net, 0),
-    gammaWall: byNet[0]?.strike ?? null,
+    gammaWall,
     gexLevels: byNet
       .filter((s) => !crPs.has(s.strike))
       .slice(0, nGex)
@@ -525,11 +567,19 @@ export function computeLevels(
     callWalls,
     putWalls,
     walls,
-    tags: strikeTags(rows, strikes, spot, now, walls, flip),
+    tags,
     ...transitionEdges(strikes, walls, flip),
     range: expectedMove(spot, atmIv(live, spot, now)),
     activity: chainActivity(rows, spot, now),
     strikes,
+    sizes: strikeSizes(rows, now, [
+      ...callWalls,
+      ...putWalls,
+      ...walls.calls,
+      ...walls.puts,
+      ...tags.map((t) => t.strike),
+      ...(gammaWall != null ? [gammaWall] : []),
+    ]),
   };
 }
 

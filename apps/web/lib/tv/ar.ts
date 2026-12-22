@@ -750,11 +750,20 @@ export interface WeekRangeAt {
  * candle i. The leg runs from the earlier extreme to the later one, so a high that came first makes a down leg
  * (premium above, a short idea). Checked against his 20–28 Oct 2026 MNQ example: it gives his zone within 2 points.
  *
+ * `toSwing` (2026-12-22): the older end must be a swing. When the window cuts through a move (his 30,113 high of
+ * 21 Oct drops out after 7 days and the window's high slides down the slope behind it: 30,093, 30,088, 30,056), the
+ * range keeps the swing it came from. He draws from a "swing high" and moves the anchor when price makes a new high or
+ * low (`y11pylpC-5M` 14:06, `zT5jcvUM6iU` 15:44), never because a day passed. OURS: a swing = nothing beyond it in the
+ * 4 hours of candles before it; at most twice `days` back.
+ *
  * null until the candles reach back `days` days. Reads only candles up to i: no look-ahead. O(n) (monotonic queues).
  */
-export function weekRanges(bars: Bar[], days = 7): (WeekRangeAt | null)[] {
+export function weekRanges(bars: Bar[], days = 7, toSwing = false): (WeekRangeAt | null)[] {
   const out: (WeekRangeAt | null)[] = new Array(bars.length).fill(null);
   if (!bars.length) return out;
+  let secs = Infinity;
+  for (let i = 1; i < Math.min(bars.length, 200); i++) secs = Math.min(secs, bars[i]!.time - bars[i - 1]!.time);
+  const back = Math.max(2, Math.ceil(SWING_BACK_SECS / (secs > 0 && Number.isFinite(secs) ? secs : 3600)));
   const span = days * 86400;
   const hi: number[] = []; // indices, highs decreasing; the front is the window's high
   const lo: number[] = []; // indices, lows increasing; the front is the window's low
@@ -771,13 +780,43 @@ export function weekRanges(bars: Bar[], days = 7): (WeekRangeAt | null)[] {
     while (hi[hh]! < start) hh++;
     while (lo[hl]! < start) hl++;
     if (bars[0]!.time > b.time - span) continue; // not a full window yet
-    const h = hi[hh]!;
-    const l = lo[hl]!;
+    let h = hi[hh]!;
+    let l = lo[hl]!;
     if (h === l) continue;
+    if (toSwing) {
+      const w = swingStart(bars, Math.min(h, l), h < l, back, b.time - 2 * span);
+      // the range now starts at that swing: its extremes are those of every candle since
+      for (let j = w; j < start; j++) {
+        if (bars[j]!.high > bars[h]!.high) h = j;
+        if (bars[j]!.low < bars[l]!.low) l = j;
+      }
+      if (h === l) continue;
+    }
     out[i] = h < l ? { from: h, to: l, down: true } : { from: l, to: h, down: false };
   }
   return out;
 }
+
+/** `weekRanges` `toSwing`: a swing has nothing beyond it in this much trading before it (four of his hourly candles). */
+const SWING_BACK_SECS = 4 * 3600;
+
+/** The swing an extreme belongs to: back from candle k while an earlier candle within `back` candles is beyond it. */
+function swingStart(bars: Bar[], k: number, high: boolean, back: number, oldest: number): number {
+  for (;;) {
+    let best = k;
+    for (let j = k - 1; j >= Math.max(0, k - back) && bars[j]!.time > oldest; j--) {
+      if (high ? bars[j]!.high > bars[best]!.high : bars[j]!.low < bars[best]!.low) best = j;
+    }
+    if (best === k) return k;
+    k = best;
+  }
+}
+
+/**
+ * Rows of his range profile (`fibValue: 'range'`): his histogram shows about 110 (`zT5jcvUM6iU` 13:17). With 30 rows
+ * one row of his 28 Oct range is 37 points, and the value area high came out 41 points off his; with 100, 12.
+ */
+export const RANGE_ROWS = 100;
 
 /** A week range as the two pivots `rangeFib` and the strategy take (the high an H pivot, the low an L pivot). */
 export function weekPivots(bars: Bar[], r: WeekRangeAt, confirmedAt: number): [Pivot, Pivot] {

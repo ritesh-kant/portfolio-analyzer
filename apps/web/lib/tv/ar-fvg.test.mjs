@@ -471,3 +471,36 @@ test('a thin FVG is never traded against the trend, whatever gammaCounter says (
   assert.equal(gammaEnvCheck(gammaLeg, 'bear', '4h down', null, { ...cfg, gammaCounter: 'warn' }, null).state, 'warn');
   assert.equal(gammaEnvCheck(gammaLeg, 'bear', '4h down', null, { ...cfg, gammaCounter: 'extremes' }, 5).state, 'pass');
 });
+
+test('k41n: the absorption POC must be inside the gap ("absorbed … somewhere in this area", 11:54), not above it', () => {
+  // the gap is 102–109. Candle 10 dips into its thin part, but its busiest row is 110, in the wick above the gap's top
+  const day = K41N.map((c, k) => (k === 10 ? [112, 113, 105.2, 111.5] : k === 11 ? [111.5, 113, 110.5, 112.5] : c));
+  const above = fpq({ 105: [5, 3], 106: [5, 5], 107: [5, 5], 108: [5, 5], 109: [10, 5], 110: [60, 20], 111: [5, 5] });
+  const flip = fpq({ 110: [5, 20], 111: [10, 30], 112: [10, 25] });
+  const { r, start, trades } = k41nRun(day, { 5: THIN, 10: above, 11: flip });
+  assert.equal(trades.length, 0);
+  assert.match(r.reads.find((x) => x.index === start + 10).checks.confirmation.text, /POC row 110\.00–111\.00 is outside the gap 102\.00–109\.00/);
+});
+
+test('k41n: the limit waits for the retest past `entryWait` (his own fill came 4 candles after the flip), until the flat time', () => {
+  // flip on candle 11; candles 12–15 stay above the 107 limit; candle 16 comes back to it
+  const day = K41N.map((c, k) => (k >= 12 && k <= 15 ? [109, 110, 108, 109] : k === 16 ? [109, 109.5, 106.8, 109] : k === 17 ? [109, 115, 108.5, 114.5] : c));
+  const { trades, start } = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP }, { entryWait: 3 });
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].confirmIndex - start, 11);
+  assert.equal(trades[0].entryIndex - start, 16);
+  assert.equal(trades[0].outcome, 'target');
+  // never past the flat time: 11:45 + 15 min flips at 12:15, flat at 13:00, candle 16 is 13:15
+  const flat = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP }, { entryWait: 3, flatAt: 13 * 60 });
+  assert.equal(flat.trades.length, 0);
+  assert.match(flat.r.skips.map((s) => s.reason).join('\n'), /pull-back to 107\.00 had not come by the 13:00 .*flat time/);
+});
+
+test('k41n: buyer absorption whose POC is below the overhead gap, not in it, does not move the stop (16:47 "in this fair value gap")', () => {
+  // candle 13's high reaches into the bearish gap 110–111.5, but its POC row is 109–110, under it
+  const day = K41N_DOWN.map((c, k) => (k === 13 ? [108.5, 110.5, 108.2, 108.9] : k === 14 ? [108, 108.2, 104, 104.5] : c));
+  const buyers = fpq({ 108: [5, 5], 109: [10, 60], 110: [5, 5] });
+  const t = k41nRun(day, { 5: THIN, 10: ABSORB, 11: FLIP, 13: buyers }).trades[0];
+  assert.deepEqual(t.stopMoves, []);
+  assert.equal(t.outcome, 'stop');
+});

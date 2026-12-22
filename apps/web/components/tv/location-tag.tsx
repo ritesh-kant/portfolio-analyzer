@@ -10,6 +10,7 @@ const TAGS: Record<LocationSource, { text: string; name: string; color: string }
   stack: { text: 'Stacked VA', name: 'Stacked value-area highs (multi-session ceiling)', color: '#ce93d8' },
   fvg: { text: 'FVG', name: 'Thin fair value gap (its low-volume node)', color: '#81c784' },
   weekly: { text: 'Weekly VA', name: 'Weekly value-area level (wVAH / wPOC / wVAL)', color: '#e0e0e0' },
+  eqh: { text: 'Equal highs', name: 'Broken equal highs, retested from above', color: '#ffd54f' },
 };
 
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {
@@ -62,6 +63,27 @@ export function ValueBiasTag({ bias }: { bias?: 'with' | 'against' }) {
   );
 }
 
+const MTF_TAG = {
+  with: { text: '↗ With timeframes', color: '#66bb6a', title: 'The lower (5m–30m) and higher (1h–week) timeframes both pointed this way at entry' },
+  against: { text: '↘ Against timeframes', color: '#ef5350', title: 'The lower (5m–30m) and higher (1h–week) timeframes both pointed the other way at entry' },
+  mixed: { text: '↔ Timeframes disagree', color: '#f0b429', title: 'The lower (5m–30m) and higher (1h–week) timeframes pointed different ways at entry' },
+} as const;
+
+/** A pill for the multi-timeframe bias (`mtfBias`). Nothing when the setting is off or a group had no read. */
+export function MtfBiasTag({ bias }: { bias?: keyof typeof MTF_TAG }) {
+  if (!bias) return null;
+  const { text, color, title } = MTF_TAG[bias];
+  return (
+    <span
+      title={title}
+      className="ml-1 inline-block whitespace-nowrap rounded-full border px-1.5 text-[10px] leading-4 align-middle"
+      style={{ color, borderColor: `${color}55`, backgroundColor: `${color}1a` }}
+    >
+      {text}
+    </span>
+  );
+}
+
 const OVERLAPS = {
   overlap: { text: 'Overlap', color: '#f0b429', title: 'Another of these trades was open at the same time' },
   duplicate: { text: 'Duplicate', color: '#f0b429', title: 'The same trade (same side, same candle) was also found by another location: it is counted once for each' },
@@ -90,7 +112,7 @@ export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Rec
 }
 
 export function LocationCounts({ counts }: { counts: Partial<Record<LocationSource, number>> }) {
-  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly'] as const).filter((k) => counts[k]);
+  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly', 'eqh'] as const).filter((k) => counts[k]);
   if (!present.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">

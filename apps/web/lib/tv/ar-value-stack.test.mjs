@@ -251,3 +251,93 @@ test('valueStackShort: clustered lows with price down at them are a short locati
   assert.ok(width(widened) > width(thin) * 3, `${thin} / ${widened}`);
   void wide;
 });
+
+/**
+ * His real trade (XEQ, 13 Aug 2026, frame 11:12) on NSE hours: the session opens at the box and the opening candle is the
+ * sell-off (his: open 29,912, low 29,863, close 29,947, box 29,900–29,950). `first` = that candle, relative to the box.
+ */
+function openingRun({ first, cfg = {}, rows }) {
+  const { bars, starts } = sessions([...Array.from({ length: 20 }, (_, k) => [60 + k, 70 + k]), [150, 170], [100, 110], [100, 110], [101, 111], Array(25).fill(112)]);
+  const ss = starts[starts.length - 1];
+  const { lo, hi } = valueStackAt(bars, null, 900, starts.slice(0, -1), ss, 30).ceiling;
+  const { open, low, close } = first(lo, hi);
+  bars[ss] = { ...bars[ss], open, low, close, high: Math.max(open, close) + 0.05 };
+  for (let k = 1; k < 25; k++) {
+    const p = close + (k - 1) * 0.5;
+    bars[ss + k] = { ...bars[ss + k], open: p, low: p - 0.05, high: p + 0.55, close: p + 0.5 };
+  }
+  const footprints = bars.map((b, i) => {
+    const d = i === ss ? -40 : i > ss ? 60 : 0;
+    // `rows`: the opening candle's own footprint, [price, bid, ask] with 0.05 rows
+    if (i === ss && rows) {
+      const levels = rows(lo).map(([price, bid, ask]) => ({ price, bid, ask }));
+      const delta = levels.reduce((t, r) => t + r.ask - r.bid, 0);
+      return { poc: 0, levels, delta, total: levels.reduce((t, r) => t + r.ask + r.bid, 0), step: 0.05, source: 'ticks' };
+    }
+    return { poc: 0, levels: [{ price: b.close, bid: (100 - d) / 2, ask: (100 + d) / 2 }], delta: d, total: 100, step: 0.05, source: 'ticks' };
+  });
+  const r = runArStrategy(bars, {
+    timeZone: TZ, chartSecs: 900, footprints,
+    cfg: { locVersion: 2, fibZones: false, gammaLocations: false, valueStack: true, valueStackInsideFib: false, envRule: 'efficiency', sideways: 'warn', flowRule: 'range', entry: 'close', minRR: 0, ...cfg },
+  });
+  return { r, ss, lo, hi, low, at: (k) => r.reads.find((x) => x.index === ss + k)?.checks.location.text };
+}
+
+test('XEQ 13 Aug: a session that opens at the box has the location from its opening candle, which can be the touch', () => {
+  const { r, ss, low, at } = openingRun({ first: (lo) => ({ open: lo + 0.2, low: lo - 0.6, close: lo + 0.8 }) });
+  assert.match(at(0), /^price is in stacked VAH/);
+  // sellers failed in the opening candle, the next one is the shift: long, stop under the opening low, target the 30-day high
+  const t = r.trades.find((x) => x.source === 'stack');
+  assert.ok(t, JSON.stringify(r.skips.slice(-3)));
+  assert.equal(t.confirmIndex, ss + 1);
+  assert.equal(t.dir, 'long');
+  assert.ok(t.stop < low && t.stop > low - 5, `${t.stop} / ${low}`);
+  assert.equal(t.target, 170);
+});
+
+test('the opening candle: opened below the box it is no touch; closing below the box cancels', () => {
+  const under = openingRun({ first: (lo) => ({ open: lo - 0.5, low: lo - 0.8, close: lo + 0.5 }) });
+  assert.doesNotMatch(under.at(0), /^price is in stacked VAH/);
+  const lost = openingRun({ first: (lo) => ({ open: lo + 0.2, low: lo - 3, close: lo - 2 }) });
+  assert.match(lost.at(0), /price below it: a long location once a candle closes at or above it/);
+  assert.ok(lost.r.ends.some((e) => e.source === 'stack' && e.index === lost.ss && !e.flipped));
+});
+
+/** His opening candle: sellers at the low (its lowest third), buyers above; `low` / `high` = [bid, ask] there. */
+const HIS_CANDLE = (lo) => ({ open: lo + 0.2, low: lo - 0.6, close: lo + 0.8 });
+const hisRows = (low, high) => (lo) => [[lo - 0.55, ...low], [lo - 0.4, ...low], [lo + 0.3, ...high], [lo + 0.7, ...high]];
+
+test('oneCandle: his 13 Aug trade confirms on the opening candle itself, whatever the flow rule; off, one candle later at best', () => {
+  const rows = hisRows([80, 20], [20, 120]);
+  for (const flowRule of ['tree', 'range', 'range2', 'video', 'ours']) {
+    const on = openingRun({ first: HIS_CANDLE, rows, cfg: { oneCandle: true, flowRule, range2Entry: 'level' } });
+    const t = on.r.trades.find((x) => x.source === 'stack');
+    assert.ok(t, flowRule);
+    assert.equal(t.confirmIndex, on.ss, flowRule);
+    assert.equal(t.flow.absorbIndex, on.ss);
+    assert.equal(t.dir, 'long');
+    // never a limit above the close it confirmed on
+    assert.ok(t.entry <= on.lo + 0.8 + 0.11, `${flowRule} ${t.entry}`);
+    assert.ok(t.stop < on.low && t.stop > on.low - 5);
+    const off = openingRun({ first: HIS_CANDLE, rows, cfg: { flowRule } });
+    assert.ok(!off.r.trades.some((x) => x.confirmIndex === off.ss), flowRule);
+  }
+});
+
+test('oneCandle: no trade on the opening candle without sellers at the low, a flipped delta, or a push below the open', () => {
+  const none = (first, rows) => {
+    const { r, ss } = openingRun({ first, rows, cfg: { oneCandle: true } });
+    assert.ok(!r.trades.some((x) => x.confirmIndex === ss));
+    return r.reads.find((x) => x.index === ss).checks.confirmation.text;
+  };
+  assert.match(none(HIS_CANDLE, hisRows([20, 80], [20, 120])), /no sellers at the low/);
+  assert.match(none(HIS_CANDLE, hisRows([80, 20], [90, 95])), /did not flip/);
+  assert.match(none((lo) => ({ open: lo + 0.05, low: lo, close: lo + 0.8 }), (lo) => [[lo, 80, 20], [lo + 0.6, 20, 200]]), /not a push down that came back past the open/);
+});
+
+test('oneCandle: off or missing is the same run, and it is chart-only', () => {
+  const rows = hisRows([80, 20], [20, 120]);
+  const pick = ({ r }) => JSON.stringify([r.trades, r.skips, r.reads, r.ends]);
+  assert.equal(pick(openingRun({ first: HIS_CANDLE, rows })), pick(openingRun({ first: HIS_CANDLE, rows, cfg: { oneCandle: false } })));
+  assert.ok(CHART_ONLY_KEYS.includes('oneCandle'));
+});

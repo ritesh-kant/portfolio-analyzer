@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { RefusalKey } from '../../lib/tv/ar-strategy';
 import type { ConfirmedLocation, FunnelRow } from '../../lib/tv/recorded-futures';
 import type { LocationSource } from '../../lib/tv/ar-strategy';
-import { CounterTag, LocationTag, ValueBiasTag } from './location-tag';
+import { CounterTag, LocationTag, MtfBiasTag, ValueBiasTag } from './location-tag';
 
 /** "20" with the share of the stage before it in grey beside it. */
 function Stage({ value, of }: { value: number; of?: number }) {
@@ -20,6 +20,7 @@ export const REFUSALS: Record<RefusalKey, string> = {
   stack: 'no stacked imbalance at the fill',
   trend: 'against the 4h / 1h trend',
   value: 'against value migration',
+  mtf: 'timeframes do not agree with it',
   sideways: '4h sideways',
   choppy: 'choppy day',
   volume: 'low volume',
@@ -37,6 +38,7 @@ const EXPLAIN: Record<RefusalKey, string> = {
   stack: 'The footprint flipped our way, but the fill candle did not show a stack of three or more imbalanced price rows in our direction, which this variant requires before it enters.',
   trend: 'The 4h (or 1h) trend runs against this direction, and the variant does not trade against the trend.',
   value: 'Value was stepping the other way (a long while value steps down, a short while it steps up), and the variant blocks trades against value migration.',
+  mtf: 'The multi-timeframe bias was on: the lower timeframes (5m, 15m, 30m) and the higher ones (1h, 4h, day, week) must both point this way, and at least one group did not, or did not have enough candles to say.',
   sideways: 'The 4h chart was moving sideways (higher highs and higher lows both missing), and the variant does not trade a sideways market.',
   choppy: 'The day range so far was too small compared with a normal day, so the day was treated as choppy and skipped.',
   volume: 'Volume on the recent candles was too low to trust the footprint.',
@@ -61,7 +63,7 @@ const HEADS: { text: string; title: string }[] = [
   { text: 'Overlapped', title: 'Confirmed setups of this technique that were dropped because another location\u2019s trade was already open (or was the very same trade found by two locations). Click a number to list them and see which trade took their place.' },
 ];
 
-const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level' };
+const SOURCE_NAMES: Record<LocationSource, string> = { fib: 'Fib zone', gamma: 'Gamma level', session: 'Previous-session level', ib: 'First-hour range (IB)', value: 'Value migration', stack: 'Stacked value area', fvg: 'Thin fair value gap', weekly: 'Weekly value-area level', eqh: 'Broken equal highs' };
 const money = (n: number) => `${n < 0 ? '−' : '+'}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 
 /** The reason a confirmed location did not become a trade (or how it ended when it did), as a small dialog. */
@@ -92,6 +94,7 @@ function WhyDialog({ location, when, onClose }: { location: ConfirmedLocation; w
           <LocationTag source={location.source} />
           <CounterTag against={location.against} />
           <ValueBiasTag bias={location.valueBias} />
+          <MtfBiasTag bias={location.mtfBias} />
           <span className="text-[#9598a1]">{where}</span>
         </div>
         <div className="mt-3 rounded border border-[#2a2e39] bg-[#161a25] p-2.5">
@@ -259,6 +262,7 @@ export function LocationFunnel({ rows, locations, when, onOpen }: {
                         <LocationTag source={l.source} />
                         <CounterTag against={l.against} />
                         <ValueBiasTag bias={l.valueBias} />
+                        <MtfBiasTag bias={l.mtfBias} />
                         <span className="truncate text-[#9598a1]">{l.where.replace(/^(gamma level|session level|ib level|value migration|stacked value|weekly level)\s*/, '')}</span>
                       </div>
                     </td>

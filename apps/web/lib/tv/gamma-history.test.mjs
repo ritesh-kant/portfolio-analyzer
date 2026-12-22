@@ -50,6 +50,7 @@ test('firstLevelBefore: the nearest level strictly between entry and target, eit
   assert.equal(firstLevelBefore(s, 'long', 23700, 25000, 'all', 'major').name, 'C1');
   assert.equal(firstLevelBefore(s, 'short', 23500, 22000, 'all', 'major').name, 'P1');
   assert.equal(firstLevelBefore(s, 'long', 24900, 25000), null);
+  assert.equal(firstLevelBefore(s, 'long', 23700, 25000, 'all', 'any', 3, 0, 301).name, 'C1', 'nearer than minDist is passed over');
   assert.equal(firstLevelBefore(s, 'long', 23000, 23200), null, 'a level exactly at the target is not "before" it');
 });
 

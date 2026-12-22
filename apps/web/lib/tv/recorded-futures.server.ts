@@ -520,7 +520,7 @@ export async function compareRecordedSession(
     const result = run(cfg, (price) => costPoints(costs, price, contract), prior);
     const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
     // one location counts once however often price tested it that session: reached, and confirmed if any test was
-    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; valueBias?: 'with' | 'against'; why?: RefusalKey; note?: string; whyAt: number }>();
+    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; valueBias?: 'with' | 'against'; mtfBias?: 'with' | 'against' | 'mixed'; why?: RefusalKey; note?: string; whyAt: number }>();
     const note = (source: LocationSource, dir: 'long' | 'short', where: string) => {
       const key = `${source}|${dir}|${where}`;
       let entry = seen.get(key);
@@ -538,6 +538,7 @@ export async function compareRecordedSession(
       entry.tradeAt = entry.tradeAt || bars[trade.entryIndex]!.time;
       if (trade.against) entry.against = trade.against;
       if (trade.valueBias) entry.valueBias = trade.valueBias;
+      if (trade.mtfBias) entry.mtfBias = trade.mtfBias;
     }
     for (const end of result.ends ?? []) {
       if (end.index < firstToday) continue;
@@ -549,10 +550,10 @@ export async function compareRecordedSession(
     }
     const funnel: SourceFunnel = {};
     const locations: FunnelLocation[] = [];
-    for (const { source, dir, where, confirmed, traded, net, tradeAt, against, valueBias, why, note: text, whyAt } of seen.values()) {
+    for (const { source, dir, where, confirmed, traded, net, tradeAt, against, valueBias, mtfBias, why, note: text, whyAt } of seen.values()) {
       if (confirmed) {
         locations.push(traded
-          ? { source, dir, where, at: tradeAt, outcome: 'traded', net, ...(against ? { against } : {}), ...(valueBias ? { valueBias } : {}) }
+          ? { source, dir, where, at: tradeAt, outcome: 'traded', net, ...(against ? { against } : {}), ...(valueBias ? { valueBias } : {}), ...(mtfBias ? { mtfBias } : {}) }
           : { source, dir, where, at: bars[whyAt]?.time ?? 0, outcome: why ?? 'data', note: text });
       }
       const f = (funnel[source] ??= { reached: 0, confirmed: 0, refused: {} });
@@ -575,6 +576,7 @@ export async function compareRecordedSession(
       location: trade.location,
       ...(trade.against ? { against: trade.against } : {}),
       ...(trade.valueBias ? { valueBias: trade.valueBias } : {}),
+      ...(trade.mtfBias ? { mtfBias: trade.mtfBias } : {}),
       ...(trade.fvg ? { fvg: { time: bars[trade.fvg.c1]!.time, bullish: trade.fvg.bullish, top: trade.fvg.top, bottom: trade.fvg.bottom, ce: trade.fvg.ce, pocket: trade.fvg.pocket } } : {}),
     }));
     return { trades, funnel, locations };

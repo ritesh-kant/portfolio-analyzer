@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, migrateLocations, runArStrategy } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
 
@@ -838,6 +838,26 @@ test('course rule (2026-11-30): positive gamma takes profit at the first level p
   assert.deepEqual([quick.gamma.level, quick.target, quick.outcome], ['C2', 160, 'target']);
   // negative gamma keeps the next major level: the HVL short holds to P1
   assert.equal(runL(segments(200, HVL_FAIL), [tanuki(T0 + 8 * H)], { gammaPositiveTarget: 'first' }).trades[0].target, 120);
+});
+
+test('a gamma level too near to pay the minimum reward is skipped, not a reason to refuse (gammaNearLevel, 2026-12-22)', () => {
+  const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const at = (c2) => [tanuki(T0 + 8 * H, { flip: 100, calls: [230, c2], puts: [120] })];
+  const base = runL(bars, at(160), { gammaPositiveTarget: 'first', gammaNearLevel: 'refuse', minRR: 0 }).trades[0];
+  const risk = base.entry - base.stop;
+  const nearPx = base.entry + 0.3 * risk;
+  const run = (over) => runL(bars, at(nearPx), { gammaPositiveTarget: 'first', minRR: 1, ...over });
+  // refused before: the near C2 was the target, whatever the trade really aimed at
+  const refused = run({ gammaNearLevel: 'refuse' });
+  assert.equal(refused.trades.some((t) => t.entryIndex === base.entryIndex), false);
+  assert.ok(refused.skips.some((s) => s.reason.startsWith('reward ÷ risk 0.30 below 1')));
+  // skipped now: the next level that pays, here the major C1
+  const kept = run({ gammaNearLevel: 'skip' }).trades[0];
+  assert.deepEqual([kept.entryIndex, kept.gamma.level, kept.target], [base.entryIndex, 'C1', 230]);
+  // a level that does pay is still taken: positive gamma takes profit quickly
+  assert.equal(runL(bars, at(160), { gammaPositiveTarget: 'first', gammaNearLevel: 'skip', minRR: 0.5 }).trades[0].target, 160);
+  assert.equal(AR_STRATEGY_DEFAULTS.gammaNearLevel, 'skip');
+  assert.equal(migrateLocations({}).gammaNearLevel, 'refuse', "settings saved before, the live trader's included, trade as they did");
 });
 
 test('gamma "as he trades it" (levels) is the fixed default, read from the nearest expiry', () => {

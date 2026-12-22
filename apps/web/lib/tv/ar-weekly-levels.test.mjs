@@ -173,3 +173,67 @@ test('keys absent, off, and an old preset (no locVersion) give identical trades,
     same(runArStrategy(bars, opts({ ...par, weeklyLevels: 'off' })), runArStrategy(bars, opts(par)));
   }
 });
+
+/** NQ-like sessions: hourly candles 18:00–17:00 ET (23 of them), Sunday evening to Friday; one price band per session. */
+function futures(firstEvening, bands) {
+  const bars = [];
+  const starts = [];
+  bands.forEach(([lo, hi], d) => {
+    const t0 = Date.parse(firstEvening) / 1000 + (d + Math.floor(d / 5) * 2) * 86400;
+    starts.push(bars.length);
+    for (let k = 0; k < 23; k++) bars.push({ time: t0 + k * 3600, open: lo, high: hi, low: lo, close: hi, volume: 100 });
+  });
+  return { bars, starts };
+}
+
+test('NQ: the week starts at Sunday evening, and the 09:30 read holds the overnight session (his 19 Nov chart)', () => {
+  const NY = 'America/New_York';
+  // Sun 8 Nov evening … Thu 12 Nov evening at 100–110, then Sun 15 Nov evening at 300–310, Mon evening 200–210, Tue evening 200–210
+  const { bars, starts } = futures('2026-11-08T18:00:00-05:00', [...Array(5).fill([100, 110]), [300, 310], [200, 210], [200, 210]]);
+  const read = (k, mode, asOf) => weeklyLevelsAt(bars, null, 3600, NY, starts.slice(0, k), starts[k], 100, mode, asOf);
+  // Monday evening: Sunday's session is this week's first finished one, not last week's sixth
+  const mon = read(6, 'developing');
+  assert.equal(mon.developing, true);
+  assert.equal(mon.sessions, 1);
+  assert.match(mon.label, /^developing week of 11-16, 1 session$/);
+  assert.ok(mon.levels.every((l) => l.price >= 300 && l.price <= 310));
+  const last = read(6, 'last');
+  assert.equal(last.sessions, 5);
+  assert.ok(last.levels.every((l) => l.price >= 100 && l.price <= 110));
+  // Sunday evening: the new week has nothing yet; at Monday 09:30 it has the overnight candles, and nothing after them
+  assert.equal(read(5, 'developing').developing, false);
+  const open = starts[5] + 16; // 10:00 ET
+  const atOpen = read(5, 'developing', open);
+  assert.equal(atOpen.developing, true);
+  assert.equal(atOpen.to, open - 1);
+  const later = bars.map((b, i) => (i >= open ? { ...b, high: b.high + 500, low: b.low + 500 } : b));
+  assert.deepEqual(weeklyLevelsAt(later, null, 3600, NY, starts.slice(0, 5), starts[5], 100, 'developing', open), atOpen);
+  // the last finished week does not move during the session
+  assert.deepEqual(read(5, 'last', open), read(5, 'last'));
+});
+
+test('the opening candle that falls straight back to the weekly VAH has reached it (the level is marked before the open)', () => {
+  // opens at 135, first candle closes on the level: before, no zone existed until price left the band again
+  const day = [111, ...Array(24).fill(111)];
+  const { bars, starts } = sessions([...WEEK1, day]);
+  bars[starts[5]] = { ...bars[starts[5]], open: 135, high: 135, low: 108, close: 111 };
+  const { reads } = runArStrategy(bars, { timeZone: TZ, chartSecs: 900, cfg: { fibZones: false, gammaLocations: false, weeklyInsideFib: false, weeklyLevels: 'last' } });
+  const first = reads.find((r) => r.index === starts[5]);
+  assert.match(first.checks.location.text, /price reached wVAH .* from above \(long if sellers fail there\)/);
+});
+
+test('a failed weekly level needs no Fib zone (his 19 Nov short was not in premium); one that holds still does', () => {
+  // price falls from `top` to the weekly VAH (107), is held there for four candles, then closes through it.
+  // From 135 the level lies in the discount zone; from 200 it lies outside any Fib zone, so its own touch does not count
+  for (const top of [135, 200]) {
+    const day = [...Array(8).fill(top), 125, 118, ...Array(4).fill(108), ...Array(11).fill(103)];
+    const { bars, starts } = sessions([...WEEK1, day]);
+    const run = (cfg) => runArStrategy(bars, { timeZone: TZ, chartSecs: 900, cfg: { locVersion: 2, fibZones: false, gammaLocations: false, weeklyLevels: 'last', weeklyInsideFib: true, ...cfg } });
+    const at = (r, re) => r.reads.filter((x) => x.index >= starts[5] && x.checks.location.state === 'pass' && re.test(x.checks.location.text));
+    const held = /price reached wVAH .* from above/;
+    const failed = /wVAH .*short if buyers fail there/;
+    assert.equal(at(run({}), held).length > 0, top === 135, `held, from ${top}`);
+    assert.equal(at(run({}), failed).length, 0, `no failure zone with the switch off, from ${top}`);
+    assert.ok(at(run({ levelFailure: true }), failed).length >= 1, `failed, from ${top}`);
+  }
+});
