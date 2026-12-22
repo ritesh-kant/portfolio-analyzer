@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import {
   compareRecordedSession,
   streamRecordedComparisons,
@@ -17,6 +18,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   const request = await req.json().catch(() => null);
   const chart = recordedSettings(request?.chart);
   const variant = recordedSettings(request?.variant);

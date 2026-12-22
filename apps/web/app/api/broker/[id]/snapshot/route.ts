@@ -11,10 +11,10 @@ export const dynamic = 'force-dynamic';
 /** The account name never changes within a token's life; asking for it on every 3 s poll only added a round trip. */
 const users = new Map<string, string>();
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireUser();
-    const broker = brokerById(params.id);
+    const broker = brokerById((await params).id);
     const token = getToken(broker.id);
     if (!token) throw new BrokerError('Not connected', 401);
     const api = broker.connect(token);

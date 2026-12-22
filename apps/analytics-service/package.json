@@ -14,7 +14,7 @@
     "@portfolio-analyzer/auth-utils": "workspace:*",
     "@portfolio-analyzer/shared-types": "workspace:*",
     "@portfolio-analyzer/tax-core": "workspace:*",
-    "mongoose": "^8.9.2"
+    "mongoose": "^8.24.15"
   },
   "devDependencies": {
     "serverless": "^4.5.0",

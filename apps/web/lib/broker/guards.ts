@@ -1,4 +1,4 @@
-import { auth } from '../../auth';
+import { currentUser } from '../auth/user';
 import { BrokerError, type ModifyOrder, type PlaceOrder } from './types';
 
 /**
@@ -14,11 +14,9 @@ export function limits() {
   };
 }
 
-/** The signed-in user, or a refusal. DISABLE_AUTH is the repo's local-dev switch, same as /api/token. */
+/** The signed-in user, or a refusal. */
 export async function requireUser(): Promise<void> {
-  if (process.env.DISABLE_AUTH === 'true') return;
-  const session = await auth();
-  if (!session?.user?.email) throw new BrokerError('Unauthorized', 401);
+  if (!(await currentUser())) throw new BrokerError('Unauthorized', 401);
 }
 
 /** A cross-site page can make the browser POST here; only our own origin may. */

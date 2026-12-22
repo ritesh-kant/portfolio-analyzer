@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H localhost",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -15,9 +15,9 @@
     "@portfolio-analyzer/shared-types": "workspace:*",
     "jose": "^5.9.6",
     "lightweight-charts": "^5",
-    "mongodb": "^6.20.0",
-    "next": "^14.2.20",
-    "next-auth": "5.0.0-beta.25",
+    "mongodb": "^6.22.0",
+    "next": "^15.5.31",
+    "next-auth": "5.0.0-beta.32",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^2.15.0",
@@ -27,7 +27,7 @@
     "@types/react": "^18.3.17",
     "@types/react-dom": "^18.3.5",
     "autoprefixer": "^10.4.20",
-    "eslint-config-next": "^14.2.20",
+    "eslint-config-next": "^15.5.31",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17"
   }

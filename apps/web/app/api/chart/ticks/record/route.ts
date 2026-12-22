@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import { execFile, spawn } from 'node:child_process';
 import { promises as fs, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
@@ -183,6 +184,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   const body = (await req.json().catch(() => ({}))) as { symbol?: unknown };
   const key = await readKey(body.symbol);
   if (!key) return NextResponse.json({ error: NOT_RECORDABLE }, { status: 400 });
@@ -242,6 +245,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   const body = (await req.json().catch(() => ({}))) as { symbol?: unknown };
   const key = await readKey(body.symbol);
   if (!key) return NextResponse.json({ error: NOT_RECORDABLE }, { status: 400 });

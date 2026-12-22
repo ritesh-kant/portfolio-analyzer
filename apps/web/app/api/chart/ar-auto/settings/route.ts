@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import { AR_PER_MARKET, cleanCfg, traderPart } from '../../../../../lib/tv/ar-shared';
 import type { ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
 import { ArStore } from '../../../../../ar-trader/store';
@@ -14,6 +15,8 @@ export const dynamic = 'force-dynamic';
 
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   let body: { cfg?: Record<string, unknown>; nse?: boolean };
   try {
     body = (await req.json()) as typeof body;

@@ -1,6 +1,7 @@
 import { signIn } from '../../auth';
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   return (
     <div className="flex min-h-screen items-center justify-center bg-grain">
       <div className="w-full max-w-sm rounded-2xl border border-black/5 bg-white p-8 shadow-lg">
@@ -8,6 +9,13 @@ export default function LoginPage() {
           <p className="font-display text-xl font-semibold tracking-tight">Portfolio Analyzer</p>
           <p className="mt-1 text-sm text-gray-500">Indian investor cockpit</p>
         </div>
+        {error && (
+          <p role="alert" className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-center text-sm text-red-700">
+            {error === 'AccessDenied'
+              ? 'This Google account is not allowed to use this site.'
+              : 'Sign-in failed. Please try again.'}
+          </p>
+        )}
         <form
           action={async () => {
             'use server';

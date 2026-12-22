@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import { cleanCfg } from '../../../../../lib/tv/ar-shared';
 import { ArStore } from '../../../../../ar-trader/store';
 
@@ -25,6 +26,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   let body: { name?: unknown; settings?: unknown; rename?: unknown };
   try {
     body = (await req.json()) as typeof body;
@@ -47,6 +50,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   const name = new URL(req.url).searchParams.get('name')?.trim() ?? '';
   if (!NAME.test(name)) return NextResponse.json({ error: 'name needed' }, { status: 400 });
   try {

@@ -12,10 +12,10 @@ export const runtime = 'nodejs';
  * Server-sent events: `order` whenever the broker pushes an order update (the panel then re-reads the order book at
  * once instead of waiting for its next poll), `feed` when the broker socket goes live or down.
  */
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireUser();
-    const broker = brokerById(params.id);
+    const broker = brokerById((await params).id);
     const token = getToken(broker.id);
     if (!token) throw new BrokerError('Not connected', 401);
     const enc = new TextEncoder();

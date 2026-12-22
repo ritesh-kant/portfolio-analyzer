@@ -7,10 +7,10 @@ import { BrokerError } from '../../../../../lib/broker/types';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireUser();
-    const broker = brokerById(params.id);
+    const broker = brokerById((await params).id);
     if (!broker.configured()) throw new BrokerError(`${broker.name} API key and secret are not set on the server`, 400);
     const state = randomBytes(16).toString('hex');
     const res = NextResponse.redirect(await broker.loginUrl(state));

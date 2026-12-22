@@ -8,10 +8,10 @@ import { BrokerError } from '../../../../../lib/broker/types';
 export const dynamic = 'force-dynamic';
 
 /** The broker sends the browser back here after login; we trade the one-time code for today's access token. */
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireUser();
-    const broker = brokerById(params.id);
+    const broker = brokerById((await params).id);
     const url = new URL(req.url);
     const cookie = req.headers
       .get('cookie')

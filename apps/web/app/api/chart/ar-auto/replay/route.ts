@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import { ArStore } from '../../../../../ar-trader/store';
 import { traderPart } from '../../../../../lib/tv/ar-shared';
 import type { ArStrategyCfg } from '../../../../../lib/tv/ar-strategy';
@@ -41,6 +42,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   if (g.__arReplayJob?.running) return NextResponse.json({ error: 'a replay is already running' }, { status: 409 });
   const main = path.join(process.cwd(), 'ar-trader', 'main.ts');
   // hosted (Vercel): no node processes next to the server, and Node 20 cannot run the .ts CLI

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../../lib/auth/user';
 import { ArStore } from '../../../../../ar-trader/store';
 
 /**
@@ -10,6 +11,8 @@ import { ArStore } from '../../../../../ar-trader/store';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   let body: { enabled?: unknown; lots?: unknown; initial?: unknown };
   try {
     body = (await req.json()) as typeof body;

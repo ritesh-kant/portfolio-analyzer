@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { refuseStranger } from '../../../../lib/auth/user';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { cacheSymbolDir, historySummary, isRecordableFuture } from '../../../../lib/tv/bar-cache';
@@ -44,6 +45,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const no = await refuseStranger();
+  if (no) return no;
   const body = (await req.json().catch(() => ({}))) as { symbol?: unknown };
   const symbol = readSymbol(body.symbol);
   if (!symbol) return NextResponse.json({ error: 'not a Yahoo futures symbol (e.g. NQ=F)' }, { status: 400 });

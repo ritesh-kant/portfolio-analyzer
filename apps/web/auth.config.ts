@@ -1,29 +1,27 @@
 import type { NextAuthConfig } from 'next-auth';
 import Google from 'next-auth/providers/google';
-
-const ALLOWED_EMAILS = (process.env.ALLOWED_EMAILS ?? '')
-  .split(',')
-  .map((e) => e.trim())
-  .filter(Boolean);
+import { isAllowedEmail, maySignIn } from './lib/auth/access';
 
 export const authConfig: NextAuthConfig = {
   providers: [Google],
   pages: {
     signIn: '/login',
+    // A refused account goes back to the login page, which says why.
+    error: '/login',
   },
+  session: { strategy: 'jwt', maxAge: 7 * 24 * 60 * 60 },
   callbacks: {
-    authorized({ auth, request: { nextUrl } }) {
-      const isLoggedIn = !!auth?.user;
-      const isLoginPage = nextUrl.pathname === '/login';
-      if (isLoginPage) {
-        return isLoggedIn ? Response.redirect(new URL('/dashboard', nextUrl)) : true;
-      }
-      return isLoggedIn;
+    // Runs in the middleware on every request. The list is checked again here, not only at sign-in: a session cookie
+    // lives for days, and taking an address off ALLOWED_EMAILS must end its access.
+    authorized({ auth, request }) {
+      if (isAllowedEmail(auth?.user?.email)) return true;
+      // API callers get a plain 401; pages are redirected to the login page.
+      return request.nextUrl.pathname.startsWith('/api/')
+        ? Response.json({ error: 'Unauthorized' }, { status: 401 })
+        : false;
     },
-    signIn({ user }) {
-      if (!user.email) return false;
-      if (ALLOWED_EMAILS.length === 0) return false;
-      return ALLOWED_EMAILS.includes(user.email);
+    signIn({ account, profile }) {
+      return maySignIn(account?.provider, profile);
     },
     jwt({ token, user }) {
       if (user?.email) token['email'] = user.email;

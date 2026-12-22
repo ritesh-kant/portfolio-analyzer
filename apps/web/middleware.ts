@@ -1,5 +1,6 @@
 import NextAuth, { type NextAuthResult } from 'next-auth';
 import { authConfig } from './auth.config';
+import { authDisabled, isCrossSiteWrite } from './lib/auth/access';
 import type { NextMiddleware, NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
@@ -8,12 +9,17 @@ const nextAuth: NextAuthResult = NextAuth(authConfig);
 const authMiddleware = nextAuth.auth as NextMiddleware;
 
 export default function middleware(req: NextRequest) {
-  if (process.env.DISABLE_AUTH === 'true') {
-    return NextResponse.next();
+  // Before the DISABLE_AUTH shortcut: with auth off, any website open in the same browser could otherwise post to
+  // localhost (switch the AR trader on, start a recorder).
+  if (req.nextUrl.pathname.startsWith('/api/') && isCrossSiteWrite(req.method, req.headers)) {
+    return NextResponse.json({ error: 'Cross-origin request refused' }, { status: 403 });
   }
+  if (authDisabled()) return NextResponse.next();
   return authMiddleware(req, {} as Parameters<NextMiddleware>[1]);
 }
 
+// Everything is private except Next's static files, the login page itself and the sign-in endpoints. Each exception
+// is an exact path or a whole folder, so a future /login-history or /api/authors is not public by accident.
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|login|api/auth).*)'],
+  matcher: ['/((?!_next/static/|favicon\\.ico$|login$|api/auth/).*)'],
 };
