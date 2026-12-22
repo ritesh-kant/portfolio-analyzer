@@ -12,6 +12,8 @@ export interface RecordedInventory {
   unidentified: number;
   traderUnavailable: boolean;
   recorderUnavailable: boolean;
+  /** The strategy code the server replays with; null = not known. */
+  version?: string | null;
 }
 
 export interface RecordedTrade {

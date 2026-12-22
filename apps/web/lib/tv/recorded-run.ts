@@ -47,6 +47,10 @@ export function sessionsIn(sessions: RecordedSession[], range: DayRange, now = D
   return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (live || !isLiveDay(s.day, now)));
 }
 
+/** Changes when a total worked out from `sessions` would: another session, another day, or other strategy code. */
+export const sessionsStamp = (sessions: RecordedSession[], version: string | null | undefined) =>
+  `${sessions.length}.${sessions.reduce((last, s) => (s.day > last ? s.day : last), '')}.${(version ?? '').slice(-10)}`;
+
 export async function recordedInventory(market: PresetMarket, signal?: AbortSignal): Promise<RecordedInventory> {
   const r = await fetch(market === 'stocks' ? `${ENDPOINT}?kind=stocks` : ENDPOINT, { signal });
   if (!r.ok) throw new Error(`Could not list the recorded ${market}.`);
@@ -56,17 +60,29 @@ export async function recordedInventory(market: PresetMarket, signal?: AbortSign
 /** A run that shows no sign of life for this long is given up (the slowest normal gap is ~5 s). */
 const STALL_MS = 60_000;
 
+/** Sessions in one request: the server takes 500 at most. */
+const BATCH = 400;
+
+interface RunOptions {
+  signal: AbortSignal;
+  fresh?: boolean;
+  onProgress?: (done: number) => void;
+}
+
 /** Replay `sessions` with settings `a` and `b`; `onProgress` gets how many are done. Results keep the sessions' order. */
-export async function replaySessions(
-  sessions: RecordedSession[],
-  a: Settings,
-  b: Settings,
-  { signal, fresh = false, onProgress }: { signal: AbortSignal; fresh?: boolean; onProgress?: (done: number) => void },
-): Promise<RecordedComparison[]> {
-  if (!sessions.length) return [];
+export async function replaySessions(sessions: RecordedSession[], a: Settings, b: Settings, options: RunOptions): Promise<RecordedComparison[]> {
+  const out: RecordedComparison[] = [];
+  for (let i = 0; i < sessions.length; i += BATCH) {
+    out.push(...(await replayBatch(sessions.slice(i, i + BATCH), a, b, { ...options, onProgress: (done) => options.onProgress?.(i + done) })));
+  }
+  return out;
+}
+
+async function replayBatch(sessions: RecordedSession[], a: Settings, b: Settings, { signal, fresh = false, onProgress }: RunOptions): Promise<RecordedComparison[]> {
   const own = new AbortController();
   const stop = () => own.abort();
   signal.addEventListener('abort', stop);
+  if (signal.aborted) stop();
   let stalled = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   const alive = () => {

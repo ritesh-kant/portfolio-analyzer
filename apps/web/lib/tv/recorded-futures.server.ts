@@ -378,7 +378,7 @@ const CACHE_SCHEMA = 1;
 const CACHE_DAYS = 30;
 let versionMemo: { at: number; version: Promise<string | null> } | null = null;
 
-function codeVersion(): Promise<string | null> {
+export function codeVersion(): Promise<string | null> {
   if (versionMemo && Date.now() - versionMemo.at < 10_000) return versionMemo.version;
   const version = (async () => {
     if (process.env.VERCEL_GIT_COMMIT_SHA) return `vercel:${process.env.VERCEL_GIT_COMMIT_SHA}`;

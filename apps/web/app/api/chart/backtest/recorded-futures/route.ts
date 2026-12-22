@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { refuseStranger } from '../../../../../lib/auth/user';
 import {
+  codeVersion,
   compareRecordedSession,
   streamRecordedComparisons,
   listRecordedFutures,
@@ -14,7 +15,8 @@ export const dynamic = 'force-dynamic';
 /** The recorded sessions: futures (default), or `?kind=stocks` for the NSE cash stocks. POST replays either kind. */
 export async function GET(req: Request) {
   const stocks = new URL(req.url).searchParams.get('kind') === 'stocks';
-  return NextResponse.json(await (stocks ? listRecordedStocks() : listRecordedFutures()));
+  const [list, version] = await Promise.all([stocks ? listRecordedStocks() : listRecordedFutures(), codeVersion()]);
+  return NextResponse.json({ ...list, version });
 }
 
 export async function POST(req: Request) {

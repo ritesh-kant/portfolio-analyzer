@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
-import { dropGamma, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
+import { dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
 import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
 import { makeIndicator } from '../../lib/tv/indicator-defs';
 import { openOnChart } from '../../lib/tv/open-chart';
@@ -17,6 +17,7 @@ import { Results, type Side } from './results';
 import { Dialog, Switch, button, field, link, money, plural, primary, tone } from './ui';
 import { type Preset, idOf, useArPresets } from './use-ar-presets';
 import { useReplay } from './use-replay';
+import { useReturn } from './use-return';
 
 /**
  * The AR Strategy page: the presets of one market on the left, the open one replayed over the recorded sessions on the
@@ -55,7 +56,7 @@ const appliedOn = (ms: number) =>
   new Date(ms).toLocaleString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 type Ask =
-  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset }
+  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'delete'; preset: Preset };
 
@@ -83,7 +84,15 @@ export function ArStrategyPage() {
     const name = q.get('preset');
     setViewState({ ...saved, market, open: name ? { ...saved.open, [market]: presetId(name, market) } : saved.open });
     setChartCfg(readShared());
+    return onShared(() => setChartCfg(readShared()));
   }, []);
+  // presets saved, or switched live, in another tab (or by a script) since this one was last looked at
+  const readAt = useRef(Date.now());
+  useReturn(() => {
+    if (Date.now() - readAt.current < 5_000) return;
+    readAt.current = Date.now();
+    void store$.reload();
+  });
 
   const market = view?.market ?? 'futures';
   const one = MARKETS.find((m) => m.id === market)!.one;
@@ -151,11 +160,11 @@ export function ArStrategyPage() {
     if (openOnChart(focus)) setMessage(null);
     else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
-  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, rename?: Preset) =>
-    setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, rename });
+  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset } = {}) =>
+    setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, ...more });
   const submitName = (name: string) => {
     if (ask?.kind !== 'name') return;
-    const { rename } = ask;
+    const { rename, from } = ask;
     const next = { name, market: ask.market, settings: rename ? rename.settings : full(ask.settings) };
     void act(async () => {
       await store$.save(next, rename?.name);
@@ -163,13 +172,15 @@ export function ArStrategyPage() {
         const old = rename && v.drafts[idOf(rename)];
         const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
         if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
+        if (from) delete drafts[idOf(from)]; // its unsaved changes are the new preset's now
         return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, drafts };
       });
     }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
   };
-  const toggleLive = (p: Preset, on: boolean) => {
+  /** `saved`: the version as saved, leaving any unsaved changes alone. */
+  const toggleLive = (p: Preset, on: boolean, saved = false) => {
     if (on) {
-      const d = view.drafts[idOf(p)];
+      const d = saved ? undefined : view.drafts[idOf(p)];
       setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
     } else void act(() => store$.setLive(p, false), offNote(live, p));
   };
@@ -276,9 +287,9 @@ export function ArStrategyPage() {
                   <button type="button" disabled={!unsaved || busy} onClick={() => void act(() => saveNow(selected, settings), `Saved “${selected.name}”.`)} className={primary}>Save</button>
                   <More
                     items={[
-                      ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings)],
+                      ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
                       ...(unsaved ? [['Undo changes', () => dropDraft(idOf(selected))] as const] : []),
-                      ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, selected)],
+                      ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
                       [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
                       ['Use on the chart', () => {
                         writeShared(full(settings));
@@ -295,7 +306,7 @@ export function ArStrategyPage() {
               {outdated && (
                 <p className="mt-1 text-[13px] text-[#f5a623]">
                   Live with the version from {appliedOn(liveHere!.appliedAt)}.{' '}
-                  <button type="button" disabled={busy} onClick={() => toggleLive(selected, true)} className={link}>Use the saved version</button>
+                  <button type="button" disabled={busy} onClick={() => toggleLive(selected, true, true)} className={link}>Use the saved version</button>
                 </p>
               )}
 
@@ -326,15 +337,16 @@ export function ArStrategyPage() {
                       <span className="block h-full bg-[#2962ff] transition-all" style={{ width: replay.total ? `${(100 * replay.done) / replay.total}%` : 0 }} />
                     </span>
                   </span>
-                ) : replay.items && <span>{plural(symbols, one)}, {plural(replay.items.length, 'session')}</span>}
+                ) : replay.items && !replay.stale && <span>{plural(symbols, one)}, {plural(replay.items.length, 'session')}</span>}
               </div>
               {compared && <Different items={diff} />}
 
               {replay.error && (
                 <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{replay.error} <button type="button" onClick={() => runAgain()} className={link}>Try again</button></p>
               )}
-              {replay.items && (
-                <div className={replay.running ? 'opacity-50' : ''} aria-busy={replay.running}>
+              {replay.items && !(replay.stale && replay.error) && (
+                // the last results, until the new ones are in: not to be opened as this preset's
+                <div className={replay.stale ? 'pointer-events-none opacity-50' : ''} inert={replay.stale} aria-busy={replay.running}>
                   <Results items={replay.items} preset={side} compared={compared} onOpen={showOnChart} />
                 </div>
               )}
@@ -371,7 +383,7 @@ export function ArStrategyPage() {
           action={ask.action}
           initial={ask.name}
           busy={busy}
-          taken={(name) => presets.some((p) => idOf(p) === presetId(name, ask.market) && p !== ask.rename)}
+          taken={(name) => presets.some((p) => idOf(p) === presetId(name, ask.market) && !(ask.rename && idOf(p) === idOf(ask.rename)))}
           onClose={() => setAsk(null)}
           onSubmit={submitName}
         />

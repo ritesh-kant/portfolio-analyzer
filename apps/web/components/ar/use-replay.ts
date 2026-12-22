@@ -1,17 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import type { PresetMarket } from '../../lib/tv/ar-presets';
 import { type RecordedComparison, type RecordedInventory, recordedStats } from '../../lib/tv/recorded-futures';
-import { type DayRange, rangeDays, recordedInventory, replaySessions, sessionsIn } from '../../lib/tv/recorded-run';
+import { type DayRange, rangeDays, recordedInventory, replaySessions, sessionsIn, sessionsStamp } from '../../lib/tv/recorded-run';
 import { load, save } from '../../lib/tv/storage';
+import { useReturn } from './use-return';
 
 type Settings = Partial<ArStrategyCfg>;
 
 export interface Replay {
   /** The last finished replay; kept (dimmed) while the next one runs. */
   items: RecordedComparison[] | null;
+  /** `items` are of other settings or days than the ones on screen. */
+  stale: boolean;
   running: boolean;
   done: number;
   total: number;
@@ -26,32 +29,34 @@ export interface Tally {
 
 const TALLIES = 'ar:tallies';
 const MAX_TALLIES = 200;
+/** The list of recordings is read again when the page is returned to after this long. */
+const INVENTORY_MS = 10 * 60_000;
+const NOTHING = { items: null, key: '', running: false, done: 0, total: 0, error: '' };
 
-/** One set of settings over one set of days. */
-export const tallyKey = (market: PresetMarket, range: DayRange, cfg: Settings) => {
-  const { from, to, live } = rangeDays(range);
+const hash = (text: string) => {
   let h = 5381;
-  for (const ch of JSON.stringify(cfg)) h = (Math.imul(h, 33) ^ ch.charCodeAt(0)) >>> 0;
-  return `${market}|${from}|${to}|${live ? 1 : 0}|${h.toString(36)}`;
+  for (const ch of text) h = (Math.imul(h, 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h.toString(36);
 };
 
 const covered = (items: RecordedComparison[]) => items.filter((i): i is Extract<RecordedComparison, { a: unknown }> => 'a' in i);
 
 /**
- * Replays the preset on screen (`b`) against the one it is compared with (`a`), again whenever either or the days
- * change. When that is done, `others` (the rest of the list) are replayed two at a time to fill in their totals: the
- * server has every settled session cached, so only a first visit or an edited preset takes long.
+ * Replays the preset on screen (`b`) against the one it is compared with (`a`), again whenever either, the days or the
+ * recordings change. When that is done, `others` (the rest of the list) are replayed two at a time to fill in their
+ * totals: the server has every settled session cached, so only a first visit or an edited preset takes long.
  */
 export function useReplay(market: PresetMarket, range: DayRange, a: Settings | null, b: Settings | null, others: Settings[]) {
-  const [replay, setReplay] = useState<Replay>({ items: null, running: false, done: 0, total: 0, error: '' });
-  const [tallies, setTallies] = useState<Record<string, Tally>>({});
-  const talliesRef = useRef(tallies);
-  const inventory = useRef<Partial<Record<PresetMarket, RecordedInventory>>>({});
+  const [replay, setReplay] = useState<Omit<Replay, 'stale'> & { key: string }>(NOTHING);
+  const [inventory, setInventory] = useState<Partial<Record<PresetMarket, RecordedInventory & { at: number }>>>({});
   const [again, setAgain] = useState({ n: 0, fresh: false });
   const usedAgain = useRef(0);
 
+  const [tallies, setTallies] = useState<Record<string, Tally>>({});
+  const talliesRef = useRef(tallies);
   useEffect(() => {
-    const saved = load<Record<string, Tally>>(TALLIES, {});
+    // totals saved before they said which recordings they cover ('v2') are left behind
+    const saved = Object.fromEntries(Object.entries(load<Record<string, Tally>>(TALLIES, {})).filter(([k]) => k.startsWith('v2|')));
     talliesRef.current = { ...saved, ...talliesRef.current };
     setTallies(talliesRef.current);
   }, []);
@@ -61,44 +66,54 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
     void _old;
     talliesRef.current = Object.fromEntries([...Object.entries(rest), [key, { net, count }] as const].slice(-MAX_TALLIES));
     setTallies(talliesRef.current);
-    save(TALLIES, talliesRef.current);
+    // a session still running changes all day: its totals last for this visit only
+    save(TALLIES, Object.fromEntries(Object.entries(talliesRef.current).filter(([k]) => !k.includes('|live'))));
   }, []);
 
-  // another market's results are not "the previous run"
-  useEffect(() => setReplay({ items: null, running: false, done: 0, total: 0, error: '' }), [market]);
+  // the recordings of this market, read when first needed and again on "Try again" / "Run again" or a later return
+  const readInventory = useCallback(async (signal?: AbortSignal) => {
+    const list = await recordedInventory(market, signal);
+    if (!signal?.aborted) setInventory((all) => ({ ...all, [market]: { ...list, at: Date.now() } }));
+  }, [market]);
+  const listed = inventory[market];
+  useReturn(() => {
+    if (listed && Date.now() - listed.at > INVENTORY_MS) void readInventory().catch(() => {});
+  });
+  const sessions = listed ? sessionsIn(listed.sessions, range) : null;
+  const days = rangeDays(range);
+  const scope = sessions && `${market}|${days.from}|${days.to}|${days.live ? `live${again.n}|` : ''}${sessionsStamp(sessions, listed!.version)}`;
+  /** One set of settings over exactly these sessions. */
+  const tallyKey = (cfg: Settings) => `v2|${scope}|${hash(JSON.stringify(cfg))}`;
 
-  const othersRef = useRef(others);
-  othersRef.current = others;
-  const rangeKey = JSON.stringify(range);
+  // another market's results are not "the previous run"
+  useEffect(() => setReplay(NOTHING), [market]);
+
+  const now = useRef({ sessions, others, tallyKey });
+  now.current = { sessions, others, tallyKey };
   const aKey = JSON.stringify(a);
   const bKey = JSON.stringify(b);
-  const othersKey = others.map((o) => tallyKey(market, range, o)).join();
-  const [mainDone, setMainDone] = useState('');
-  const mainKey = `${market}|${rangeKey}|${aKey}|${bKey}|${again.n}`;
+  const othersKey = others.map(tallyKey).join();
+  const mainKey = `${scope}|${aKey}|${bKey}|${again.n}`;
 
   useEffect(() => {
     if (!b) return;
     const ctl = new AbortController();
+    const { sessions, tallyKey } = now.current;
     const run = async () => {
-      const fresh = again.fresh && again.n !== usedAgain.current;
-      const refresh = again.n !== usedAgain.current;
-      usedAgain.current = again.n;
-      setReplay((r) => ({ ...r, running: true, done: 0, total: 0, error: '' }));
+      setReplay((r) => ({ ...r, running: true, done: 0, total: sessions?.length ?? 0, error: '' }));
       try {
-        if (refresh || !inventory.current[market]) inventory.current[market] = await recordedInventory(market, ctl.signal);
-        if (ctl.signal.aborted) return;
-        const sessions = sessionsIn(inventory.current[market]!.sessions, range);
-        setReplay((r) => ({ ...r, total: sessions.length }));
+        if (!sessions) return await readInventory(ctl.signal); // the list arriving starts the replay
+        const fresh = again.fresh && again.n !== usedAgain.current;
+        usedAgain.current = again.n;
         const items = await replaySessions(sessions, a ?? b, b, {
           signal: ctl.signal,
           fresh,
           onProgress: (done) => !ctl.signal.aborted && setReplay((r) => ({ ...r, done })),
         });
         if (ctl.signal.aborted) return;
-        setReplay({ items, running: false, done: sessions.length, total: sessions.length, error: '' });
-        note(tallyKey(market, range, b), items, 'b');
-        if (a) note(tallyKey(market, range, a), items, 'a');
-        setMainDone(mainKey);
+        note(tallyKey(b), items, 'b');
+        if (a) note(tallyKey(a), items, 'a');
+        setReplay({ items, key: mainKey, running: false, done: sessions.length, total: sessions.length, error: '' });
       } catch (e) {
         if (!ctl.signal.aborted) setReplay((r) => ({ ...r, running: false, error: e instanceof Error ? e.message : String(e) }));
       }
@@ -112,32 +127,34 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys stand for the objects
   }, [mainKey]);
 
+  const stale = replay.key !== mainKey;
   useEffect(() => {
-    if (mainDone !== mainKey) return;
+    if (stale) return;
     const ctl = new AbortController();
     void (async () => {
-      const sessions = sessionsIn(inventory.current[market]?.sessions ?? [], range);
-      const missing = othersRef.current.filter((o) => !talliesRef.current[tallyKey(market, range, o)]);
+      const { sessions, others, tallyKey } = now.current;
+      const missing = others.filter((o) => !talliesRef.current[tallyKey(o)]);
       for (let i = 0; i < missing.length && !ctl.signal.aborted; i += 2) {
         const [x, y] = [missing[i]!, missing[i + 1] ?? missing[i]!];
         try {
-          const items = await replaySessions(sessions, x, y, { signal: ctl.signal });
-          note(tallyKey(market, range, x), items, 'a');
-          note(tallyKey(market, range, y), items, 'b');
+          const items = await replaySessions(sessions!, x, y, { signal: ctl.signal });
+          note(tallyKey(x), items, 'a');
+          note(tallyKey(y), items, 'b');
         } catch {
           return; // the list keeps a dash; opening the preset replays it with its own message
         }
       }
     })();
     return () => ctl.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys stand for the objects
-  }, [mainDone, mainKey, othersKey]);
+  }, [stale, mainKey, othersKey, note]);
 
   return {
-    replay,
-    tallyOf: (cfg: Settings): Tally | undefined => tallies[tallyKey(market, range, cfg)],
+    replay: useMemo<Replay>(() => ({ ...replay, stale }), [replay, stale]),
+    tallyOf: (cfg: Settings): Tally | undefined => tallies[tallyKey(cfg)],
     /** Replay again; `fresh` = without the server's saved results. */
-    runAgain: (fresh = false) => setAgain((x) => ({ n: x.n + 1, fresh })),
-    skipped: inventory.current[market]?.unidentified ?? 0,
+    runAgain: (fresh = false) => {
+      setInventory((all) => ({ ...all, [market]: undefined })); // a recording may have been added
+      setAgain((x) => ({ n: x.n + 1, fresh }));
+    },
   };
 }
