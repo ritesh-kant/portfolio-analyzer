@@ -152,6 +152,10 @@ export function ArStrategyPage() {
   const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id } }));
   const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
   const edit = (next: Settings) => selected && setView((v) => ({ drafts: { ...v.drafts, [idOf(selected)]: next } }));
+  const resetToSaved = (p: Preset) => {
+    dropDraft(idOf(p));
+    setMessage({ text: `“${p.name}” is back to its saved settings.` });
+  };
   const saveNow = async (p: Preset, next: Settings) => {
     await store$.save({ name: p.name, market: p.market, settings: full(next) });
     dropDraft(idOf(p));
@@ -281,14 +285,24 @@ export function ArStrategyPage() {
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="min-w-0 truncate text-[18px] font-bold text-white">{selected.name}</h2>
-                {unsaved && <span className="text-[13px] text-[#f5a623]">Not saved</span>}
+                {unsaved && <span className="text-[13px] text-[#f5a623]" title="The preset list on the left shows the saved version">Not saved: the results below include your changes</span>}
                 <div className="ml-auto flex items-center gap-2">
                   <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
+                  {unsaved && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title={`Drop the unsaved changes and go back to “${selected.name}” as it was saved`}
+                      onClick={() => resetToSaved(selected)}
+                      className={button}
+                    >
+                      Reset to saved
+                    </button>
+                  )}
                   <button type="button" disabled={!unsaved || busy} onClick={() => void act(() => saveNow(selected, settings), `Saved “${selected.name}”.`)} className={primary}>Save</button>
                   <More
                     items={[
                       ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
-                      ...(unsaved ? [['Undo changes', () => dropDraft(idOf(selected))] as const] : []),
                       ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
                       [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
                       ['Use on the chart', () => {
@@ -364,6 +378,12 @@ export function ArStrategyPage() {
               </label>
               <button type="button" aria-label="Close settings" onClick={() => setView({ settings: false })} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
             </div>
+            {unsaved && (
+              <div className="flex items-center justify-between gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#f5a623]">
+                Changes not saved
+                <button type="button" disabled={busy} onClick={() => resetToSaved(selected)} className={`${link} min-h-8 px-1`}>Reset to saved</button>
+              </div>
+            )}
             <div className={`min-h-0 flex-1 overflow-auto px-4 py-2 ${view.explain ? '' : 'ar-brief'}`} data-tv-ui>
               <ArStrategyFields
                 key={idOf(selected)}
