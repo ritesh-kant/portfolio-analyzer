@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
+import { baseTradeKey, livePresets, presetId } from '../lib/tv/ar-presets.ts';
 import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
 import { type BookedTrade, type SessionData, CANDLE_SECS, buildRun, istDay, marketOf, resolveCfg, sessionOpen } from './core.ts';
 import { CLOSE_MIN, OPEN_MIN } from './calendar.ts';
@@ -39,7 +40,7 @@ export interface CheckResult {
 const close = (a: number | null | undefined, b: number | null | undefined) =>
   a == null || b == null ? a == b : Math.abs(a - b) < 1e-6;
 
-/** Compare booked trades with one batch run over the recorded session. */
+/** Compare one preset's booked trades with one batch run of its settings over the recorded session. */
 export function checkSession(
   data: SessionData,
   cfg: ArStrategyCfg,
@@ -57,7 +58,7 @@ export function checkSession(
       .map((t) => [`${market}:${bars[t.confirmIndex]!.time}:${t.dir}`, t] as const),
   );
   const out: CheckResult = { compared: 0, mismatches: [], missing: [], extra: [] };
-  const live = new Map(booked.filter((t) => t.day === data.day && t.status !== 'cancelled').map((t) => [t.key, t] as const));
+  const live = new Map(booked.filter((t) => t.day === data.day && t.status !== 'cancelled').map((t) => [baseTradeKey(t.key), t] as const));
   for (const [key, r] of replay) {
     const t = live.get(key);
     if (!t) {
@@ -80,7 +81,7 @@ export function checkSession(
   }
   for (const key of live.keys()) if (!replay.has(key)) out.extra.push(key);
   // cancelled orders: the replay must not have filled them
-  for (const t of booked) if (t.status === 'cancelled' && replay.has(t.key)) out.mismatches.push({ key: t.key, field: 'status', live: 'cancelled', replay: 'filled' });
+  for (const t of booked) if (t.status === 'cancelled' && replay.has(baseTradeKey(t.key))) out.mismatches.push({ key: t.key, field: 'status', live: 'cancelled', replay: 'filled' });
   return out;
 }
 
@@ -93,7 +94,9 @@ async function main(): Promise<number> {
   let booked: BookedTrade[];
   let declined: Set<string>;
   let bookFromS: number;
-  let cfg: ArStrategyCfg;
+  // one check per preset that was live (null = the chart's settings), each with its own settings and trades
+  const cfgs = new Map<string, { name: string | null; cfg: ArStrategyCfg }>();
+  const idOf = (preset: string | null | undefined) => (preset ? presetId(preset) : '');
   if (a.file || !process.env.MONGODB_URI) {
     const file = a.file ?? path.join(REPO_ROOT, 'apps/signal-engine/data/ticks/ar-trader', `${a.account}-${a.market}-${a.day}.json.gz`);
     const body = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')) as {
@@ -105,9 +108,9 @@ async function main(): Promise<number> {
     };
     data = body.data;
     booked = body.trades;
-    declined = new Set(body.declined.map((d) => d.key));
+    declined = new Set(body.declined.map((d) => baseTradeKey(d.key)));
     bookFromS = body.meta.bookFromS;
-    cfg = body.cfg;
+    if (!booked.length) cfgs.set('', { name: null, cfg: body.cfg });
   } else {
     const day = a.day ?? istDay(Date.now() / 1000);
     const store = await ArStore.open();
@@ -122,23 +125,30 @@ async function main(): Promise<number> {
       booked = await store.tradesOf(a.account!, { day, market: a.market });
       declined = new Set();
       const control = await store.readControl();
-      cfg = booked[0]?.settings ?? resolveCfg(controlCfg(control), !!control.live);
+      const lives = livePresets(control, 'futures');
+      for (const l of lives) cfgs.set(idOf(l.name), { name: l.name, cfg: resolveCfg(controlCfg({ ...control, live: l }), true) });
+      if (!lives.length && !control.lives) cfgs.set('', { name: null, cfg: resolveCfg(controlCfg(control)) });
     } finally {
       await closeMongo();
     }
   }
-  const differs = booked.filter((t) => JSON.stringify(t.settings) !== JSON.stringify(cfg));
-  if (differs.length) console.log(`⚠ ${differs.length} trade(s) were taken with other settings (changed mid-session); compared with the first trade's`);
-  const r = checkSession(data, cfg, booked, declined, bookFromS);
-  console.log(
-    `${data.day} · ${data.contract.symbol} · ${data.minutes.length} minutes, ${data.ticks.length} ticks · ` +
-      `${booked.length} booked, ${r.compared} compared`,
-  );
-  for (const m of r.mismatches) console.log(`  ✗ ${m.key} ${m.field}: live ${JSON.stringify(m.live)} ≠ replay ${JSON.stringify(m.replay)}`);
-  for (const k of r.missing) console.log(`  ✗ ${k}: the replay takes it, the service did not book it`);
-  for (const k of r.extra) console.log(`  ✗ ${k}: booked live, the replay does not take it`);
-  const ok = !r.mismatches.length && !r.missing.length && !r.extra.length;
-  console.log(ok ? '✓ the service booked exactly the trades the replay takes' : '✗ differences found');
+  // a preset's first trade says what it ran that day, whatever is live now
+  for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: t.settings });
+  console.log(`${data.day} · ${data.contract.symbol} · ${data.minutes.length} minutes, ${data.ticks.length} ticks · ${booked.length} booked`);
+  let ok = true;
+  for (const [id, { name, cfg }] of cfgs) {
+    const own = booked.filter((t) => idOf(t.preset) === id);
+    console.log(`${name ?? 'the chart’s settings'}:`);
+    const differs = own.filter((t) => JSON.stringify(t.settings) !== JSON.stringify(cfg));
+    if (differs.length) console.log(`  ⚠ ${differs.length} trade(s) were taken with other settings (changed mid-session); compared with the first trade's`);
+    const r = checkSession(data, cfg, own, declined, bookFromS);
+    for (const m of r.mismatches) console.log(`  ✗ ${m.key} ${m.field}: live ${JSON.stringify(m.live)} ≠ replay ${JSON.stringify(m.replay)}`);
+    for (const k of r.missing) console.log(`  ✗ ${k}: the replay takes it, the service did not book it`);
+    for (const k of r.extra) console.log(`  ✗ ${k}: booked live, the replay does not take it`);
+    const same = !r.mismatches.length && !r.missing.length && !r.extra.length;
+    console.log(same ? `  ✓ the service booked exactly the trades the replay takes (${r.compared})` : '  ✗ differences found');
+    ok &&= same;
+  }
   return ok ? 0 : 1;
 }
 

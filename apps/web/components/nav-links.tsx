@@ -11,6 +11,7 @@ export const APP_NAV_LINKS = [
   { href: '/trading', label: 'Trading' },
   { href: '/board', label: 'Board' },
   { href: '/momentum', label: 'Momentum' },
+  { href: '/ar', label: 'AR Strategy' },
   { href: '/ar-auto', label: 'AR auto' },
   { href: '/chart', label: 'Chart' },
   { href: '/screener', label: 'Screener' },

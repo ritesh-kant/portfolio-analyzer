@@ -90,7 +90,10 @@ export interface LiveMarket {
   market: string;
   contract: Contract;
   cfgHash: string;
+  /** The followed preset's trades: the only ones a new order may come from. */
   trades: BookedTrade[];
+  /** Other presets' trades: only to go on managing one already followed, when another preset has become the first. */
+  others?: BookedTrade[];
   quote: LiveQuote | null;
 }
 
@@ -343,7 +346,7 @@ export class LiveExecutor {
   private async manage(t: LiveTrade, orders: LiveOrder[], m: LiveMarket | null, all: string | null) {
     const before = JSON.stringify(t);
     this.sync(t, orders);
-    const paper = m?.trades.find((x) => x.key === t.key) ?? null;
+    const paper = (m?.trades.find((x) => x.key === t.key) ?? m?.others?.find((x) => x.key === t.key)) ?? null;
     const q = m?.quote ?? null;
     const long = t.dir === 'long';
     if (!t.exitWhy) {

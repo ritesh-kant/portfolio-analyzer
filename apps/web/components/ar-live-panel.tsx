@@ -70,6 +70,32 @@ export function ArLivePanel() {
   const alive = v.status != null && v.now - v.status.at < 20_000;
   const real = v.mode === 'live';
   const line = v.kill ? `Killed: ${v.kill.why}` : off ? 'Nothing is sent to Zerodha' : !alive ? 'The trader is not running' : (v.status!.block ?? 'Ready to trade');
+  const guardrails = editing ? (
+    <ArLiveLimits
+      limits={v.limits} markets={v.markets} armed={v.armed != null} onSave={save} onClose={() => setEditing(false)}
+      closesNow={(l) => held && ((v.status?.net ?? 0) <= -l.maxLossDay || istMinute(v.now) >= l.hardFlat)}
+    />
+  ) : (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <p className="ar-muted min-w-0 flex-1 basis-80"><strong>Guardrails</strong> {limitsLine(v.limits)}</p>
+      <button type="button" className="ar-control" onClick={() => { setSaved(''); setEditing(true); }}>Edit guardrails</button>
+    </div>
+  );
+  const savedNote = saved ? <p className="ar-up mt-2" role="status">{saved}</p> : null;
+  // nothing at the broker: one quiet line, with the guardrails behind it
+  if (off && !held && !v.kill) {
+    return (
+      <details className="ar-muted text-[13px]">
+        <summary className="w-fit cursor-pointer">Real orders are off</summary>
+        <section className="ar-panel mt-2 p-4" aria-label="Real orders">
+          <p>Nothing is sent to Zerodha. When real orders are turned on, they follow one preset (the first live one) within these guardrails.</p>
+          {error ? <p className="ar-limit-error mt-2" role="alert">{error}</p> : null}
+          {guardrails}
+          {savedNote}
+        </section>
+      </details>
+    );
+  }
   return (
     <section className="ar-panel p-4 text-sm" aria-label="Real orders">
       <div className="flex flex-wrap items-center gap-3">
@@ -101,18 +127,8 @@ export function ArLivePanel() {
           ))}
         </ul>
       ) : null}
-      {editing ? (
-        <ArLiveLimits
-          limits={v.limits} markets={v.markets} armed={v.armed != null} onSave={save} onClose={() => setEditing(false)}
-          closesNow={(l) => held && ((v.status?.net ?? 0) <= -l.maxLossDay || istMinute(v.now) >= l.hardFlat)}
-        />
-      ) : (
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="ar-muted min-w-0 flex-1 basis-80"><strong>Guardrails</strong> {limitsLine(v.limits)}</p>
-          <button type="button" className="ar-control" onClick={() => { setSaved(''); setEditing(true); }}>Edit guardrails</button>
-        </div>
-      )}
-      {saved ? <p className="ar-up mt-2" role="status">{saved}</p> : null}
+      {guardrails}
+      {savedNote}
     </section>
   );
 }

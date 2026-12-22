@@ -3,9 +3,7 @@ import { test } from 'node:test';
 import {
   DEFAULT_PERIOD,
   calendarWeeks,
-  deployments,
   fromIstInput,
-  holdText,
   inRange,
   istDay,
   niceTicks,
@@ -13,7 +11,9 @@ import {
   periodRange,
   reviewStats,
   shiftMonth,
+  sumTotals,
   toIstInput,
+  totalsByPreset,
 } from './ar-review.ts';
 
 const ist = (s) => Date.parse(`${s}+05:30`);
@@ -62,30 +62,19 @@ test('IST input values round-trip', () => {
   assert.equal(istDay(ist('2026-12-18T00:10:00')), '2026-12-18');
 });
 
-test('deployments: the live preset uses its exact time and replaces its own first trade', () => {
-  const t = (s, preset) => ({ confirmTime: ist(s) / 1000, entryTime: ist(s) / 1000, preset });
-  const live = { name: 'stack-imb-fixed-r', appliedAt: ist('2026-12-17T21:39:00') };
-  const list = deployments(
-    [
-      t('2026-11-30T10:00:00', undefined),
-      t('2026-12-17T11:45:00', 'old-rule'),
-      t('2026-12-17T13:15:00', 'old-rule'),
-      t('2026-12-18T09:55:00', 'stack-imb-fixed-r'),
-    ],
-    live,
-  );
-  assert.deepEqual(list, [
-    { name: 'stack-imb-fixed-r', at: live.appliedAt, kind: 'live' },
-    { name: 'old-rule', at: ist('2026-12-17T11:45:00'), kind: 'first-trade' },
-    { name: null, at: ist('2026-11-30T10:00:00'), kind: 'start' },
+test('totalsByPreset: open trades, wins after costs and net, per preset; sumTotals adds them up', () => {
+  const by = totalsByPreset([
+    { id: 'a', at: 1, open: false, net: 100 },
+    { id: 'a', at: 5, open: false, net: -40 },
+    { id: 'a', at: 9, open: true, net: null },
+    { id: 'stocks:a', at: 3, open: false, net: 0 },
+    { id: 'b', at: 2, open: false, net: null }, // cancelled: no result, not open
   ]);
-  assert.deepEqual(deployments([], null), []);
-});
-
-test('deployments: a preset run that came back later is listed again', () => {
-  const t = (s, preset) => ({ confirmTime: ist(s) / 1000, entryTime: null, preset });
-  const list = deployments([t('2026-12-17T10:00:00', 'a'), t('2026-12-18T10:00:00', null), t('2026-12-19T10:00:00', 'a')], null);
-  assert.deepEqual(list.map((d) => [d.name, d.kind]), [['a', 'first-trade'], [null, 'first-trade'], ['a', 'first-trade'], [null, 'start']]);
+  assert.deepEqual(by.get('a'), { open: 1, trades: 2, wins: 1, net: 60, last: 9 });
+  assert.deepEqual(by.get('stocks:a'), { open: 0, trades: 1, wins: 0, net: 0, last: 3 });
+  assert.deepEqual(by.get('b'), { open: 0, trades: 0, wins: 0, net: 0, last: 2 });
+  assert.deepEqual(sumTotals(by.values()), { open: 1, trades: 3, wins: 1, net: 60, last: 9 });
+  assert.deepEqual(sumTotals([]), { open: 0, trades: 0, wins: 0, net: 0, last: 0 });
 });
 
 test('reviewStats: curve, lowest point, drawdown from a peak, win/loss sums and days', () => {
@@ -103,20 +92,13 @@ test('reviewStats: curve, lowest point, drawdown from a peak, win/loss sums and 
   assert.equal(s.maxDrawdown, -3500);
   assert.equal(s.wins, 2);
   assert.equal(s.losses, 2);
-  assert.equal(s.profitFactor, 3000 / 3500);
-  assert.equal(s.avgWin, 1500);
-  assert.equal(s.avgLoss, -1750);
-  assert.equal(s.expectancy, -100);
   assert.deepEqual(s.days.get('2026-12-01'), { net: -2000, trades: 2 });
-  assert.equal(s.greenDays, 1);
 });
 
 test('reviewStats: nothing closed', () => {
   const s = reviewStats([]);
   assert.equal(s.curve.length, 0);
   assert.equal(s.maxDrawdown, 0);
-  assert.equal(s.profitFactor, null);
-  assert.equal(s.expectancy, null);
 });
 
 test('calendarWeeks: December 2026 (the 1st is a Tuesday) has five Mon–Fri rows', () => {
@@ -135,13 +117,9 @@ test('calendarWeeks: a month that starts on a weekend skips that empty first wee
   assert.equal(calendarWeeks('2026-11')[0][0], '2026-11-02');
 });
 
-test('shiftMonth, holdText, niceTicks', () => {
+test('shiftMonth, niceTicks', () => {
   assert.equal(shiftMonth('2026-12', 1), '2027-01');
   assert.equal(shiftMonth('2026-01', -1), '2025-12');
-  assert.equal(holdText(70 * 60), '1h 10m');
-  assert.equal(holdText(45 * 60), '45m');
-  assert.equal(holdText(120 * 60), '2h');
-  assert.equal(holdText(27 * 3600), '1d 3h');
   const ticks = niceTicks(-18939, 1850);
   assert.ok(ticks.includes(0));
   assert.ok(ticks[0] <= -18939 && ticks[ticks.length - 1] >= 1850);

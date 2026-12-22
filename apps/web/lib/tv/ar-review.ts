@@ -1,8 +1,7 @@
 /**
  * The /ar-auto review page's own arithmetic, kept free of React and of imports so `node --test` can run it: the
- * period filter (week / month / all / a custom range that is remembered per account), the list of moments a strategy
- * went live (to start a custom range from), the running-P&L curve with its drawdown and win/loss sums, and the month
- * grid of the daily P&L calendar. All clock maths is on the IST clock, like the rest of the page.
+ * period filter (week / month / all / a custom range that is remembered per account), what each preset's
+ * trades add up to, the running-P&L curve with its largest fall, and the month grid of the daily P&L calendar. All clock maths is on the IST clock, like the rest of the page.
  */
 
 const IST_MS = 19_800_000;
@@ -84,36 +83,46 @@ export const inRange = (t: TimedTrade, r: { from: number; to: number }) => {
   return at >= r.from && at <= r.to;
 };
 
-export interface Deployment {
-  /** The preset's name; null = the chart's own settings. */
-  name: string | null;
-  at: number;
-  /** 'live' = the exact moment the current preset was made live; 'first-trade' = the first trade booked under it. */
-  kind: 'live' | 'first-trade' | 'start';
+/** What a preset's trades add up to in the shown period. */
+export interface PresetTotals {
+  open: number;
+  /** Closed trades. */
+  trades: number;
+  wins: number;
+  net: number;
+  /** Its newest trade, unix ms (0 = none). */
+  last: number;
 }
 
-/**
- * Moments to start a custom range from, newest first: when the current preset went live (exact), the first trade
- * booked under each earlier run of a preset (trades before 2026-12-17 carry no preset and start no run), and the
- * account's first trade.
- */
-export function deployments(
-  trades: (TimedTrade & { preset?: string | null })[],
-  live: { name: string; appliedAt: number } | null | undefined,
-): Deployment[] {
-  const sorted = [...trades].sort((a, b) => tradeTimeMs(a) - tradeTimeMs(b));
-  const out: Deployment[] = [];
-  let prev: string | null | undefined;
-  for (const t of sorted) {
-    if (t.preset === undefined) continue;
-    if (t.preset !== prev) out.push({ name: t.preset, at: tradeTimeMs(t), kind: 'first-trade' });
-    prev = t.preset;
+export const NO_TOTALS: PresetTotals = { open: 0, trades: 0, wins: 0, net: 0, last: 0 };
+
+/** Totals per preset id. `net` is null for a trade with no result yet; a win is a trade that made money after costs. */
+export function totalsByPreset(trades: { id: string; at: number; open: boolean; net: number | null }[]): Map<string, PresetTotals> {
+  const out = new Map<string, PresetTotals>();
+  for (const t of trades) {
+    const s = out.get(t.id) ?? { ...NO_TOTALS };
+    if (t.open) s.open++;
+    if (t.net != null) {
+      s.trades++;
+      s.net += t.net;
+      if (t.net > 0) s.wins++;
+    }
+    s.last = Math.max(s.last, t.at);
+    out.set(t.id, s);
   }
-  const runs = live ? out.filter((d) => !(d.name === live.name && d.at >= live.appliedAt)) : out;
-  if (live) runs.push({ name: live.name, at: live.appliedAt, kind: 'live' });
-  const first = sorted[0];
-  if (first) runs.push({ name: null, at: tradeTimeMs(first), kind: 'start' });
-  return runs.sort((a, b) => b.at - a.at);
+  return out;
+}
+
+export function sumTotals(list: Iterable<PresetTotals>): PresetTotals {
+  const s = { ...NO_TOTALS };
+  for (const t of list) {
+    s.open += t.open;
+    s.trades += t.trades;
+    s.wins += t.wins;
+    s.net += t.net;
+    s.last = Math.max(s.last, t.last);
+  }
+  return s;
 }
 
 export interface NetRow {
@@ -134,14 +143,8 @@ export interface ReviewStats {
   maxDrawdown: number;
   wins: number;
   losses: number;
-  /** Net won ÷ net lost; null with no losing trade. */
-  profitFactor: number | null;
-  avgWin: number | null;
-  avgLoss: number | null;
-  expectancy: number | null;
   /** Net and closed trades per session day. */
   days: Map<string, { net: number; trades: number }>;
-  greenDays: number;
 }
 
 /** Everything the overview draws, from the closed trades' net results. A trade at exactly 0 counts as neither. */
@@ -154,8 +157,6 @@ export function reviewStats(rows: NetRow[]): ReviewStats {
   let maxDrawdown = 0;
   let low = 0;
   let lowKey: string | null = null;
-  let won = 0;
-  let lost = 0;
   let wins = 0;
   let losses = 0;
   for (const r of sorted) {
@@ -167,13 +168,8 @@ export function reviewStats(rows: NetRow[]): ReviewStats {
       low = cum;
       lowKey = r.key;
     }
-    if (r.net > 0) {
-      wins++;
-      won += r.net;
-    } else if (r.net < 0) {
-      losses++;
-      lost -= r.net;
-    }
+    if (r.net > 0) wins++;
+    else if (r.net < 0) losses++;
     const d = days.get(r.day) ?? { net: 0, trades: 0 };
     days.set(r.day, { net: d.net + r.net, trades: d.trades + 1 });
   }
@@ -184,12 +180,7 @@ export function reviewStats(rows: NetRow[]): ReviewStats {
     maxDrawdown,
     wins,
     losses,
-    profitFactor: lost > 0 ? won / lost : null,
-    avgWin: wins ? won / wins : null,
-    avgLoss: losses ? -lost / losses : null,
-    expectancy: sorted.length ? cum / sorted.length : null,
     days,
-    greenDays: [...days.values()].filter((d) => d.net > 0).length,
   };
 }
 
@@ -216,15 +207,6 @@ export function calendarWeeks(month: string, weekend = false): string[][] {
 export function shiftMonth(month: string, by: number): string {
   const [y, m] = month.split('-').map(Number) as [number, number];
   return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
-}
-
-/** "1h 10m", "45m", "2d 3h": how long a trade was held. */
-export function holdText(seconds: number): string {
-  const min = Math.max(0, Math.round(seconds / 60));
-  if (min < 60) return `${min}m`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return min % 60 ? `${h}h ${min % 60}m` : `${h}h`;
-  return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${Math.floor(h / 24)}d`;
 }
 
 /** Axis ticks covering [lo, hi] in round steps (1/2/5 × 10ⁿ), about `count` of them, always including 0. */

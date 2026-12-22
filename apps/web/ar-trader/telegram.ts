@@ -51,6 +51,7 @@ export function alertText(t: BookedTrade, e: BookEvent, account = t.account, ver
   const rr = risk > 0 ? Math.abs(t.target - (t.entry ?? t.limit)) / risk : 0;
   const plan = `Stop ${px(t.stop)} · Target ${px(t.target)} (${rr.toFixed(1)}R)`;
   const lines: string[] = [];
+  const preset = t.preset ? [`Preset: ${esc(t.preset)}`] : [];
   const tail = `<i>${ist(e.at)} IST · paper${account === 'live' ? '' : ` · ${esc(account)}`}</i>`;
   if (e.kind === 'exit') {
     const m = tradeMoney(t);
@@ -63,8 +64,7 @@ export function alertText(t: BookedTrade, e: BookEvent, account = t.account, ver
       `Entry ${px(t.entry)} → exit ${px(t.exit)} · ${t.lots} lot${t.lots === 1 ? '' : 's'} (${t.qty})`,
     );
     if (m) lines.push(`Gross ${inr(m.gross)} · charges ₹${Math.round(m.charges.total).toLocaleString('en-IN')}`);
-    if (t.preset) lines.push(`Preset: ${esc(t.preset)}`);
-    lines.push(tail);
+    lines.push(...preset, tail);
     return lines.join('\n');
   }
   if (e.kind === 'order') {
@@ -82,7 +82,7 @@ export function alertText(t: BookedTrade, e: BookEvent, account = t.account, ver
   } else {
     lines.push(head(t, '✖️', 'CANCELLED'), `Order @ ${px(t.limit)}: ${esc(t.cancelReason ?? e.text)}`);
   }
-  lines.push(tail);
+  lines.push(...preset, tail);
   return lines.join('\n');
 }
 
@@ -109,7 +109,8 @@ export function daySummary(trades: BookedTrade[], day: string, account = 'live')
   if (done.length > 15) lines.push(`… and ${done.length - 15} more`);
   if (open) lines.push(`${open} still open`);
   const presets = [...new Set(done.map((x) => x.t.preset).filter((p): p is string => !!p))];
-  if (presets.length) lines.push(`Preset: ${presets.map(esc).join(', ')}`);
+  if (presets.length === 1) lines.push(`Preset: ${esc(presets[0]!)}`);
+  else for (const p of presets) lines.push(`${esc(p)}: ${inr(done.filter((x) => x.t.preset === p).reduce((s, x) => s + x.m.net, 0))}`);
   return lines.join('\n');
 }
 

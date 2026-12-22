@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { futureBySymbol, instrumentKey } from '../lib/broker/upstox-instruments.ts';
 import { CLOSE_MIN, OPEN_MIN, QUIET_FROM_MIN, isNseTradingDay, previousTradingDay } from './calendar.ts';
+import { livePresets } from '../lib/tv/ar-presets.ts';
 import { type Contract, istDay, istMinute, marketOf, sessionOpen } from './core.ts';
 import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
 import { type LiveService, startLive } from './broker/service.ts';
@@ -228,9 +229,11 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   });
   feed.start();
   const started = store ? await store.readControl().catch(() => null) : null;
+  const names = started ? livePresets(started, 'futures').map((l) => l.name.replace(/&/g, '&amp;').replace(/</g, '&lt;')) : [];
+  const startedWith = names.length ? `preset${names.length === 1 ? '' : 's'} ${names.join(', ')}` : started?.lives ? 'no preset live, so no trades' : 'the chart’s';
   void notifier?.say(
     `🤖 <b>AR auto trader started</b> · ${all.length} futures${stocks ? ` · ${stocks.keys.length} stocks recording` : ''} · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}` +
-      ` · settings: ${started?.live ? `preset ${started.live.name.replace(/&/g, '&amp;').replace(/</g, '&lt;')}` : 'the chart’s'}`,
+      ` · settings: ${startedWith}`,
   );
 
   const until = args.until ? Number(args.until.slice(0, 2)) * 60 + Number(args.until.slice(3, 5)) : CLOSE_MIN + 1;
@@ -400,7 +403,7 @@ async function replay(day: string, account: string, store: ArStore | null, local
     }
   }
   await trader.finish(endMs, 'stopped', `replay of ${day} finished`);
-  const trades = trader.book.list();
+  const trades = trader.trades();
   log(`done in ${((Date.now() - real0) / 1000).toFixed(1)} s: ${trades.length} trade(s) booked, ${trader.declined.length} declined`);
   for (const t of trades) {
     log(`  ${t.dir} ${t.key} ${t.status} entry ${t.entry?.toFixed(2) ?? '—'} stop ${t.stop.toFixed(2)} target ${t.target.toFixed(2)} exit ${t.exit?.toFixed(2) ?? '—'} ${t.outcome ?? ''} ₹${t.pnl?.toFixed(0) ?? '—'}`);

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { type LiveSettings, liveId, livePresets, presetId, presetKeySuffix } from '../lib/tv/ar-presets.ts';
 import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
 import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { autoStep } from '../lib/tv/footprint.ts';
@@ -9,11 +10,12 @@ import type { Bar } from '../lib/tv/types';
 import {
   Book,
   type BookChange,
+  type BookedTrade,
   CANDLE_SECS,
   type Contract,
   type Run,
   type SessionData,
-  buildRun,
+  prepareRun,
   crosses,
   hhmmss,
   istDay,
@@ -38,6 +40,10 @@ import { type ArStore, type Control, controlCfg, DEFAULT_CONTROL, type Heartbeat
  *                      the only time a new trade can be confirmed (`runArStrategy`'s `formingLast`).
  *
  * Settings and the on/off switch are re-read from Mongo every 10 s; the heartbeat goes out every few seconds.
+ *
+ * Several presets can be live at once: each has a slot (its settings and its own book), and every run prepares the
+ * candles and footprints once and then decides per slot. A preset switched off takes no new trade, but its slot runs,
+ * under the settings it had, until its open trade has exited.
  */
 
 export interface TraderDeps {
@@ -78,16 +84,28 @@ export interface Declined {
   reason: string;
 }
 
+/** One set of settings the trader runs, with its own paper book. */
+export interface Slot {
+  /** `presetId`; '' = the chart's own settings (no preset live). */
+  id: string;
+  preset: string | null;
+  cfg: ArStrategyCfg;
+  book: Book;
+  /** Off = no new trades; an open trade is still managed. */
+  on: boolean;
+  /** When its settings last changed during the session (unix s): setups confirmed before then are not booked. */
+  settingsFromS: number;
+}
+
+const busy = (s: Slot) => s.book.list().some((t) => t.status === 'open' || t.status === 'working');
+
 export class Trader {
   readonly deps: TraderDeps;
   data!: SessionData;
-  book!: Book;
+  slots: Slot[] = [];
   control: Control = { _id: 'nifty', updatedAt: 0, ...DEFAULT_CONTROL };
-  cfg: ArStrategyCfg = resolveCfg(null);
   startedAtMs = 0;
   bookFromS = 0;
-  /** When the settings last changed during the session (unix s): setups confirmed before then are not booked. */
-  settingsFromS = 0;
   status: Heartbeat['status'] = 'starting';
   detail = '';
   feedStatus = '—';
@@ -115,6 +133,20 @@ export class Trader {
     this.deps = deps;
   }
 
+  /** The first live preset's settings and book: what a single-preset reader sees. */
+  get cfg(): ArStrategyCfg {
+    return this.slots[0]?.cfg ?? resolveCfg(null);
+  }
+  get book(): Book {
+    return this.slots[0]?.book ?? (this.emptyBook ??= new Book());
+  }
+  private emptyBook?: Book;
+
+  /** Every slot's trades, oldest first. */
+  trades(): BookedTrade[] {
+    return this.slots.flatMap((s) => s.book.list()).sort((a, b) => a.confirmTime - b.confirmTime);
+  }
+
   private wall(): number {
     return (this.deps.wallNow ?? Date.now)();
   }
@@ -137,7 +169,6 @@ export class Trader {
     const open = sessionOpen(a.day);
     const st = this.deps.store;
     if (st) this.control = await st.readControl();
-    this.applyControl();
     const before = (b: Bar) => b.time < open;
     const bars5 = a.history.bars5.filter(before);
     this.data = {
@@ -155,7 +186,7 @@ export class Trader {
     };
     for (const m of [...a.history.bars1.filter((b) => b.time >= open && istDay(b.time) === a.day), ...(a.resume?.minutes ?? [])]) this.minuteMap.set(m.time, m);
     this.lastLtt = this.data.ticks.at(-1)?.t ?? 0;
-    this.book = new Book(st ? await st.tradesOf(this.deps.account, { day: a.day, market: this.market }) : []);
+    this.applyControl(st ? await st.tradesOf(this.deps.account, { day: a.day, market: this.market }) : []);
     this.startedAtMs = a.nowMs;
     this.bookFromS = Math.floor(a.nowMs / 1000);
     this.status = 'waiting';
@@ -163,7 +194,8 @@ export class Trader {
     this.deps.log(
       `${a.contract.symbol} (${a.contract.key}, lot ${a.contract.lotSize}, expires ${a.contract.expiry}) · ${a.day} · ` +
         `${bars5.length} 5m / ${this.data.bars1.length} 1m candles of history · footprint row ${this.data.step} · ` +
-        `auto ${this.enabled() ? 'ON' : 'OFF'} · ${this.book.trades.size} trade(s) already booked today · ` +
+        `auto ${this.enabled() ? 'ON' : 'OFF'} · ${this.slots.filter((s) => s.on).map((s) => s.preset ?? 'the chart’s settings').join(', ') || 'no preset live'} · ` +
+        `${this.trades().length} trade(s) already booked today · ` +
         `${this.data.gamma?.length ?? 0} gamma snapshot(s)`,
     );
     await this.save(true);
@@ -183,19 +215,54 @@ export class Trader {
     return this.deps.store ? this.control.enabled : (this.deps.enabledWithoutStore ?? true);
   }
 
-  private applyControl() {
-    const next = resolveCfg(controlCfg(this.control), !!this.control.live);
-    if (this.deps.mode === 'replay' && this.deps.footprint) next.footprint = this.deps.footprint;
-    if (JSON.stringify(next) !== JSON.stringify(this.cfg)) {
-      if (this.data) {
-        this.settingsFromS = Math.floor(this.wall() / 1000);
-        this.deps.log('settings changed: the next run uses them; setups confirmed before now are not booked');
+  /** What should run now: every live futures preset, or the chart's settings when none was ever made live. */
+  private wanted(): { id: string; preset: string | null; live: LiveSettings | null }[] {
+    if (!this.control.lives && !this.control.live) return [{ id: '', preset: null, live: null }];
+    return livePresets(this.control, 'futures').map((live) => ({ id: liveId(live), preset: live.name, live }));
+  }
+
+  private resolve(live: LiveSettings | null): ArStrategyCfg {
+    const cfg = resolveCfg(controlCfg({ ...this.control, live }), !!live);
+    if (this.deps.mode === 'replay' && this.deps.footprint) cfg.footprint = this.deps.footprint;
+    return cfg;
+  }
+
+  /** Bring the slots in line with the control. `booked`: today's trades, when the session starts (or resumes). */
+  private applyControl(booked?: BookedTrade[]) {
+    const nowS = Math.floor(this.wall() / 1000);
+    const own = (id: string) => (booked ?? []).filter((t) => (t.preset ? presetId(t.preset) : '') === id);
+    const wanted = this.wanted();
+    for (const w of wanted) {
+      const cfg = this.resolve(w.live);
+      const slot = this.slots.find((s) => s.id === w.id);
+      if (!slot) {
+        this.slots.push({ ...w, cfg, book: new Book(own(w.id)), on: true, settingsFromS: booked ? 0 : nowS });
+        if (!booked) this.deps.log(`${w.preset ?? 'the chart’s settings'}: live from the next confirmed setup`);
+      } else {
+        const changed = JSON.stringify(cfg) !== JSON.stringify(slot.cfg);
+        if (!changed && slot.on) continue;
+        slot.settingsFromS = nowS;
+        slot.cfg = cfg;
+        this.deps.log(`${w.preset ?? 'the chart’s settings'}: ${slot.on ? 'settings changed' : 'live again'}; setups confirmed before now are not booked`);
+        slot.on = true;
       }
-      this.cfg = next;
       this.dirty = true;
     }
+    // a preset switched off before a restart still has its open trade to manage, with the settings it was taken with
+    for (const t of booked ?? []) {
+      const id = t.preset ? presetId(t.preset) : '';
+      if ((t.status !== 'open' && t.status !== 'working') || this.slots.some((s) => s.id === id)) continue;
+      this.slots.push({ id, preset: t.preset ?? null, cfg: t.settings, book: new Book(own(id)), on: false, settingsFromS: 0 });
+    }
+    for (const s of this.slots) {
+      if (!s.on || wanted.some((w) => w.id === s.id)) continue;
+      s.on = false;
+      this.deps.log(`${s.preset ?? 'the chart’s settings'}: switched off, no new trades${busy(s) ? '; its open trade is managed to the exit' : ''}`);
+    }
+    // the live ones first, in their order: `cfg` and `book` read the first
+    this.slots.sort((a, b) => rank(wanted, a) - rank(wanted, b));
     const noGamma = 'gamma levels and targets are on, but this run records no gamma snapshots: gamma does nothing';
-    if (this.cfg.gamma !== 'off' && !this.deps.gammaSnapshot && this.deps.mode !== 'replay') this.notes.add(noGamma);
+    if (this.slots.some((s) => s.cfg.gamma !== 'off') && !this.deps.gammaSnapshot && this.deps.mode !== 'replay') this.notes.add(noGamma);
     else this.notes.delete(noGamma);
   }
 
@@ -232,7 +299,7 @@ export class Trader {
     };
     this.data.ticks.push(tick);
     this.dirty = true;
-    if (crosses(this.book, l.ltp, this.day)) this.urgent = true;
+    if (this.slots.some((s) => crosses(s.book, l.ltp, this.day))) this.urgent = true;
   }
 
   setFeed(status: string, connects: number) {
@@ -354,18 +421,34 @@ export class Trader {
         if (gaps.length && this.deps.backfillMinutes) this.backfillAt = nowMs + 25_000;
       }
     }
-    const run = buildRun(this.data, this.cfg, nowS, this.deps.tickSource === 'synthetic');
-    const { changes, declined } = this.book.apply(run, {
+    const { run: decide, ...inputs } = prepareRun(this.data, nowS, { syntheticTicks: this.deps.tickSource === 'synthetic' });
+    this.lastRun = null;
+    for (const slot of this.slots) {
+      if (!slot.on && !busy(slot)) continue;
+      const run: Run = { ...inputs, result: decide(slot.cfg) };
+      this.lastRun ??= run;
+      await this.bookSlot(slot, run, nowMs);
+    }
+    this.lastEvalMs = nowMs;
+    this.dirty = false;
+    this.urgent = false;
+    return this.lastRun;
+  }
+
+  /** One slot's decisions into its book, each change logged, announced and saved. */
+  private async bookSlot(slot: Slot, run: Run, nowMs: number): Promise<void> {
+    const { changes, declined } = slot.book.apply(run, {
       nowMs,
       account: this.deps.account,
       day: this.day,
       contract: this.data.contract,
-      cfg: this.cfg,
-      preset: this.control.live?.name ?? null,
+      cfg: slot.cfg,
+      preset: slot.preset,
+      keySuffix: presetKeySuffix(slot.id),
       lots: Math.max(1, Math.round(this.control.lots || 1)),
-      enabled: this.enabled(),
+      enabled: this.enabled() && slot.on,
       bookFromS: this.bookFromS,
-      settingsFromS: this.settingsFromS,
+      settingsFromS: slot.settingsFromS,
     });
     for (const d of declined) {
       this.declined.push(d);
@@ -388,11 +471,6 @@ export class Trader {
         }
       }
     }
-    this.lastRun = run;
-    this.lastEvalMs = nowMs;
-    this.dirty = false;
-    this.urgent = false;
-    return run;
   }
 
   async heartbeat(nowMs: number, status?: Heartbeat['status'], detail?: string): Promise<void> {
@@ -400,7 +478,8 @@ export class Trader {
     if (detail != null) this.detail = detail;
     const run = this.lastRun;
     const read = run?.result.reads.at(-1);
-    const trades = this.book ? this.book.list().filter((t) => t.day === this.data?.day) : [];
+    const count = (list: BookedTrade[], status: BookedTrade['status']) => list.filter((t) => t.day === this.data?.day && t.status === status).length;
+    const trades = this.trades();
     const hb: Heartbeat = {
       _id: `${this.deps.account}:${this.market}`,
       mode: this.deps.mode,
@@ -419,8 +498,9 @@ export class Trader {
       checklist: read?.checks ?? null,
       checklistFor: run ? (run.bars.at(-1)?.time ?? null) : null,
       enabled: this.enabled(),
-      openTrades: trades.filter((t) => t.status === 'open').length,
-      working: trades.filter((t) => t.status === 'working').length,
+      openTrades: count(trades, 'open'),
+      working: count(trades, 'working'),
+      presets: this.slots.flatMap((s) => (s.preset && (s.on || busy(s)) ? [{ name: s.preset, on: s.on, openTrades: count(s.book.list(), 'open'), working: count(s.book.list(), 'working') }] : [])),
       cfg: this.cfg,
       step: this.data?.step ?? null,
       tickCandles: run?.tickCandles ?? 0,
@@ -460,7 +540,7 @@ export class Trader {
       try {
         mkdirSync(this.deps.localDir, { recursive: true });
         const file = path.join(this.deps.localDir, `${this.deps.account}-${this.market}-${this.day}.json.gz`);
-        const body = { meta, cfg: this.cfg, data: this.data, trades: this.book.list(), declined: this.declined };
+        const body = { meta, cfg: this.cfg, data: this.data, trades: this.trades(), declined: this.declined };
         writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(body))));
       } catch (e) {
         this.deps.log(`local save failed: ${String(e)}`);
@@ -475,6 +555,11 @@ export class Trader {
     await this.heartbeat(nowMs, status, detail);
   }
 }
+
+const rank = (wanted: { id: string }[], s: Slot) => {
+  const i = wanted.findIndex((w) => w.id === s.id);
+  return i < 0 ? wanted.length : i;
+};
 
 /** Snapshots from both lists, one per read time, oldest first. */
 export function mergeSnaps(a: GammaSnap[], b: GammaSnap[]): GammaSnap[] {
