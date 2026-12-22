@@ -1,0 +1,51 @@
+# AR trades on the phone: plan
+
+Written 2026-12-22. Replaces the paid iPhone-app route in `ios-app-plan.md`: there is no Apple Developer account, and
+the app is for one person. It is a **web app on the iPhone's Home Screen** (iOS 16.4 or later), at `/m` on the website.
+Web apps on the Home Screen can receive push alerts without a developer account
+([WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)).
+
+| Part | State |
+| --- | --- |
+| Trades screen (`public/m/index.html`, `/api/phone/home`) | live 2026-12-22 |
+| Google sign-in | the website's own |
+| Push alerts | built 2026-12-22 |
+| Charts, Strategy, one-trade screen | not built |
+| Auto on/off from the phone | not built |
+| Zerodha login | not built, last |
+
+## Rules
+
+- One light static page, no framework. The service worker keeps it on the phone, so opening it waits for nothing.
+- Nothing runs when the app is closed. It refreshes only while it is on screen: 5 s with a trade open, 30 s otherwise,
+  never after the session.
+- Few options. Strategy settings, presets, replays, footprint and gamma stay on the website.
+- `/m` holds no data. Every number needs the sign-in.
+
+## Alerts
+
+The trader sends them itself, beside Telegram (`ar-trader/push.ts`, texts in `push-text.ts`), to the phone's push
+service. Telegram is unchanged.
+
+| Alert | Telegram | Phone |
+| --- | --- | --- |
+| Auto started | yes | switch, on |
+| Trade closed, net of charges | yes | switch, on |
+| Day result | yes | switch, on |
+| Trade opened, stop moved to breakeven | verbose only | switch, off |
+| Real-order messages | when real orders are on | always |
+| Auto could not start, or stopped with an error | no | always |
+| Auto did not start, or went silent | no | always |
+
+- The last one cannot come from the trader. `.github/workflows/watch-trader.yml` calls `/api/phone/watch` about every
+  ten minutes in the session; it reads the heartbeats and sends at most one alert of each kind a day. GitHub may run it
+  late or skip a run, and turns schedules off after 60 days without activity in the repository. If the
+  database is down the call fails, and the workflow run fails with it.
+- The push keys are made on first use and kept in Mongo (`ar_push`, `_id: 'vapid'`); phones are in `ar_push_devices`.
+  Replacing the keys means turning alerts on again on each phone. A phone the push service calls gone is removed.
+- Live account only. The deploy's smoke run after the close does not announce a start, and a day's result is sent once.
+- A web app cannot show a live card on the lock screen; the "trade opened" switch is what there is instead.
+
+## Zerodha
+
+As in `ios-app-plan.md`: a login every trading day, and logging in does not turn on real orders.

@@ -1,5 +1,6 @@
 import type { BookedTrade } from '../../ar-trader/core.ts';
 import { CLOSE_MIN, OPEN_MIN, isNseTradingDay } from '../../ar-trader/calendar.ts';
+import { ENDED } from '../../ar-trader/push-text.ts';
 import type { Heartbeat } from '../../ar-trader/store.ts';
 import { AR_AUTO_STALE_MS } from '../tv/ar-auto.ts';
 import { STEPS } from '../tv/ar-strategy.ts';
@@ -64,7 +65,7 @@ const START_MIN = 9 * 60 + 5;
 const RECENT_DAYS = 5;
 
 export const istDayOf = (ms: number) => new Date(ms + IST_S * 1000).toISOString().slice(0, 10);
-const istMinuteOf = (ms: number) => Math.floor(((ms / 1000 + IST_S) % 86_400) / 60);
+export const istMinuteOf = (ms: number) => Math.floor(((ms / 1000 + IST_S) % 86_400) / 60);
 
 /** The first day to load: the month so far, and always the last two weeks (early in a month, for the recent days). */
 export function homeSince(nowMs: number): string {
@@ -72,14 +73,6 @@ export function homeSince(nowMs: number): string {
   const recent = istDayOf(nowMs - 14 * 86_400_000);
   return month < recent ? month : recent;
 }
-
-const ENDED: Record<string, string> = {
-  target: 'target hit',
-  stop: 'stopped out',
-  trail: 'trailing stop',
-  breakeven: 'closed at breakeven',
-  time: 'closed at end of day',
-};
 
 const side = (t: HomeTrade) => (t.dir === 'long' ? 'Long' : 'Short');
 const clamp = (v: number) => Math.min(1, Math.max(0, v));

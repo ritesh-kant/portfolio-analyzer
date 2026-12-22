@@ -61,6 +61,19 @@ h1, p { margin: 0; }
 .steps i { width: 14px; height: 4px; border-radius: 2px; background: #34423e; }
 .steps i.done { background: var(--up); }
 svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
+.link { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 54px; margin-top: 20px; text-align: left; }
+.card.link { margin: 0 0 12px; }
+.main { width: 100%; min-height: 54px; margin-top: 24px; border-radius: 27px; background: var(--text); color: #101614; font-weight: 600; }
+.main:disabled, .link:disabled { opacity: .6; }
+.quiet { min-height: 44px; margin-top: 8px; color: var(--muted); }
+.title { margin: 6px 0 8px; font-size: 32px; line-height: 38px; letter-spacing: -.6px; }
+.switch { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 66px; border-bottom: 1px solid var(--line); }
+.switch input { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 51px; height: 31px; margin: 0; border-radius: 16px; background: #34423e; transition: background .15s; }
+.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; transition: transform .15s; }
+.switch input:checked { background: #23956d; }
+.switch input:checked::after { transform: translateX(20px); }
+.switch input:focus-visible { outline: 2px solid var(--up); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .switch input, .switch input::after { transition: none; } }
 .hint { margin-top: 28px; font-size: 14px; line-height: 19px; color: var(--muted); }
 #login { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; max-width: 480px; margin: 0 auto; padding: 0 20px calc(env(safe-area-inset-bottom) + 40px); background: var(--ground); }
 #login h1 { font-size: 40px; line-height: 46px; font-weight: 700; letter-spacing: -.8px; }
@@ -72,7 +85,7 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 </head>
 <body>
 <main id="app" hidden>
-  <div class="top">
+  <div class="top" id="top">
     <div class="tabs"><button type="button" id="t-day" aria-pressed="true">Today</button><button type="button" id="t-month" aria-pressed="false">Month</button></div>
     <div class="auto" id="auto" role="status"></div>
   </div>
@@ -173,8 +186,91 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     return out;
   };
 
+  // ---- alerts: the switches live on the server, with this phone's address (/api/phone/push)
+  const SWITCHES = [
+    ['closed', 'Trade closed', 'Won or lost, after charges'],
+    ['opened', 'Trade opened', 'And when its stop moves to breakeven'],
+    ['started', 'Auto started', 'Each trading morning'],
+    ['day', 'Day result', 'After the market closes'],
+  ];
+  const ON = 'ar-alerts-v1', SEEN = 'ar-alerts-seen';
+  const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let prefs = null, note = '', working = false, vapid = '';
+  try { prefs = JSON.parse(localStorage.getItem(ON)); } catch { prefs = null; }
+
+  const api = async (method, body) => {
+    const r = await fetch('/api/phone/push', { method, cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sign in again first.' : 'The server did not answer. Try again.');
+    return r.json();
+  };
+  const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const keep = (p) => { prefs = p; if (p) localStorage.setItem(ON, JSON.stringify(p)); else localStorage.removeItem(ON); };
+  // the phone's own steps can wait forever, and then the screen would too
+  const within = (p, ms, why) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(why)), ms))]);
+  const worker = () => within(navigator.serviceWorker.ready, 8000, 'The app is still being saved to this phone. Try again in a moment.');
+  // this phone's address for alerts, made again when it is missing or belongs to other keys
+  const subscribe = async () => {
+    const reg = await worker();
+    const key = bytes(vapid || (vapid = (await api('GET')).key));
+    let sub = await reg.pushManager.getSubscription();
+    const had = sub && sub.options.applicationServerKey;
+    if (sub && had && String(new Uint8Array(had)) !== String(key)) { await sub.unsubscribe(); sub = null; }
+    return sub || within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), 40_000, 'The phone did not answer. Try again.');
+  };
+  // one thing at a time, and what went wrong is said on the screen
+  const act = (fn) => async () => {
+    if (working) return;
+    working = true; note = ''; draw();
+    try { await fn(); } catch (e) { note = e instanceof TypeError ? 'No connection. Try again.' : e.message || 'That did not work. Try again.'; }
+    working = false; draw();
+  };
+  const turnOn = act(async () => {
+    // asked first: the iPhone only shows its question straight after a tap
+    if ((await Notification.requestPermission()) !== 'granted') return;
+    keep((await api('POST', { subscription: await subscribe(), test: true })).prefs);
+    note = 'Alerts are on. A test alert is on its way.';
+  });
+  const turnOff = act(async () => {
+    const sub = await (await worker()).pushManager.getSubscription();
+    if (sub) { await api('DELETE', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    keep(null);
+    note = 'Alerts are off on this phone.';
+  });
+  const flip = (k) => act(async () => { keep((await api('POST', { subscription: await subscribe(), prefs: { ...prefs, [k]: !prefs[k] } })).prefs); })();
+  const test = act(async () => {
+    const { sent } = await api('POST', { subscription: await subscribe(), test: true });
+    note = sent ? 'Sent. It should arrive in a few seconds.' : 'The test could not be sent. Turn alerts off and on again.';
+  });
+  // the iPhone can drop the address by itself: put it back when the app opens
+  const renewAlerts = async () => {
+    if (!prefs || !canPush) return;
+    if (Notification.permission !== 'granted') { keep(null); return draw(); }
+    try { keep((await api('POST', { subscription: await subscribe() })).prefs); } catch { /* next time */ }
+  };
+
+  const button = (sel, text, fn) => { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; };
+  const show = (v) => { view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); };
+  const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
+
+  const drawAlerts = () => {
+    const out = [button('button.quiet', '‹ Trades', () => show('day')), el('h1.title', 'Alerts')];
+    const say = (t) => { const n = el('p.hint', t); n.setAttribute('role', 'status'); return n; };
+    if (navigator.standalone === false) return [...out, el('p.sub', 'Alerts work once this is on your Home Screen. Tap Share, then Add to Home Screen, and open it from there.')];
+    if (!canPush) return [...out, el('p.sub', 'This phone cannot receive alerts from a web app. It needs iOS 16.4 or later.')];
+    if (Notification.permission === 'denied') return [...out, el('p.sub', 'Alerts are blocked. Allow them in the iPhone’s Settings, under Notifications, AR trades.')];
+    if (!prefs) return [...out, el('p.sub', 'Hear when a trade closes, when auto starts, and how the day went.'), button('button.main', working ? 'Turning on…' : 'Turn on alerts', turnOn), ...(note ? [say(note)] : [])];
+    for (const [k, name, text] of SWITCHES) {
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: prefs[k], disabled: working, onchange: () => flip(k) });
+      box.setAttribute('role', 'switch');
+      out.push(el('label.switch', el('span', el('div.name', name), el('div.small', text)), box));
+    }
+    out.push(say(note || 'You are always told if auto does not start or stops with an error.'), button('button.main', 'Send a test alert', test), button('button.quiet', 'Turn off alerts', turnOff));
+    return out;
+  };
+
   const draw = () => {
     if (!data) return;
+    $('top').hidden = view === 'alerts';
     $('login').hidden = true;
     $('app').hidden = false;
     $('t-day').textContent = dayName(data.day);
@@ -185,7 +281,12 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
     const fresh = !data.refreshMs ? data.day === istDay(Date.now()) : Date.now() - data.at < 90_000;
     $('auto').textContent = fresh ? data.auto.text : 'Checking';
     $('auto').className = 'auto ' + (fresh ? data.auto.tone : 'off');
-    $('view').replaceChildren(...(view === 'day' ? drawDay() : drawMonth()));
+    if (view === 'alerts') return $('view').replaceChildren(...drawAlerts());
+    const out = view === 'day' ? drawDay() : drawMonth();
+    // offered once under the headline, then only as a line at the end
+    if (view === 'day' && !prefs && !localStorage.getItem(SEEN) && navigator.standalone !== false && canPush) out.splice(1, 0, alertsLink('button.card.link', 'Get trade alerts', 'Set up'));
+    out.push(alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off'));
+    $('view').replaceChildren(...out);
   };
 
   // ---- loading: only while the screen is visible, as often as the answer asks (never, once the session is over)
@@ -210,10 +311,10 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
       failed = '';
       next = data.refreshMs;
       try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* storage full or off: it still works */ }
-      draw();
+      if (view !== 'alerts') draw();
     } catch (e) {
       failed = navigator.onLine === false ? 'You are offline.' : e.message === 'server' ? 'The trades could not be read.' : 'No answer from the server.';
-      if (data) draw();
+      if (data) { if (view !== 'alerts') draw(); }
       else { $('app').hidden = false; $('view').replaceChildren(el('div.hero', el('h1.big.words', 'No connection'), el('p.sub', failed + ' Trying again.'))); }
     } finally {
       clearTimeout(cut);
@@ -250,7 +351,7 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
   try { data = JSON.parse(localStorage.getItem(KEY)); } catch { data = null; }
   if (data) draw();
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
-  load();
+  load().then(() => data && renewAlerts());
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m' }).catch(() => {});
 })();
 </script>

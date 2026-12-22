@@ -13,6 +13,8 @@ import { type LiveService, startLive } from './broker/service.ts';
 import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
 import { LIVE_SYMBOLS } from './symbols.ts';
+import { type PushNotifier, PushStore, pushNotifier } from './push.ts';
+import { dayAlert, startedAlert } from './push-text.ts';
 import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
 import { s3FromEnv, sweepFromEnv } from './archive.ts';
 import { stockRecorderFromEnv } from './stock-recorder.ts';
@@ -95,8 +97,13 @@ async function main(): Promise<number> {
       return 2;
     }
   }
+  // alerts on the phone app, for the real paper account only (as Telegram); needs Mongo, where the phones are kept
+  const push = store && !replayDay && account === 'live' ? pushNotifier(await PushStore.open(), log) : null;
   try {
-    return replayDay ? await replay(replayDay, account, store, localDir) : await live(account, store, localDir);
+    return replayDay ? await replay(replayDay, account, store, localDir) : await live(account, store, localDir, push);
+  } catch (e) {
+    await push?.problem('Auto stopped', e instanceof Error ? e.message : String(e), istDay(Date.now() / 1000));
+    throw e;
   } finally {
     await closeMongo();
   }
@@ -109,7 +116,7 @@ async function resolveContract(symbol = args.symbol!): Promise<Contract | null> 
 
 // ── live ───────────────────────────────────────────────────────────────────
 
-async function live(account: string, store: ArStore | null, localDir: string | null): Promise<number> {
+async function live(account: string, store: ArStore | null, localDir: string | null, push: PushNotifier | null): Promise<number> {
   const nowMs = Date.now();
   const day = istDay(nowMs / 1000);
   // the process's own heartbeat ('<account>'), before any future has started (holiday, no token, setup failed)
@@ -122,6 +129,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
         checklistFor: null, enabled: false, openTrades: 0, working: 0, cfg: null, step: null, tickCandles: 0, notes: [],
       })
       .catch(() => undefined);
+    if (status === 'error') await push?.problem('Auto could not start', detail, day);
   };
   if (!isNseTradingDay(day) && !args['any-day']) {
     log(`${day} is not an NSE trading day: exiting`);
@@ -175,7 +183,10 @@ async function live(account: string, store: ArStore | null, localDir: string | n
       // the chart's Gamma Levels code (every expiry within 45 days, its default), as `pnpm bt:gex:nifty` records
       gammaSnapshot: async () => snapFromResponse(await nseLevels(symbol, GAMMA_DAYS, 'dealer_long_calls', token), GAMMA_DAYS, symbol),
       gammaEveryMs: 15 * 60_000,
-      notify: notifier ?? undefined,
+      notify: (c) => {
+        void notifier?.(c);
+        void push?.(c);
+      },
     });
     const recentGamma = store ? await store.gammaSince(symbol, Math.floor(nowMs / 1000) - 4 * 86_400).catch(() => []) : [];
     // yesterday's ticks (the last session recorded in the past week), for the value area from ticks
@@ -204,7 +215,10 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   let broker: LiveService | null = null;
   if (account === 'live' && store) {
     try {
-      broker = await startLive({ day, traders: all, log, say: tg ? (text) => void notifier?.say(`💰 <b>LIVE</b> ${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}`) : null });
+      broker = await startLive({ day, traders: all, log, say: (text) => {
+        void notifier?.say(`💰 <b>LIVE</b> ${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}`);
+        void push?.send({ kind: 'always', title: 'Real orders', body: text.slice(0, 300), ttl: 3600 });
+      } });
     } catch (e) {
       log(`live orders could not start (paper goes on): ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -235,6 +249,8 @@ async function live(account: string, store: ArStore | null, localDir: string | n
     `🤖 <b>AR auto trader started</b> · ${all.length} futures${stocks ? ` · ${stocks.keys.length} stocks recording` : ''} · paper, ${all[0]!.enabled() ? 'auto ON' : 'auto OFF'}` +
       ` · settings: ${startedWith}`,
   );
+  // not the deploy's smoke run after the close
+  if (istMinute(Date.now() / 1000) < CLOSE_MIN) void push?.send(startedAlert(all.length, all[0]!.enabled()));
 
   const until = args.until ? Number(args.until.slice(0, 2)) * 60 + Number(args.until.slice(3, 5)) : CLOSE_MIN + 1;
   let stop: { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string } | null = null;
@@ -271,7 +287,16 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   await stocks?.finish();
   // copy the sessions to S3 and trim old ones in Mongo (archive.ts); not after a signal: ECS kills the task 30 s later
   if (store && s.status === 'stopped' && s.detail === 'session over') await sweepFromEnv(store.sessions, day, log);
+  if (s.status === 'error') await push?.problem('Auto stopped', s.detail, day);
   // the session's result, once (not on a holiday, a token failure or a stop by a signal mid-session)
+  if (push && store && s.status === 'stopped' && s.detail === 'session over') {
+    try {
+      // a second run on the same day (a deploy's smoke run) does not repeat it
+      if (await (await PushStore.open()).once(`day:${day}`)) await push.send(dayAlert(await store.tradesOf(account, { day })));
+    } catch (e) {
+      log(`push: day result failed: ${(e as Error).name}`);
+    }
+  }
   if (notifier && store && s.status === 'stopped' && s.detail === 'session over') {
     try {
       await notifier.say(daySummary(await store.tradesOf(account, { day }), day, account));

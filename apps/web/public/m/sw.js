@@ -25,3 +25,19 @@ self.addEventListener('fetch', (e) => {
   e.waitUntil(fresh.catch(() => undefined));
   e.respondWith(caches.match(PAGE).then((hit) => hit ?? fresh));
 });
+
+// ---- alerts (ar-trader/push.ts). Every push must show something, or the iPhone takes the permission away.
+self.addEventListener('push', (e) => {
+  let a = {};
+  try { a = e.data.json(); } catch { /* shown as the line below */ }
+  e.waitUntil(self.registration.showNotification(a.title || 'AR trades', { body: a.body || 'Open the app for the latest.', icon: '/m/icon-180.png' }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+      const c = cs.find((x) => new URL(x.url).pathname === PAGE);
+      return c ? c.focus() : self.clients.openWindow(PAGE);
+    }),
+  );
+});

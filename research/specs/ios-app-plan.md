@@ -1,6 +1,6 @@
 # AR trades: iPhone app plan
 
-Written 2026-12-22. Status: **plan only, nothing built.**
+Written 2026-12-22. **Replaced the same day by `phone-app-plan.md`** (a Home Screen web app: no Apple Developer account). Nothing here was built.
 Mockup (sample data): https://claude.ai/artifact/AXKJSwZab5uMnUzHpfJ9a8
 
 ## The idea in one line
