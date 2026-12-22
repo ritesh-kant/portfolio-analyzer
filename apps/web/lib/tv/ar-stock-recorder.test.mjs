@@ -112,6 +112,11 @@ test('a new task continues the day from S3 and does not repeat the last trade', 
   assert.equal(s3.puts.at(-1).meta.ticks, '3');
 });
 
+/** Waits for the recorder's background work, however slow the disk is (5 s at most): it skips a step while busy. */
+const idle = async (rec) => {
+  for (let i = 0; i < 500 && rec.busy; i++) await new Promise((r) => setTimeout(r, 10));
+};
+
 test('the periodic upload runs in the background while ticks keep arriving', async () => {
   const s3 = fakeS3();
   const dir = tmp();
@@ -119,12 +124,12 @@ test('the periodic upload runs in the background while ticks keep arriving', asy
   await rec.start(T0);
   rec.onMarket(KEY, msg(T0, 1500, 10, 1000), T0);
   rec.step(T0 + 1500); // a flush
-  await new Promise((r) => setTimeout(r, 20));
+  await idle(rec);
   assert.equal(lines(path.join(dir, tickFileName(KEY))).length, 1);
   rec.onMarket(KEY, msg(T0 + 2000, 1501, 1, 1001), T0 + 2000);
   rec.step(T0 + 10_000); // due: flush + upload, not awaited
   rec.onMarket(KEY, msg(T0 + 10_001, 1502, 1, 1002), T0 + 10_001); // arrives while it runs
-  await new Promise((r) => setTimeout(r, 50));
+  await idle(rec);
   assert.equal(s3.puts.length, 1, 'uploaded mid-day although a tick was pending');
   assert.equal(s3.puts[0].meta.ticks, '2', 'counts only the lines that were on disk');
   await rec.finish();
