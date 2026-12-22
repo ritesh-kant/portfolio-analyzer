@@ -146,7 +146,7 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 /* controls */
-.ar-review :is(select, input[type='datetime-local']),
+.ar-review :is(select, input[type='datetime-local'], input[type='number'], input[type='time']),
 .ar-control {
   min-height: 40px;
   border: 1px solid var(--ar-border-strong);
@@ -263,6 +263,69 @@ body:has(.ar-review) > div > header :focus-visible {
   align-items: center;
   gap: 4px 12px;
   margin-left: auto;
+}
+
+/* the kill switch (components/ar-live-panel.tsx) */
+.ar-review .ar-kill {
+  border-color: #b4232f;
+  background: #b4232f;
+  color: #fff;
+  font-weight: 700;
+}
+
+/* the guardrail editor (components/ar-live-limits.tsx) */
+.ar-limits {
+  display: grid;
+  gap: 20px;
+  margin-top: 16px;
+  border-top: 1px solid var(--ar-border);
+  padding-top: 16px;
+}
+
+.ar-limits legend {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.ar-limit-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 20px 24px;
+}
+
+.ar-limit + .ar-limit {
+  margin-top: 14px;
+}
+
+.ar-limit label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.ar-limit input {
+  width: 100%;
+}
+
+.ar-limit input[aria-invalid] {
+  border-color: var(--ar-down);
+}
+
+.ar-limits fieldset > p {
+  margin-top: 8px;
+}
+
+.ar-limit p {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ar-tick {
+  cursor: pointer;
+}
+
+.ar-review .ar-limit-error {
+  color: var(--ar-down);
 }
 
 /* badges and chips */

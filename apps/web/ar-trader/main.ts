@@ -9,8 +9,10 @@ import { CLOSE_MIN, OPEN_MIN, QUIET_FROM_MIN, isNseTradingDay, previousTradingDa
 import { livePresets } from '../lib/tv/ar-presets.ts';
 import { type Contract, istDay, istMinute, marketOf, sessionOpen } from './core.ts';
 import { marketDataToken, loadEnv, REPO_ROOT } from './env.ts';
+import { type LiveService, startLive } from './broker/service.ts';
 import { UpstoxFeed } from './feed.ts';
 import { type History, candles, loadHistory, upstoxPublic } from './history.ts';
+import { LIVE_SYMBOLS } from './symbols.ts';
 import { recordedFeed, synthesizeFeed, ticksFeed } from './replay-feed.ts';
 import { s3FromEnv, sweepFromEnv } from './archive.ts';
 import { stockRecorderFromEnv } from './stock-recorder.ts';
@@ -62,29 +64,6 @@ const { values: args } = parseArgs({
 });
 
 const GAMMA_DAYS = 45;
-
-/**
- * The futures the live service trades (the operator's choice): NIFTY, BANKNIFTY and ten liquid stock futures. The
- * first seven since 2026-11-29; SBIN, AXISBANK, HINDALCO, DIVISLAB and BHARTIARTL added 2026-12-05. Measured over
- * 25 Nov–4 Dec on 5-minute candles: each trades ₹6.4–9.5 Cr per candle (median) and ≥ 2 lots per footprint price
- * row, at least as much as TCS (₹6.2 Cr, 2.1 lots per row). Left out: FINNIFTY and NIFTYNXT50 (about half their
- * 5-minute candles empty) and MIDCPNIFTY (~0.06 lots per row: a ₹0.05 tick on a ~14,400 price gives ~380 rows a
- * candle, so the footprint is too thin to read).
- */
-export const LIVE_SYMBOLS = [
-  'NIFTY1!.NFO',
-  'BANKNIFTY1!.NFO',
-  'RELIANCE1!.NFO',
-  'HDFCBANK1!.NFO',
-  'ICICIBANK1!.NFO',
-  'INFY1!.NFO',
-  'TCS1!.NFO',
-  'SBIN1!.NFO',
-  'AXISBANK1!.NFO',
-  'HINDALCO1!.NFO',
-  'DIVISLAB1!.NFO',
-  'BHARTIARTL1!.NFO',
-];
 
 /** The Mac recorder's snapshots (`pnpm bt:gex:nifty`, research/backtests/gamma_snapshots/), for replays. */
 function localGamma(symbol: string): GammaSnap[] {
@@ -221,11 +200,23 @@ async function live(account: string, store: ArStore | null, localDir: string | n
 
   // NSE cash stocks recorded on the same connection (stock-recorder.ts): ticks only, never traded, never throws
   const stocks = await stockRecorderFromEnv(day, log, { resolve: instrumentKey, s3: s3FromEnv });
+  // real (or shadow) orders that follow the paper account (broker/): off until switched on and armed for the day
+  let broker: LiveService | null = null;
+  if (account === 'live' && store) {
+    try {
+      broker = await startLive({ day, traders: all, log, say: tg ? (text) => void notifier?.say(`💰 <b>LIVE</b> ${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}`) : null });
+    } catch (e) {
+      log(`live orders could not start (paper goes on): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   const feed = new UpstoxFeed(token, [...traders.keys(), ...(stocks?.keys ?? [])], {
     onMarket: (key, m, recv) => {
       const t = traders.get(key);
-      if (t) t.onMarket(m, recv);
-      else stocks?.onMarket(key, m, recv);
+      if (t) {
+        t.onMarket(m, recv);
+        const [l, q] = [m.ltpc, m.quotes[0]];
+        if (l && l.ltp > 0 && l.ltt > 0) broker?.onQuote(key, { t: recv, traded: l.ltt, ltp: l.ltp, bid: q && q.bidP > 0 ? q.bidP : null, ask: q && q.askP > 0 ? q.askP : null });
+      } else stocks?.onMarket(key, m, recv);
     },
     onStatus: (st, detail) => {
       log(`feed ${st}${detail ? `: ${detail}` : ''}`);
@@ -273,6 +264,7 @@ async function live(account: string, store: ArStore | null, localDir: string | n
   }
   const s = stop as { code: number; status: 'stopped' | 'holiday' | 'error'; detail: string };
   log(`stopping: ${s.detail}`);
+  await broker?.stop();
   feed.stop();
   await Promise.all(all.map((t) => t.finish(Date.now(), s.status, s.detail)));
   // the stocks' last ticks to S3, also after a signal (ECS waits 30 s; a few MB take a second or two)
