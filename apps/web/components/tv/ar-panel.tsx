@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ArMarket, AvrDay, Bias, EnvironmentRead, RangeFib } from '../../lib/tv/ar';
@@ -322,9 +323,9 @@ export function ArPanel({
       <div className="flex items-center justify-between px-2.5 py-2">
         <h2 className="flex-1 font-semibold text-[#d1d4dc]">{strat ? 'Trade review' : 'AR model'}</h2>
         {strat && (
-          <button type="button" onClick={() => onShowTester('compare')} className="mr-1 rounded px-1 py-0.5 text-[#7ea4ff] hover:bg-[#2a2e39]">
+          <Link href="/ar" className="mr-1 rounded px-1 py-0.5 text-[#7ea4ff] hover:bg-[#2a2e39]">
             Compare
-          </button>
+          </Link>
         )}
         <button
           type="button"

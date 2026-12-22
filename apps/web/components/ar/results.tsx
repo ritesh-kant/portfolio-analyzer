@@ -1,0 +1,209 @@
+'use client';
+
+import { useState } from 'react';
+import type { ArStrategyCfg, RefusalKey } from '../../lib/tv/ar-strategy';
+import {
+  type ConfirmedLocation,
+  DROP_STEPS,
+  type FunnelRow,
+  type RecordedComparison,
+  overlapOf,
+  recordedFunnel,
+  recordedLocations,
+  recordedPairs,
+  recordedStats,
+} from '../../lib/tv/recorded-futures';
+import { locationFocusOf, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { REFUSALS, SOURCE_NAMES } from '../tv/location-funnel';
+import { CounterTag, OverlapTag } from '../tv/location-tag';
+import { link, money, plural, tone } from './ui';
+
+export interface Side {
+  name: string;
+  cfg: Partial<ArStrategyCfg>;
+}
+
+/** Under this many trades a win rate or a median is a hint, not a result. */
+const SMALL_SAMPLE = 20;
+const FIRST_TRADES = 50;
+
+const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
+const th = 'whitespace-nowrap px-2.5 py-2 text-left text-[12px] font-normal text-[#9598a1]';
+const td = 'whitespace-nowrap px-2.5 py-2.5';
+
+/** The preset's replay: four numbers, its trades, and where the other setups stopped. */
+export function Results({ items, preset, compared, onOpen }: {
+  items: RecordedComparison[];
+  preset: Side;
+  /** Null = nothing to compare with. */
+  compared: Side | null;
+  onOpen: (focus: TradeFocus) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const covered = items.filter((i): i is Extract<RecordedComparison, { a: unknown }> => 'a' in i);
+  const skipped = items.filter((i) => 'skipped' in i);
+  if (!covered.length) return <p className="mt-6 text-[13px] text-[#b2b5be]">No recorded sessions in these days.</p>;
+  const a = recordedStats(covered.flatMap((i) => i.a));
+  const b = recordedStats(covered.flatMap((i) => i.b));
+  const pct = (n: number) => `${Math.round(100 * n)}%`;
+  const cards = [
+    { name: 'Net after costs', value: money(b.net), was: money(a.net), color: tone(b.net), hint: b.gross != null && b.costs != null ? `${money(b.gross)} before costs, ${money(b.costs)} costs` : undefined },
+    { name: 'Trades', value: String(b.count), was: String(a.count) },
+    { name: 'Median per trade', value: b.count ? money(b.median) : '–', was: a.count ? money(a.median) : '–', color: b.count ? tone(b.median) : undefined, hint: 'Half the trades made more than this, half made less' },
+    { name: 'Win rate', value: b.count ? pct(b.winRate) : '–', was: a.count ? pct(a.winRate) : '–' },
+  ];
+  const trades = covered
+    .flatMap((item) => recordedPairs(item.a, item.b).map((pair) => ({ ...pair, session: item.session, overlap: overlapOf(pair.variant, item.b) })))
+    .sort((x, y) => y.trade.entry - x.trade.entry);
+  const shown = all ? trades : trades.slice(0, FIRST_TRADES);
+  return (
+    <>
+      <dl className="mt-4 grid grid-cols-2 gap-y-4 rounded-lg border border-[#2a2e39] bg-[#171b26] px-4 py-3 sm:grid-cols-4">
+        {cards.map((c) => (
+          <div key={c.name} title={c.hint}>
+            <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
+            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
+            {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">compared: {c.was}</dd>}
+          </div>
+        ))}
+      </dl>
+      {b.count < SMALL_SAMPLE && (
+        <p className="mt-2 text-[12px] text-[#f5a623]">
+          {b.count ? `Only ${plural(b.count, 'trade')}. Under ${SMALL_SAMPLE} is too few to judge.` : 'No trades in these days.'}
+        </p>
+      )}
+
+      {trades.length > 0 && (
+        <section aria-label="Trades" className="mt-5">
+          <h3 className="text-[14px] font-semibold text-white">
+            Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-[13px] tabular-nums">
+              <thead>
+                <tr className="border-b border-[#363a45]">
+                  {['Time', 'Symbol', 'Side', 'Location', 'Exit'].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}
+                  <th scope="col" className={`${th} text-right`}>Net</th>
+                  {compared && <th scope="col" className={`${th} text-right`}>Compared</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map(({ trade, chart, variant, same, session, overlap }, i) => {
+                  const side = variant ? preset : compared!;
+                  const open = () => onOpen(tradeFocusOf(session, trade, side.name, side.cfg));
+                  return (
+                    <tr key={`${session.key}:${trade.entry}:${trade.side}:${i}`} onClick={open} className={`cursor-pointer border-b border-[#1f2430] hover:bg-[#1e222d] ${variant ? '' : 'text-[#868993]'}`}>
+                      <td className={td}>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); open(); }} aria-label={`Open ${session.market} ${whenIst(trade.entry)} on the chart`} className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
+                          {whenIst(trade.entry)}
+                        </button>
+                      </td>
+                      <td className={`${td} font-semibold`}>{session.market}</td>
+                      <td className={td}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
+                      <td className={td} title={trade.location}>
+                        {trade.source ? SOURCE_NAMES[trade.source] : '–'}
+                        <CounterTag against={trade.against} />
+                        {overlap && <span className="ml-1"><OverlapTag kind={overlap} /></span>}
+                      </td>
+                      <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}</td>
+                      <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}</td>
+                      {compared && (
+                        <td className={`${td} text-right ${!chart ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}`}>
+                          {!chart ? 'New' : !variant ? 'Not taken' : same ? 'Same' : `Was ${money(chart.net)}`}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {trades.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className={`${link} mt-2 text-[13px]`}>Show all {trades.length}</button>
+          )}
+        </section>
+      )}
+
+      <Stops rows={recordedFunnel(covered)} locations={recordedLocations(covered)} onOpen={(l) => onOpen(locationFocusOf(l, preset.name, preset.cfg))} />
+
+      {skipped.length > 0 && (
+        <details className="mt-5 text-[12px] text-[#9598a1]">
+          <summary className="cursor-pointer">{plural(skipped.length, 'recording')} left out</summary>
+          <ul className="mt-1 pl-3">
+            {skipped.map((i) => <li key={`${i.session.key}:${i.session.day}`}>{i.session.market} · {i.session.day} · {'skipped' in i ? i.skipped : ''}</li>)}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** Per location: how many setups were left after each of his steps; under it, what refused the confirmed ones. */
+function Stops({ rows, locations, onOpen }: { rows: FunnelRow[]; locations: ConfirmedLocation[]; onOpen: (l: ConfirmedLocation) => void }) {
+  const [picked, setPicked] = useState<RefusalKey | null>(null);
+  if (!rows.length) return null;
+  const refused = new Map<RefusalKey, number>();
+  for (const l of locations) if (l.outcome !== 'traded') refused.set(l.outcome, (refused.get(l.outcome) ?? 0) + 1);
+  const list = locations.filter((l) => l.outcome === picked).reverse();
+  const heads = ['Price reached', 'Footprint confirmed', 'Market allowed', 'Room to target', 'Traded'];
+  return (
+    <section aria-label="Where setups stop" className="mt-6">
+      <h3 className="text-[14px] font-semibold text-white">Where setups stop</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] text-[13px] tabular-nums">
+          <thead>
+            <tr className="border-b border-[#363a45]">
+              <th scope="col" className={th}>Location</th>
+              {heads.map((h) => <th key={h} scope="col" className={`${th} text-right`}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              let left = row.confirmed;
+              const after = DROP_STEPS.map((step) => (left -= step.checks.reduce((n, c) => n + (row.refused[c] ?? 0), 0)));
+              return (
+                <tr key={row.source} className="border-b border-[#1f2430]">
+                  <th scope="row" className={`${td} text-left font-semibold`}>{SOURCE_NAMES[row.source]}</th>
+                  {[row.reached, row.confirmed, ...after].map((n, i) => (
+                    <td key={i} className={`${td} text-right ${i === 4 ? 'font-bold text-white' : ''}`}>{n}</td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {refused.size > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px]">
+          <span className="text-[#9598a1]">Confirmed, then refused by:</span>
+          {[...refused].sort((x, y) => y[1] - x[1]).map(([key, n]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={picked === key}
+              onClick={() => setPicked(picked === key ? null : key)}
+              className={`min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${picked === key ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`}
+            >
+              <b>{n}</b> {REFUSALS[key]}
+            </button>
+          ))}
+        </div>
+      )}
+      {picked && list.length > 0 && (
+        <ul className="mt-2 max-h-72 overflow-auto rounded-md border border-[#2a2e39] text-[13px]">
+          {list.map((l, i) => (
+            <li key={i} className="border-b border-[#1f2430] last:border-0">
+              <button type="button" onClick={() => onOpen(l)} className="flex w-full flex-wrap gap-x-4 px-3 py-2 text-left hover:bg-[#1e222d]">
+                <span className="w-28 tabular-nums">{whenIst(l.at)}</span>
+                <span className="w-28 font-semibold">{l.session.market}</span>
+                <span className="w-12">{l.dir === 'long' ? 'Long' : 'Short'}</span>
+                <span className="min-w-0 flex-1 text-[#9598a1]">{l.note || l.where}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

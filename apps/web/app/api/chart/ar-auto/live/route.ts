@@ -1,15 +1,18 @@
 import { NextResponse } from 'next/server';
+import { resolveCfg } from '../../../../../ar-trader/core';
 import { ArStore } from '../../../../../ar-trader/store';
-import { isPresetMarket, livePresets, type PresetMarket } from '../../../../../lib/tv/ar-presets';
+import { isPresetMarket, liveId, livePresets, type PresetMarket } from '../../../../../lib/tv/ar-presets';
 import { AR_AUTO_STALE_MS } from '../../../../../lib/tv/ar-auto';
+import { sameCfg } from '../../../../../lib/tv/ar-shared';
 
 /**
  * Which saved presets paper trade live. Any number can, each in its own book:
- *   GET                              → { lives: [{ name, market, appliedAt }], enabled, trader }
+ *   GET                              → { lives: [{ name, market, appliedAt, outdated }], enabled, trader }
+ *                                      (outdated = the preset was saved with other settings since)
  *   POST { name, market, on: true }  → the preset, as saved now, goes live (again = its newer version)
  *   POST { name, market, on: false } → it takes no new trades; its open trade is managed to the exit
- * The trader reads this within 10 s; setups confirmed before then are not booked. `trader` says what the running
- * process can do: 'several', 'one' (a version that follows one futures preset only) or 'off'.
+ * The trader reads this within 10 s; setups confirmed before then are not booked. `trader` says what the version
+ * that last ran can do: 'several', or 'one' (it follows `live`, the first futures preset, only).
  */
 export const dynamic = 'force-dynamic';
 
@@ -17,18 +20,24 @@ export const dynamic = 'force-dynamic';
 const TRADED: readonly PresetMarket[] = ['futures'];
 
 async function state(store: ArStore) {
-  const [control, beats] = await Promise.all([
+  const [control, presets, beats] = await Promise.all([
     store.readControl(),
+    store.listPresets(),
     store.heartbeat.find({ _id: { $regex: '^live:' } }, { projection: { at: 1, presets: 1 } }).toArray(),
   ]);
-  const lives = livePresets(control).map((l) => ({ name: l.name, market: l.market ?? 'futures', appliedAt: l.appliedAt }));
-  const fresh = beats.filter((b) => Date.now() - b.at < AR_AUTO_STALE_MS);
+  const lives = livePresets(control).map((l) => {
+    const saved = presets.find((p) => p._id === liveId(l));
+    return { name: l.name, market: l.market ?? 'futures', appliedAt: l.appliedAt, outdated: !!saved && !sameCfg(resolveCfg(saved.settings, true), resolveCfg(l.cfg, true)) };
+  });
+  // what the version that last ran can do, whether or not it is running now
+  const newest = beats.reduce<(typeof beats)[number] | null>((a, b) => (!a || b.at > a.at ? b : a), null);
   return {
     lives,
     // the first futures one: what /ar-auto's header names
     live: lives.find((l) => l.market === 'futures') ?? null,
     enabled: control.enabled,
-    trader: !fresh.length ? 'off' : fresh.some((b) => b.presets) ? 'several' : 'one',
+    trader: newest?.presets ? 'several' : 'one',
+    running: newest != null && Date.now() - newest.at < AR_AUTO_STALE_MS,
     traded: TRADED,
   };
 }

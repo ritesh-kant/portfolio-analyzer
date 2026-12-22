@@ -1,0 +1,156 @@
+import type { ArStrategyCfg } from './ar-strategy.ts';
+import type { PresetMarket } from './ar-presets.ts';
+import type { ConfirmedLocation, RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade } from './recorded-futures.ts';
+import type { TradeFocus } from './trade-focus.ts';
+
+/**
+ * Replaying recorded sessions from the browser: which days, the streamed request, and a result opened on the chart.
+ * The replays themselves run on the server (`recorded-futures.server.ts`), which caches every settled session.
+ */
+
+const ENDPOINT = '/api/chart/backtest/recorded-futures';
+type Settings = Partial<ArStrategyCfg>;
+
+/** Days replayed by default. */
+export const DEFAULT_DAYS = 60;
+
+/** The days to replay: the last 60, everything, or two dates. `today` adds the session still running. */
+export interface DayRange {
+  mode: 'recent' | 'today' | 'all' | 'dates';
+  /** YYYY-MM-DD, inclusive ('' = open); used by 'dates'. */
+  from: string;
+  to: string;
+}
+
+export const DEFAULT_RANGE: DayRange = { mode: 'recent', from: '', to: '' };
+
+const istDay = (ms: number) => new Date(ms + 19_800_000).toISOString().slice(0, 10);
+
+/**
+ * A session still running, or closed under 10 minutes ago (15:40 IST): its data keeps growing, so the server cannot
+ * cache it and each run reloads it (~40 s per session). Left out unless asked for.
+ */
+export function isLiveDay(day: string, now = Date.now()): boolean {
+  const ist = new Date(now + 19_800_000);
+  return day === istDay(now) && ist.getUTCHours() * 60 + ist.getUTCMinutes() < 15 * 60 + 40;
+}
+
+/** The range as two dates ('' = open) and whether a running session counts. */
+export function rangeDays(range: DayRange, now = Date.now()): { from: string; to: string; live: boolean } {
+  if (range.mode === 'dates') return { from: range.from, to: range.to, live: !!range.to && range.to >= istDay(now) };
+  if (range.mode === 'all') return { from: '', to: '', live: false };
+  return { from: istDay(now - DEFAULT_DAYS * 86_400_000), to: '', live: range.mode === 'today' };
+}
+
+export function sessionsIn(sessions: RecordedSession[], range: DayRange, now = Date.now()): RecordedSession[] {
+  const { from, to, live } = rangeDays(range, now);
+  return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (live || !isLiveDay(s.day, now)));
+}
+
+export async function recordedInventory(market: PresetMarket, signal?: AbortSignal): Promise<RecordedInventory> {
+  const r = await fetch(market === 'stocks' ? `${ENDPOINT}?kind=stocks` : ENDPOINT, { signal });
+  if (!r.ok) throw new Error(`Could not list the recorded ${market}.`);
+  return (await r.json()) as RecordedInventory;
+}
+
+/** A run that shows no sign of life for this long is given up (the slowest normal gap is ~5 s). */
+const STALL_MS = 60_000;
+
+/** Replay `sessions` with settings `a` and `b`; `onProgress` gets how many are done. Results keep the sessions' order. */
+export async function replaySessions(
+  sessions: RecordedSession[],
+  a: Settings,
+  b: Settings,
+  { signal, fresh = false, onProgress }: { signal: AbortSignal; fresh?: boolean; onProgress?: (done: number) => void },
+): Promise<RecordedComparison[]> {
+  if (!sessions.length) return [];
+  const own = new AbortController();
+  const stop = () => own.abort();
+  signal.addEventListener('abort', stop);
+  let stalled = false;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      stalled = true;
+      own.abort();
+    }, STALL_MS);
+  };
+  alive();
+  try {
+    const r = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessions, chart: a, variant: b, ...(fresh ? { fresh: true } : {}) }),
+      signal: own.signal,
+    });
+    if (!r.ok || !r.body) throw new Error('The replay could not be started.');
+    const id = (s: RecordedSession) => `${s.key}:${s.day}`;
+    const got = new Map<string, RecordedComparison>();
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      alive();
+      buffer += value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const item = JSON.parse(line) as RecordedComparison;
+        got.set(id(item.session), item);
+      }
+      onProgress?.(got.size);
+    }
+    return sessions.map((session) => got.get(id(session)) ?? { session, skipped: 'Could not replay this session' });
+  } catch (e) {
+    if (stalled) throw new Error(`The replay stopped responding for ${STALL_MS / 1000} seconds.`);
+    throw e;
+  } finally {
+    clearTimeout(watchdog);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+// ── a result on the chart ──────────────────────────────────────────────────
+
+/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it, or the NSE stock. */
+export const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key'>) =>
+  session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : `${session.market}1!.NFO`;
+
+const istClock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** "17 Dec 11:05", IST. */
+export const whenIst = (unixS: number) => istClock.format(unixS * 1000).replace(',', '');
+
+/** A replayed trade as the strategy draws it, found on the chart in a run of the settings that took it. */
+export function tradeFocusOf(session: RecordedSession, trade: RecordedTrade, name: string, cfg: Settings): TradeFocus {
+  return {
+    symbol: chartSymbol(session),
+    t: trade.entry,
+    entryTime: trade.entry,
+    exitTime: trade.exit,
+    entry: trade.entryPrice ?? null,
+    exit: trade.exitPrice ?? null,
+    dir: trade.side,
+    pnl: trade.net,
+    stop: trade.stop ?? null,
+    target: trade.target ?? null,
+    label: `${name} · ${trade.side} ${session.market} · ${whenIst(trade.entry)} · ${trade.outcome}`,
+    strategy: { which: 'Variant', cfg },
+    ...(trade.fvg ? { fvg: trade.fvg } : {}),
+  };
+}
+
+/** A confirmed location: the trade it became, else just the candle that last refused it. */
+export function locationFocusOf(location: ConfirmedLocation, name: string, cfg: Settings): TradeFocus {
+  const { session, at, dir } = location;
+  const traded = location.outcome === 'traded';
+  return {
+    symbol: chartSymbol(session),
+    t: at,
+    dir,
+    label: `${name} · ${dir} ${session.market} · ${whenIst(at)} · ${location.where} · ${traded ? 'traded' : 'not traded'}`,
+    ...(traded ? { entryTime: at, strategy: { which: 'Variant' as const, cfg } } : {}),
+  };
+}

@@ -1,0 +1,47 @@
+/*
+ * /ar uses the chart's dark colours and the full window. The app's header and page frame change only while this page is
+ * mounted (`body:has(.ar-page)`), so no other page does.
+ */
+body:has(.ar-page) {
+  background: #131722;
+  color: #d1d4dc;
+}
+
+body:has(.ar-page) .bg-grain {
+  background-image: none;
+}
+
+body:has(.ar-page) > div > header {
+  border-color: #2a2e39;
+  background: #131722;
+}
+
+body:has(.ar-page) > div > header .bg-panel {
+  border-color: #363a45;
+  background: #1e222d;
+}
+
+body:has(.ar-page) > div > header :is(button, summary) {
+  border-color: #363a45;
+}
+
+body:has(.ar-page) > div > header a[aria-current] {
+  background: #2a2e39;
+}
+
+body:has(.ar-page) > div > header :is(a:not([aria-current]), button, summary):hover {
+  background: #1e222d;
+}
+
+body:has(.ar-page) > div > header :focus-visible {
+  outline-color: #7ea4ff;
+}
+
+body:has(.ar-page) > div > header > div,
+body:has(.ar-page) #main-content {
+  max-width: none;
+}
+
+body:has(.ar-page) #main-content {
+  padding: 0;
+}

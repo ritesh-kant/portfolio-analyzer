@@ -1,0 +1,59 @@
+'use client';
+
+import { type ReactNode, useEffect, useRef } from 'react';
+
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+export const money = (value: number) => (Math.round(value) < 0 ? `−${rupees.format(-value)}` : rupees.format(Math.abs(Math.round(value))));
+export const tone = (value: number) => (Math.round(value) > 0 ? 'text-[#26a69a]' : Math.round(value) < 0 ? 'text-[#f7525f]' : 'text-[#d1d4dc]');
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7ea4ff]';
+export const button = `inline-flex min-h-9 items-center rounded-md border border-[#363a45] px-3 text-[13px] font-semibold text-[#d1d4dc] hover:bg-[#1e222d] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
+export const primary = `inline-flex min-h-9 items-center rounded-md bg-[#2962ff] px-4 text-[13px] font-semibold text-white hover:bg-[#1e53e5] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
+export const field = `min-h-9 rounded-md border border-[#363a45] bg-[#1e222d] px-2.5 text-[13px] text-[#d1d4dc] [color-scheme:dark] ${focusRing}`;
+export const link = `rounded text-[#7ea4ff] hover:underline ${focusRing}`;
+
+export function Switch({ on, label, title, disabled, onChange }: { on: boolean; label: string; title?: string; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${on ? 'bg-[#26a69a]' : 'bg-[#434651]'} ${focusRing}`}
+    >
+      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${on ? 'translate-x-4' : ''}`} />
+    </button>
+  );
+}
+
+/** A modal dialog (the browser's own: focus stays inside, Escape closes). */
+export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !el.open) el.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+      className="w-[min(440px,92vw)] rounded-lg border border-[#363a45] bg-[#1e222d] p-0 text-[13px] text-[#d1d4dc] shadow-2xl backdrop:bg-black/60"
+    >
+      <div className="p-5">
+        <h2 className="text-[16px] font-semibold text-white">{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}

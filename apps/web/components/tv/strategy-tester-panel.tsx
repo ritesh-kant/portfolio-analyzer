@@ -1,17 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
 import {
   type ArStrategyCfg,
   type ArStrategyResult,
   type ArTrade,
   STEPS,
-  arStrategyDefaults,
   arSummary,
   migrateLocations,
 } from '../../lib/tv/ar-strategy';
-import { arMarket } from '../../lib/tv/ar';
-import { dropGamma, sharedPart, untestedLive } from '../../lib/tv/ar-shared';
+import { dropGamma } from '../../lib/tv/ar-shared';
 import { usePanelHeight } from './panel-height';
 import { load, save } from '../../lib/tv/storage';
 import type { IndicatorCfg } from '../../lib/tv/indicator-defs';
@@ -29,19 +28,16 @@ import {
   instrumentOf,
   roundTripCost,
   testerStats,
-  tradeOverlap,
   tradeResults,
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
 import { CounterTag, LocationTag, ValueBiasTag } from './location-tag';
-import { ArStrategyFields, NumberField } from './indicator-dialog';
-import { type RecordedFutures, RecordedFuturesBacktest, type RecordedKind, SessionRange, useRecordedFuturesBacktest } from './recorded-futures-backtest';
-import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { NumberField } from './indicator-dialog';
 
 /**
  * Strategy Tester (bottom panel, like TradingView's): the AR Strategy's trades on the loaded candles, after costs.
- * Overview · Trades (click to jump the chart) · Compare (re-run with settings changed, side by side) · Costs.
+ * Overview · Trades (click to jump the chart) · Costs. Presets, comparing and recorded sessions are on /ar.
  * Maths in lib/tv/strategy-tester.ts, shared with the command-line runner `pnpm bt:ar`.
  */
 
@@ -65,9 +61,6 @@ interface Props {
   /** It is added but hidden, so it is not running. */
   hidden: boolean;
   result: ArStrategyResult | null;
-  /** Run the strategy on the same candles with other settings. */
-  runVariant: (arStrat: Partial<ArStrategyCfg>) => ArStrategyResult | null;
-  onCfg: (cfg: IndicatorCfg) => void;
   onAdd: () => void;
   onShow: () => void;
   tab: StrategyTesterTab;
@@ -75,16 +68,12 @@ interface Props {
   selectedTradeId?: number;
   onSelectTrade: (trade: ArTrade) => void;
   onFocusTrade: (id: number | null) => void;
-  /** Compare: show a trade only the variant takes (not in the chart's run) on the chart: centre on it, draw its lines. */
-  onShowVariantTrade?: (trade: ArTrade) => void;
-  /** Show a trade on the chart (switching symbol): recorded-futures trades from Compare. */
-  onShowTrade?: (focus: TradeFocus) => void;
   costs: CostCfg;
   onCosts: (costs: CostCfg) => void;
   onClose: () => void;
 }
 
-export type StrategyTesterTab = 'overview' | 'trades' | 'compare' | 'costs';
+export type StrategyTesterTab = 'overview' | 'trades' | 'costs';
 
 const UP = '#089981';
 const DOWN = '#f23645';
@@ -125,8 +114,8 @@ export function formatTesterMoney(value: number, currency: string, signed = true
   return `${value < 0 ? '−' : signed && value > 0 ? '+' : ''}${currency}${amount}`;
 }
 
-/** Plain-word names of the strategy settings, for "what changed" in Compare. */
-const SETTING: Record<keyof ArStrategyCfg, string> = {
+/** Plain-word names of the strategy settings, for "what changed" on the AR Strategy page (/ar). */
+export const SETTING: Record<keyof ArStrategyCfg, string> = {
   entry: 'Entry',
   entryWait: 'Order waits',
   windowStart: 'Window from',
@@ -299,7 +288,7 @@ const settingText = (k: keyof ArStrategyCfg, v: unknown) =>
                   ? 'take profit at gamma levels'
                   : String(v);
 
-function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined, b: Partial<ArStrategyCfg>) {
+export function changes(defaults: ArStrategyCfg, a: Partial<ArStrategyCfg> | undefined, b: Partial<ArStrategyCfg>) {
   // gamma is fixed (saved values are ignored by every run), so it is never a difference
   // settings saved before the nested location model read as they run (`migrateLocations`); the model's stamp itself
   // is not a difference
@@ -344,54 +333,10 @@ export function StrategyTesterPanel(p: Props) {
     };
   }, [ins.id, ins.currency, p.currency]);
 
-  // The recorded-futures run lives here, not in Compare: Compare unmounts while the chart loads another symbol
-  // (opening a recorded trade does that), and the results must still be there afterwards.
-  const recorded = useRecordedFuturesBacktest();
-  // The day range also narrows "This chart": only trades entered on those days count.
-  const { from: rangeFrom, to: rangeTo } = recorded.range;
-  const inRange = useCallback(<T extends { entryIndex: number }>(trades: T[]): T[] => {
-    if (!rangeFrom && !rangeTo) return trades;
-    return trades.filter((t) => {
-      const day = ymd(p.times[t.entryIndex]);
-      return (!rangeFrom || day >= rangeFrom) && (!rangeTo || day <= rangeTo);
-    });
-  }, [rangeFrom, rangeTo, p.times]);
-  const shownTrades = useMemo<ArTrade[]>(() => (p.result ? inRange(p.result.trades) : []), [p.result, inRange]);
+  const shownTrades = useMemo<ArTrade[]>(() => p.result?.trades ?? [], [p.result]);
   const results = useMemo(() => (p.result ? tradeResults(shownTrades, costs, p.contract) : []), [p.result, shownTrades, costs, p.contract]);
   const stats = useMemo(() => testerStats(results), [results]);
   const open = shownTrades.filter((t) => t.outcome === 'open');
-  const showRecordedTrade = p.onShowTrade && ((focus: TradeFocus) => {
-    setFull(false);
-    // a variant's trade is found in a run of the variant's settings on the chart's own data
-    const strategy = focus.strategy && {
-      ...focus.strategy,
-      cfg: focus.strategy.which === 'Variant' ? { ...dropGamma(b ?? {}), footprint: 'ticks' as const } : undefined,
-    };
-    p.onShowTrade!(strategy ? { ...focus, strategy } : focus);
-  });
-  // Compare: B starts as a copy of the chart's settings.
-  // The variant the user set survives a page refresh (`tv:testerVariant`); read after mount, before the copy below.
-  // The saved variant is read in the initialiser (the panel only mounts on the client, after the chart is ready), so a
-  // mounting panel replays the variant once: with the copy first and the saved one after, it replayed it twice, and it
-  // mounts again every time another chart of the layout becomes the active one.
-  const [b, setB] = useState<Partial<ArStrategyCfg> | null>(() => {
-    const saved = load<Partial<ArStrategyCfg> | null>('tv:testerVariant', null);
-    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
-    return tab === 'compare' ? { ...p.cfg?.arStrat } : null;
-  });
-  const setVariant = (next: Partial<ArStrategyCfg>) => {
-    setB(next);
-    save('tv:testerVariant', next);
-  };
-  useEffect(() => {
-    if (tab === 'compare') setB((current) => current ?? { ...p.cfg?.arStrat });
-  }, [tab, p.cfg?.arStrat]);
-  const { runVariant } = p;
-  const bResult = useMemo(() => (tab === 'compare' && b ? runVariant(b) : null), [tab, b, runVariant]);
-  const bShown = useMemo<ArTrade[]>(() => (bResult ? inRange(bResult.trades) : []), [bResult, inRange]);
-  const bResults = useMemo(() => (bResult ? tradeResults(bShown, costs, p.contract) : []), [bResult, bShown, costs, p.contract]);
-  const bStats = useMemo(() => testerStats(bResults), [bResults]);
-
   const first = p.times[0];
   const last = p.times[p.times.length - 1];
   const sessions = useMemo(() => new Set(p.times.map((t) => Math.floor(t / 86400))).size, [p.times]);
@@ -418,10 +363,7 @@ export function StrategyTesterPanel(p: Props) {
   const tabBtn = (t: StrategyTesterTab, label: string, n?: number) => (
     <button
       type="button"
-      onClick={() => {
-        onTab(t);
-        if (t === 'compare' && !b) setB({ ...p.cfg?.arStrat });
-      }}
+      onClick={() => onTab(t)}
       aria-pressed={tab === t}
       className={`whitespace-nowrap px-2 py-2 text-[13px] font-medium sm:px-3 ${
         tab === t ? 'border-b-2 border-[#2962ff] text-white' : 'text-[#b2b5be] hover:text-white'
@@ -491,49 +433,6 @@ export function StrategyTesterPanel(p: Props) {
           gross={arSummary(p.result.trades)}
         />
       );
-    if (tab === 'compare' && b) {
-      const defaults = arStrategyDefaults(p.timeZone);
-      return (
-        <Compare
-          a={stats}
-          b={bStats}
-          aTrades={shownTrades}
-          bTrades={bShown}
-          recordedDays={p.times.length ? { first: ymd(first), last: ymd(last) } : null}
-          aResults={results}
-          bResults={bResults}
-          times={p.times}
-          selectedTradeId={p.selectedTradeId}
-          onSelectTrade={p.onSelectTrade}
-          onFocusTrade={p.onFocusTrade}
-          onShowVariantTrade={p.onShowVariantTrade}
-          changed={changes(defaults, p.cfg.arStrat, b)}
-          money={money}
-          chartSettings={p.cfg.arStrat}
-          variantSettings={{ ...defaults, ...migrateLocations(b) }}
-          timeZone={p.timeZone}
-          onLoadPreset={setVariant}
-          onSavedPreset={(settings) => {
-            setVariant(settings);
-            if (p.cfg) p.onCfg({ ...p.cfg, arStrat: dropGamma(settings) });
-          }}
-          editor={
-            <ArStrategyFields
-              cfg={{ ...p.cfg, arStrat: b }}
-              timeZone={p.timeZone}
-              baseline={{ cfg: p.cfg.arStrat, label: 'changed vs chart' }}
-              onChange={(c) => setVariant({ ...(c.arStrat ?? {}) })}
-            />
-          }
-          onReset={() => setVariant({ ...p.cfg?.arStrat })}
-          onUse={() => {
-            if (p.cfg) p.onCfg({ ...p.cfg, arStrat: dropGamma(b) });
-          }}
-          recorded={recorded}
-          onShowRecordedTrade={showRecordedTrade}
-        />
-      );
-    }
     return <Overview stats={stats} result={p.result} results={results} money={money} />;
   };
 
@@ -553,10 +452,12 @@ export function StrategyTesterPanel(p: Props) {
           <span className="hidden whitespace-nowrap px-3 text-[13px] font-semibold text-white sm:inline">AR Strategy</span>
           {tabBtn('overview', 'Overview')}
           {tabBtn('trades', 'Trades', results.length + open.length)}
-          {tabBtn('compare', 'Compare')}
           {tabBtn('costs', 'Costs')}
+          <Link href="/ar" className="whitespace-nowrap px-2 py-2 text-[13px] font-medium text-[#7ea4ff] hover:underline sm:px-3">
+            Compare presets
+          </Link>
         </nav>
-        {p.result && tab !== 'compare' ? (
+        {p.result ? (
           <>
             <dl className="hidden shrink-0 items-center lg:flex">
               {metrics.map(({ label, value, color, title }) => (
@@ -1087,798 +988,6 @@ function CostsForm({
           )}{' '}
           Slippage of one tick a side is the minimum this repo assumes; stop orders in a fast market usually lose more.
         </p>
-      </div>
-    </div>
-  );
-}
-
-/** A trade's key across two runs on the same candles: side and entry candle (as `tradeOverlap`). */
-const tradeKey = (t: ArTrade) => `${t.dir}:${t.entryIndex}`;
-
-const OUTCOME_WORD: Record<ArTrade['outcome'], string> = {
-  target: 'Target',
-  stop: 'Stop',
-  breakeven: 'Breakeven',
-  trail: 'Trailing stop',
-  time: 'End of day',
-  open: 'Open',
-};
-
-/**
- * Compare: the trades the variant adds, the ones it removes, and the ones both take with a different result, each
- * with its time, side, result, net after costs and location, so a settings change can be judged trade by trade.
- */
-function TradeDelta({
-  aTrades,
-  bTrades,
-  aResults,
-  bResults,
-  times,
-  money,
-  selectedTradeId,
-  onSelectTrade,
-  onFocusTrade,
-  onShowVariantTrade,
-}: {
-  aTrades: ArTrade[];
-  bTrades: ArTrade[];
-  aResults: TradeResult<ArTrade>[];
-  bResults: TradeResult<ArTrade>[];
-  times: number[];
-  money: Money;
-  selectedTradeId?: number;
-  onSelectTrade: (trade: ArTrade) => void;
-  onFocusTrade: (id: number | null) => void;
-  onShowVariantTrade?: (trade: ArTrade) => void;
-}) {
-  // the variant-only trade last shown on the chart (it has no review there, so it is highlighted here)
-  const [shownKey, setShownKey] = useState<string | null>(null);
-  const groups = useMemo(() => {
-    const netA = new Map(aResults.map((r) => [r.trade.id, r.net] as const));
-    const netB = new Map(bResults.map((r) => [r.trade.id, r.net] as const));
-    const inA = new Map(aTrades.map((t) => [tradeKey(t), t] as const));
-    const inB = new Map(bTrades.map((t) => [tradeKey(t), t] as const));
-    type Row = { key: string; t: ArTrade; net: number | null; was?: { t: ArTrade; net: number | null } };
-    const added: Row[] = [];
-    const removed: Row[] = [];
-    const differ: Row[] = [];
-    for (const [key, t] of inB) {
-      const old = inA.get(key);
-      const net = netB.get(t.id) ?? null;
-      if (!old) added.push({ key, t, net });
-      else {
-        const was = netA.get(old.id) ?? null;
-        if (old.outcome !== t.outcome || old.exitIndex !== t.exitIndex || Math.abs((was ?? 0) - (net ?? 0)) > 0.5)
-          differ.push({ key, t, net, was: { t: old, net: was } });
-      }
-    }
-    for (const [key, t] of inA) if (!inB.has(key)) removed.push({ key, t, net: netA.get(t.id) ?? null });
-    const byTime = (x: Row, y: Row) => x.t.entryIndex - y.t.entryIndex;
-    return { added: added.sort(byTime), removed: removed.sort(byTime), differ: differ.sort(byTime) };
-  }, [aTrades, bTrades, aResults, bResults]);
-  const sum = (rows: { net: number | null }[]) => rows.reduce((s, r) => s + (r.net ?? 0), 0);
-  const diffSum = groups.differ.reduce((s, r) => s + (r.net ?? 0) - (r.was?.net ?? 0), 0);
-  const total = sum(groups.added) - sum(groups.removed) + diffSum;
-  if (!groups.added.length && !groups.removed.length && !groups.differ.length)
-    return <p className="mt-2 text-[12px] text-[#787b86]">Both take the same trades with the same results.</p>;
-  const section = (title: string, rows: typeof groups.added, effect: number, note: string, showWas = false, variantOnly = false) =>
-    rows.length ? (
-      <div key={title} className="mt-2">
-        <p className="text-[12px] text-[#d1d4dc]">
-          {title} <span className="text-[#787b86]">{rows.length}</span>
-          <span className="ml-2" style={{ color: tone(effect) }}>
-            {money(effect)}
-          </span>
-          <span className="ml-2 text-[11px] text-[#787b86]">{note}</span>
-        </p>
-        <table className="w-full" onMouseLeave={() => onFocusTrade(null)}>
-          <thead>
-            <tr>
-              {['Entry time', 'Side', showWas ? 'Result (chart → variant)' : 'Result', showWas ? 'Net (chart → variant)' : 'Net after costs', 'Location'].map((h) => (
-                <th key={h} scope="col" className={`${th} whitespace-nowrap text-left`}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              // the chart's own trade (removed / changed) opens its review; a variant-only one is drawn on the chart
-              const chartTrade = variantOnly ? null : (r.was?.t ?? r.t);
-              const selected = chartTrade ? selectedTradeId === chartTrade.id : shownKey === r.key;
-              const open = () => {
-                if (chartTrade) onSelectTrade(chartTrade);
-                else if (onShowVariantTrade) {
-                  setShownKey(r.key);
-                  onShowVariantTrade(r.t);
-                }
-              };
-              const what = chartTrade ? 'Review' : 'Show on the chart';
-              return (
-              <tr
-                key={r.key}
-                className={`cursor-pointer border-t border-[#1e222d] hover:bg-[#1e222d] ${selected ? 'bg-[#1e222d]' : ''}`}
-                onMouseEnter={() => onFocusTrade(chartTrade ? chartTrade.id : null)}
-                onClick={open}
-              >
-                <td className={td}>
-                  <button
-                    type="button"
-                    aria-label={`${what} trade, ${r.t.dir}, ${when(times[r.t.entryIndex])}`}
-                    aria-pressed={selected}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      open();
-                    }}
-                    className={selected ? 'font-semibold text-[#7ea4ff]' : 'hover:underline'}
-                  >
-                    {when(times[r.t.entryIndex])}
-                  </button>
-                </td>
-                <td className={td} style={{ color: r.t.dir === 'long' ? UP : DOWN }}>
-                  {r.t.dir === 'long' ? 'Long' : 'Short'}
-                </td>
-                <td className={td}>{showWas && r.was ? `${OUTCOME_WORD[r.was.t.outcome]} → ${OUTCOME_WORD[r.t.outcome]}` : OUTCOME_WORD[r.t.outcome]}</td>
-                <td className={td}>
-                  {showWas && r.was ? (
-                    <>
-                      <span style={{ color: r.was.net != null ? tone(r.was.net) : MUTED }}>{r.was.net != null ? money(r.was.net) : '–'}</span>
-                      {' → '}
-                      <span style={{ color: r.net != null ? tone(r.net) : MUTED }}>{r.net != null ? money(r.net) : '–'}</span>
-                    </>
-                  ) : (
-                    <span style={{ color: r.net != null ? tone(r.net) : MUTED }}>{r.net != null ? money(r.net) : '–'}</span>
-                  )}
-                </td>
-                <td className={`${td} max-w-[420px] truncate text-[#b2b5be]`} title={r.t.location ?? ''}>
-                  {r.t.location ?? '–'}
-                </td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    ) : null;
-  return (
-    <div className="mt-2 border-t border-[#1e222d] pt-1.5 pb-2">
-      <p className="text-[12px] font-medium text-[#d1d4dc]">
-        Trades that change{' '}
-        <span className="font-normal" style={{ color: tone(total) }}>
-          {money(total)} net in all
-        </span>
-      </p>
-      {section('Added by the variant', groups.added, sum(groups.added), 'trades only the variant takes (click: drawn on the chart)', false, true)}
-      {section('Removed by the variant', groups.removed, -sum(groups.removed), 'trades only the chart takes (their net, taken away)')}
-      {section('Same trade, different result', groups.differ, diffSum, 'net change', true)}
-    </div>
-  );
-}
-
-const VARIANT_PRESETS_KEY = 'tv:arVariantPresets';
-const compareButton = 'rounded border border-[#363a45] px-2 py-1 text-[12px] text-[#d1d4dc] hover:bg-[#1e222d]';
-const presetInput = 'max-w-44 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[12px] text-[#d1d4dc]';
-
-type VariantPreset = { name: string; settings: Partial<ArStrategyCfg>; updatedAt?: number };
-type LivePreset = { name: string; appliedAt: number };
-
-const PRESETS_API = '/api/chart/ar-auto/presets';
-const LIVE_API = '/api/chart/ar-auto/live';
-/** Set once this browser's presets have been uploaded, so a preset deleted elsewhere is never uploaded again. */
-const iconProps = {
-  width: 14,
-  height: 14,
-  viewBox: '0 0 24 24',
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 2,
-  strokeLinecap: 'round' as const,
-  strokeLinejoin: 'round' as const,
-  'aria-hidden': true,
-};
-const LOADED_PRESET_KEY = 'tv:arVariantLoadedPreset';
-const PRESETS_SYNCED_KEY = 'tv:arVariantPresetsSynced';
-
-async function api<T = unknown>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...init });
-  const body = (await r.json().catch(() => ({}))) as { error?: string };
-  if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
-  return body as T;
-}
-
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-function readVariantPresets(): VariantPreset[] {
-  const stored = JSON.parse(localStorage.getItem(VARIANT_PRESETS_KEY) ?? '[]');
-  if (!Array.isArray(stored) || !stored.every((preset) =>
-    typeof preset?.name === 'string' && preset.settings && typeof preset.settings === 'object' && !Array.isArray(preset.settings),
-  )) {
-    throw new Error('Invalid saved presets');
-  }
-  return stored;
-}
-
-function VariantPresets({
-  settings,
-  onLoad,
-  onSaved,
-}: {
-  settings: ArStrategyCfg;
-  onLoad: (settings: Partial<ArStrategyCfg>) => void;
-  /** A preset was saved: the chart takes its settings, so the variant and the chart agree. */
-  onSaved: (settings: Partial<ArStrategyCfg>) => void;
-}) {
-  const [presets, setPresets] = useState<VariantPreset[]>([]);
-  const [draft, setDraft] = useState<{ name: string; originalName?: string; updateSettings?: boolean } | null>(null);
-  const [message, setMessage] = useState('');
-  const [loadedName, setLoadedNameState] = useState<string | null>(null);
-  // Which preset was loaded survives a page refresh, like the variant itself.
-  const setLoadedName = (name: string | null) => {
-    setLoadedNameState(name);
-    try {
-      if (name === null) localStorage.removeItem(LOADED_PRESET_KEY);
-      else localStorage.setItem(LOADED_PRESET_KEY, name);
-    } catch {
-      // storage unavailable: the label just resets on refresh
-    }
-  };
-  useEffect(() => {
-    try {
-      setLoadedNameState(localStorage.getItem(LOADED_PRESET_KEY));
-    } catch {
-      // ignore
-    }
-  }, []);
-  const [live, setLive] = useState<LivePreset | null>(null);
-
-  const refreshLive = async () => {
-    try {
-      setLive((await api<{ live: LivePreset | null }>(LIVE_API)).live);
-    } catch {
-      // the trader's status is optional here; the menu still works
-    }
-  };
-
-  // The presets live in Mongo (shared by every browser and the deployed site); localStorage is only a cache, shown
-  // at once and used when the server cannot be reached. The first time, this browser's own presets are uploaded.
-  useEffect(() => {
-    let stop = false;
-    let cached: VariantPreset[] = [];
-    try {
-      cached = readVariantPresets();
-      setPresets(cached);
-    } catch {
-      setMessage('Saved presets could not be opened.');
-    }
-    void (async () => {
-      try {
-        const { presets: remote } = await api<{ presets: VariantPreset[] }>(PRESETS_API);
-        let list = remote;
-        if (!localStorage.getItem(PRESETS_SYNCED_KEY)) {
-          const missing = cached.filter((c) => !remote.some((r) => sameName(r.name, c.name)));
-          await Promise.all(missing.map((p) => api(PRESETS_API, { method: 'POST', body: JSON.stringify({ name: p.name, settings: p.settings }) })));
-          localStorage.setItem(PRESETS_SYNCED_KEY, '1');
-          if (missing.length) {
-            list = [...remote, ...missing];
-            setMessage(`Moved ${missing.length} preset${missing.length > 1 ? 's' : ''} from this browser to the server`);
-          }
-        }
-        if (stop) return;
-        localStorage.setItem(VARIANT_PRESETS_KEY, JSON.stringify(list));
-        setPresets(list);
-      } catch {
-        if (!stop) setMessage('Showing this browser’s presets: the server could not be reached.');
-      }
-      if (!stop) await refreshLive();
-    })();
-    return () => {
-      stop = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const persist = (next: VariantPreset[]) => {
-    localStorage.setItem(VARIANT_PRESETS_KEY, JSON.stringify(next));
-    setPresets(next);
-  };
-
-  const makeLive = async (preset: VariantPreset) => {
-    const untested = untestedLive(preset.settings).map((k) => SETTING[k as keyof ArStrategyCfg] ?? k);
-    const ok = window.confirm(
-      `Make “${preset.name}” the live paper-trading settings?\n\n` +
-      'The AR auto trader switches to this preset (as saved) within about 10 seconds, for every future. Setups confirmed ' +
-      'before then are not booked. Changes made on the chart stop reaching the trader until you press Stop. The ' +
-      'on/off switch and lots stay as they are.' +
-      (untested.length ? `\n\nSettings the trader has not run live before: ${untested.join(', ')}.` : ''),
-    );
-    if (!ok) return;
-    try {
-      await api(LIVE_API, { method: 'POST', body: JSON.stringify({ name: preset.name }) });
-      await refreshLive();
-      setMessage(`“${preset.name}” is now the live paper-trading setting`);
-    } catch (e) {
-      setMessage(`Could not make it live: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const stopLive = async () => {
-    if (!window.confirm('Stop following the preset? The trader goes back to the settings of the chart.')) return;
-    try {
-      await api(LIVE_API, { method: 'POST', body: JSON.stringify({ clear: true }) });
-      setLive(null);
-      setMessage('The trader follows the chart’s settings again');
-    } catch (e) {
-      setMessage(`Could not stop it: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-  const save = async ({ name, originalName, updateSettings }: NonNullable<typeof draft>) => {
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setMessage('Enter a preset name.');
-      return;
-    }
-    const saved = presets;
-    const original = saved.find((preset) => preset.name === originalName);
-    if (originalName !== undefined && !original) {
-      setMessage('That preset is no longer available.');
-      return;
-    }
-    if (saved.some((preset) => preset !== original && sameName(preset.name, trimmedName))) {
-      setMessage('That preset name is already in use.');
-      return;
-    }
-    const preset: VariantPreset = { name: trimmedName, settings: original && !updateSettings ? original.settings : settings, updatedAt: Date.now() };
-    try {
-      await api(PRESETS_API, { method: 'POST', body: JSON.stringify({ name: trimmedName, settings: preset.settings, rename: original?.name }) });
-    } catch (e) {
-      setMessage(`Preset could not be saved to the server: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-    persist(original ? saved.map((item) => item === original ? preset : item) : [...saved, preset]);
-    if (!original || updateSettings || loadedName === original.name) setLoadedName(trimmedName);
-    setDraft(null);
-    onSaved(preset.settings);
-    setMessage(original ? `Updated “${trimmedName}” and applied it to the chart` : `Saved “${trimmedName}” and applied it to the chart`);
-  };
-
-  const deletePreset = async (name: string) => {
-    if (!window.confirm(`Delete preset “${name}”?${live && sameName(live.name, name) ? '\n\nIt is the live setting: the trader keeps its copy until you press Stop.' : ''}`)) return;
-    try {
-      await api(`${PRESETS_API}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-    } catch (e) {
-      setMessage(`Preset could not be deleted: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-    persist(presets.filter((preset) => preset.name !== name));
-    setMessage(`Deleted “${name}”`);
-  };
-
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  // The active preset: the one whose every saved setting equals the variant's now. The last one loaded wins a tie;
-  // a loaded preset the variant no longer matches shows as edited.
-  const matches = (preset: VariantPreset) => Object.entries(preset.settings).every(
-    ([key, value]) => JSON.stringify(settings[key as keyof ArStrategyCfg]) === JSON.stringify(value),
-  );
-  const loaded = presets.find((preset) => preset.name === loadedName);
-  const active = loaded && matches(loaded) ? loaded : presets.find(matches);
-  const edited = !active && loaded ? loaded : undefined;
-  useEffect(() => {
-    const closeOutside = (e: MouseEvent) => {
-      const menu = menuRef.current;
-      if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
-    };
-    document.addEventListener('mousedown', closeOutside);
-    return () => document.removeEventListener('mousedown', closeOutside);
-  }, []);
-  return (
-    <>
-    <details ref={menuRef} className="relative" onToggle={() => setDraft(null)}>
-      <summary
-        className={`${compareButton} flex cursor-pointer list-none select-none items-center gap-1`}
-        title={active ? `The variant matches preset “${active.name}”` : edited ? `Loaded “${edited.name}”, then changed` : undefined}
-      >
-        <span className="text-[#787b86]">Preset:</span>
-        {active ? (
-          <span className="max-w-40 truncate font-medium text-white">{active.name}</span>
-        ) : edited ? (
-          <span className="max-w-40 truncate text-white">{edited.name} <span className="text-[#f7a600]">· edited</span></span>
-        ) : (
-          <span className="text-[#b2b5be]">{presets.length ? 'none' : 'none saved'}</span>
-        )}
-        <span aria-hidden>▾</span>
-      </summary>
-      <div className="absolute left-0 top-full z-30 mt-1 w-[300px] rounded border border-[#363a45] bg-[#1e222d] p-2 text-[12px] text-[#d1d4dc] shadow-lg">
-        <form
-          className="flex items-center gap-1.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save({ name: draft?.name ?? '' });
-          }}
-        >
-          <input
-            aria-label="Preset name"
-            placeholder="Save current variant as…"
-            className={`${presetInput} max-w-none flex-1`}
-            value={draft?.originalName === undefined ? draft?.name ?? '' : ''}
-            onChange={(e) => {
-              setDraft({ name: e.target.value });
-              setMessage('');
-            }}
-          />
-          <button type="submit" className={compareButton}>Save</button>
-        </form>
-        {presets.length > 0 && (
-          <ul className="mt-2 max-h-56 overflow-auto border-t border-[#2a2e39] pt-1">
-            {presets.map((preset) => (
-              <li
-                key={preset.name}
-                className={`group flex items-center gap-1 rounded px-1 hover:bg-[#2a2e39] ${preset === active ? 'bg-[#2962ff]/15' : ''}`}
-              >
-                <span aria-hidden className="w-3 shrink-0 text-[#2962ff]">{preset === active ? '✓' : ''}</span>
-                <button
-                  type="button"
-                  aria-current={preset === active ? 'true' : undefined}
-                  className={`flex-1 truncate py-1 text-left ${preset === active ? 'font-medium text-white' : ''}`}
-                  title={`${preset.name}\n${preset === active ? 'Active: the variant matches this preset' : 'Click to load this preset into the variant'}`}
-                  onClick={() => {
-                    onLoad(preset.settings);
-                    setLoadedName(preset.name);
-                    setMessage(`Loaded “${preset.name}”`);
-                    if (menuRef.current) menuRef.current.open = false;
-                  }}
-                >
-                  {preset.name}
-                </button>
-                {live && sameName(live.name, preset.name) ? (
-                  <span
-                    className="rounded bg-[#26a69a]/20 px-1 text-[11px] text-[#26a69a]"
-                    title={preset.updatedAt && preset.updatedAt > live.appliedAt ? 'Live, but the preset was saved again since: the trader still runs the earlier copy. Make it live again to switch.' : 'The AR auto trader runs these settings'}
-                  >
-                    {preset.updatedAt && preset.updatedAt > live.appliedAt ? 'live · older' : 'live'}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#26a69a]"
-                  title="Make live: use this saved preset as the settings of the live paper trader"
-                  aria-label={`Make “${preset.name}” live`}
-                  onClick={() => void makeLive(preset)}
-                >
-                  <svg {...iconProps}><path d="M5 3l14 9-14 9V3z" /></svg>
-                </button>
-                <button
-                  type="button"
-                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#d1d4dc]"
-                  title="Update: overwrite this preset with the current variant settings"
-                  aria-label={`Update “${preset.name}” with the current variant settings`}
-                  onClick={() => void save({ name: preset.name, originalName: preset.name, updateSettings: true })}
-                >
-                  <svg {...iconProps}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" /></svg>
-                </button>
-                <button
-                  type="button"
-                  className="rounded p-1 text-[#787b86] hover:bg-[#363a45] hover:text-[#f23645]"
-                  title="Delete this preset"
-                  aria-label={`Delete “${preset.name}”`}
-                  onClick={() => void deletePreset(preset.name)}
-                >
-                  <svg {...iconProps}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {message && <p role="status" className="mt-1.5 break-all text-[11px] text-[#b2b5be]">{message}</p>}
-      </div>
-    </details>
-    {live && (
-      <span
-        className="flex items-center gap-1.5 rounded border border-[#26a69a]/40 bg-[#26a69a]/10 px-2 py-1 text-[12px] text-[#26a69a]"
-        title={`The AR auto trader runs the saved preset “${live.name}” (since ${new Date(live.appliedAt).toLocaleString()}). Changes made on the chart do not reach it.`}
-      >
-        <span aria-hidden>●</span>
-        <span>Live: <span className="font-medium">{live.name}</span></span>
-        <button type="button" onClick={() => void stopLive()} className="text-[#787b86] underline decoration-dotted hover:text-[#d1d4dc]" title="Go back to following the chart's settings">
-          Stop
-        </button>
-      </span>
-    )}
-    </>
-  );
-}
-
-/** The settings the variant changes, as "name: before → after" chips. */
-function ChangeChips({ items, onEdit }: { items: string[]; onEdit?: () => void }) {
-  if (!items.length) {
-    return (
-      <p className="mb-2 flex flex-wrap items-center gap-2 rounded border border-dashed border-[#363a45] px-3 py-2 text-[12px] text-[#b2b5be]">
-        Nothing to compare yet: the variant has the same settings as the chart, so the results below are the chart&apos;s own.
-        {onEdit && (
-          <button type="button" onClick={onEdit} className="rounded bg-[#2962ff] px-2 py-0.5 font-medium text-white hover:bg-[#1e53e5]">
-            Change a setting
-          </button>
-        )}
-      </p>
-    );
-  }
-  return (
-    <ul aria-label="Variant changes" className="mb-2 flex flex-wrap gap-1.5">
-      {items.map((item) => (
-        <li key={item} className="rounded bg-[#1e222d] px-2 py-0.5 text-[11px] text-[#b2b5be]">{item}</li>
-      ))}
-    </ul>
-  );
-}
-
-function Compare({
-  a,
-  b,
-  aTrades,
-  bTrades,
-  aResults,
-  bResults,
-  times,
-  selectedTradeId,
-  onSelectTrade,
-  onFocusTrade,
-  onShowVariantTrade,
-  changed,
-  money,
-  chartSettings,
-  variantSettings,
-  timeZone,
-  onLoadPreset,
-  onSavedPreset,
-  editor,
-  onReset,
-  onUse,
-  recorded,
-  recordedDays,
-  onShowRecordedTrade,
-}: {
-  a: TesterStats;
-  b: TesterStats;
-  aTrades: ArTrade[];
-  bTrades: ArTrade[];
-  aResults: TradeResult<ArTrade>[];
-  bResults: TradeResult<ArTrade>[];
-  times: number[];
-  selectedTradeId?: number;
-  onSelectTrade: (trade: ArTrade) => void;
-  onFocusTrade: (id: number | null) => void;
-  onShowVariantTrade?: (trade: ArTrade) => void;
-  changed: string[];
-  money: Money;
-  chartSettings: Partial<ArStrategyCfg> | undefined;
-  variantSettings: ArStrategyCfg;
-  timeZone: string;
-  onLoadPreset: (settings: Partial<ArStrategyCfg>) => void;
-  onSavedPreset: (settings: Partial<ArStrategyCfg>) => void;
-  editor: React.ReactNode;
-  onReset: () => void;
-  onUse: () => void;
-  recorded: RecordedFutures;
-  /** The span of the chart's loaded candles, for the date pickers in "This chart". */
-  recordedDays: { first: string; last: string } | null;
-  onShowRecordedTrade?: (focus: TradeFocus) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
-  const { backtest, start, close } = recorded;
-  const running = !!backtest && !backtest.comparisons && !backtest.error;
-  const runFutures = (refresh = false, fresh = false) => {
-    const nse = arMarket(timeZone).key === 'nse';
-    const settings = (cfg: Partial<ArStrategyCfg> | undefined): Partial<ArStrategyCfg> => ({
-      ...(nse ? dropGamma(cfg) : sharedPart(cfg)),
-      footprint: 'ticks',
-    });
-    const a = settings(chartSettings);
-    const b = settings(variantSettings);
-    void start(a, b, changes(arStrategyDefaults('Asia/Kolkata'), a, b), JSON.stringify(variantSettings), refresh, fresh);
-  };
-  const variantKey = JSON.stringify(variantSettings);
-  const stale = !!backtest && !backtest.error && backtest.settingsKey !== variantKey;
-  // "Recorded futures" / "Recorded stocks" stays chosen across a page refresh (`tv:testerRecorded`: false, or the kind;
-  // `true` from before stocks = futures): results are not stored (they are large and the recordings grow), so the run
-  // starts again when Compare opens.
-  const showRecorded = (kind: RecordedKind) => {
-    save('tv:testerRecorded', kind);
-    recorded.setKind(kind);
-    runFutures(true);
-  };
-  const showChart = () => {
-    save('tv:testerRecorded', false);
-    close();
-  };
-  useEffect(() => {
-    const saved = load<boolean | RecordedKind>('tv:testerRecorded', false);
-    if (backtest || !saved) return;
-    recorded.setKind(saved === 'stocks' ? 'stocks' : 'futures');
-    runFutures(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when Compare opens
-  }, []);
-  // Live update: while the recorded-futures view is open, a settings change re-runs it once edits pause.
-  const rerun = useRef(runFutures);
-  rerun.current = runFutures;
-  useEffect(() => {
-    if (!stale) return;
-    const timer = window.setTimeout(() => rerun.current(), 300);
-    return () => window.clearTimeout(timer);
-  }, [stale, variantKey]);
-  // A different date range replays the sessions inside it.
-  const rangeKey = `${recorded.range.from}|${recorded.range.to}|${recorded.live}`;
-  const firstRange = useRef(rangeKey);
-  useEffect(() => {
-    if (firstRange.current === rangeKey) return;
-    firstRange.current = rangeKey;
-    if (backtest) rerun.current();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the range changes
-  }, [rangeKey]);
-  const overlap = useMemo(() => tradeOverlap(aTrades, bTrades), [aTrades, bTrades]);
-  const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const r = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}R`;
-  const show = (s: TesterStats, label: string) =>
-    label === 'Trades' || (label === 'Net without the best 3' ? s.trades > 3 : s.trades > 0);
-  type Metric = [label: string, get: (s: TesterStats) => number, format: (x: number) => string, colorChange: boolean];
-  const headline: Metric[] = [
-    ['Net after costs', (s) => s.net, (x) => money(x), true],
-    ['Median / trade', (s) => s.medianNet, (x) => money(x), true],
-    ['Max drawdown', (s) => -s.maxDrawdown, (x) => money(x), true],
-    ['Trades', (s) => s.trades, (x) => String(x), false],
-    ['Win rate', (s) => s.winRate, pct, false],
-  ];
-  const details: Metric[] = [
-    ['Average / trade', (s) => s.avgNet, (x) => money(x), true],
-    ['Median R', (s) => s.medianR, r, true],
-    ['Net without the best 3', (s) => s.netWithoutTop3, (x) => money(x), true],
-  ];
-  const rows = showDetails ? [...headline, ...details] : headline;
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#1e222d] px-3 py-1.5">
-        <div role="group" aria-label="Compare on" className="flex overflow-hidden rounded border border-[#363a45] text-[12px]">
-          {([['chart', 'This chart'], ['futures', 'Recorded futures'], ['stocks', 'Recorded stocks']] as const).map(([key, text]) => {
-            const on = key === 'chart' ? !backtest : !!backtest && recorded.kind === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={on}
-                title={key === 'stocks' ? 'NSE cash stocks the AR trader records ticks for, sized at their future’s lot, NSE intraday costs' : undefined}
-                onClick={() => (key === 'chart' ? showChart() : on ? undefined : showRecorded(key))}
-                className={`px-2.5 py-1 ${on ? 'bg-[#2a2e39] text-[#d1d4dc]' : 'text-[#787b86] hover:text-[#d1d4dc]'}`}
-              >
-                {text}
-              </button>
-            );
-          })}
-        </div>
-        <SessionRange recorded={recorded} bounds={backtest ? undefined : recordedDays} />
-        {running && (
-          <button type="button" onClick={close} className="text-[12px] text-[#787b86] hover:text-[#d1d4dc]">
-            Cancel
-          </button>
-        )}
-        {backtest && !running && !stale && (
-          <button type="button" onClick={() => runFutures(true, true)} className="text-[12px] text-[#7ea4ff] hover:underline"
-            title="Replays every session from its recorded ticks, ignoring stored results. Results update by themselves when you change a variant setting.">
-            Run again
-          </button>
-        )}
-        <span className="mx-1 h-4 w-px bg-[#2a2e39]" aria-hidden />
-        <button
-          type="button"
-          aria-expanded={editing}
-          aria-controls="tester-variant-settings"
-          onClick={() => setEditing(!editing)}
-          className={`${compareButton} ${editing ? 'bg-[#2a2e39]' : ''}`}
-        >
-          Variant settings
-        </button>
-        <VariantPresets settings={variantSettings} onLoad={onLoadPreset} onSaved={onSavedPreset} />
-        <div className="ml-auto flex items-center gap-2">
-          {changed.length > 0 && (
-            <>
-              <button type="button" onClick={onReset} className="text-[12px] text-[#787b86] hover:text-[#d1d4dc]">
-                Reset
-              </button>
-              <button
-                type="button"
-                onClick={onUse}
-                className="rounded bg-[#2962ff] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[#1e53e5]"
-              >
-                Use variant on chart
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col tv-scroll overflow-auto lg:flex-row lg:overflow-hidden">
-        <div className="min-w-0 shrink-0 px-3 py-1.5 lg:flex-1 tv-scroll lg:overflow-auto">
-          <ChangeChips items={backtest ? backtest.settings : changed} onEdit={editing ? undefined : () => setEditing(true)} />
-          {backtest ? <RecordedFuturesBacktest recorded={recorded} onShowTrade={onShowRecordedTrade} /> : <>
-          <div className="tv-scroll max-w-[720px] overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr>
-                  {['Metric', 'Chart (A)', 'Variant (B)', 'Change'].map((h) => (
-                    <th key={h} scope="col" className={`${th} text-left`}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(([label, get, format, colorChange]) => {
-                  const showChart = show(a, label);
-                  const showVariant = show(b, label);
-                  const delta = get(b) - get(a);
-                  let change = '–';
-                  if (showChart && showVariant) {
-                    if (delta === 0) change = 'Same';
-                    else if (label === 'Trades') change = `${delta > 0 ? '+' : ''}${delta}`;
-                    else if (label === 'Win rate') change = `${delta > 0 ? '+' : '−'}${Math.round(Math.abs(delta) * 100)} pts`;
-                    else change = format(delta);
-                  }
-                  return (
-                    <tr key={label} className="border-t border-[#1e222d]">
-                      <th scope="row" className={`${td} text-left font-normal`}>
-                        {label}
-                      </th>
-                      <td className={td}>{showChart ? format(get(a)) : '–'}</td>
-                      <td className={td}>{showVariant ? format(get(b)) : '–'}</td>
-                      <td className={td} style={{ color: showChart && showVariant && colorChange ? tone(delta) : undefined }}>
-                        {change}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <button
-            type="button"
-            aria-expanded={showDetails}
-            onClick={() => setShowDetails(!showDetails)}
-            className="mt-1.5 py-1 text-[12px] text-[#7ea4ff] hover:underline"
-          >
-            {showDetails ? 'Fewer metrics' : 'More metrics and trade overlap'}
-          </button>
-          {showDetails && (
-            <div className="pb-1">
-              <p className="text-[12px] text-[#b2b5be]">
-                Trades in both: {overlap.both} · Chart only: {overlap.onlyA.length} · Variant only: {overlap.onlyB.length}
-              </p>
-              <p className="mt-1 text-[11px] text-[#787b86]">
-                A small trade sample can be noisy. Settings selected on these candles are tuned to this window.
-              </p>
-            </div>
-          )}
-          {changed.length > 0 && (
-            <TradeDelta
-              aTrades={aTrades}
-              bTrades={bTrades}
-              aResults={aResults}
-              bResults={bResults}
-              times={times}
-              money={money}
-              selectedTradeId={selectedTradeId}
-              onSelectTrade={onSelectTrade}
-              onFocusTrade={onFocusTrade}
-              onShowVariantTrade={onShowVariantTrade}
-            />
-          )}
-          </>}
-        </div>
-        <div
-          id="tester-variant-settings"
-          aria-label="Variant settings"
-          role="region"
-          hidden={!editing}
-          className="shrink-0 border-t border-[#2a2e39] px-3 py-2 lg:w-[min(42%,560px)] tv-scroll lg:overflow-auto lg:border-l lg:border-t-0"
-        >
-          {editing && editor}
-        </div>
       </div>
     </div>
   );

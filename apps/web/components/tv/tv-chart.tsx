@@ -1803,7 +1803,7 @@ export function TvChart({
         ? stackedZones(bars, footprints, { ratio: arStackCfg?.mult ?? 3, minRows: arStackCfg?.length || 3 })
         : [];
     // The strategy reads stacks at its own `stackRatio` (3:1 by default, as the AR trader's fixed 3:1 in core.ts) × 3
-    // rows, whatever the drawing is set to; each ratio is computed once, so a Compare variant can use another one.
+    // rows, whatever the drawing is set to; each ratio is computed once, so another preset can use another one.
     const drawRatio = arStackCfg?.mult ?? 3;
     const drawRows = arStackCfg?.length || 3;
     const zonesByRatio = new Map<number, ReturnType<typeof stackedZones>>();
@@ -1934,7 +1934,7 @@ export function TvChart({
       /** Gamma's mode and what it changes compared with the other mode (null without snapshots). */
       gammaMode: arStratCfg ? gammaMode : null,
       gammaEffect,
-      /** The Strategy Tester's Compare: the same candles and levels, other settings. */
+      /** A trade opened from /ar: the same candles and levels, other settings. */
       runStrat,
     };
   }, [
@@ -3113,16 +3113,15 @@ export function TvChart({
   // AR model layers → primitive. `arFocus`: the trade hovered in the Strategy Tester.
   const [arFocus, setArFocus] = useState<number | null>(null);
   const [arReview, setArReview] = useState<{ symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir'] } | null>(null);
-  // A trade the chart's own run does not hold (a Compare variant's), drawn like the others: re-found from the variant's
-  // settings on this chart's data (`cfg`), or the finished trade itself (`trade`). Its id is -1.
+  // A trade the chart's own run does not hold (a preset's, from /ar), drawn like the others: re-found from the
+  // preset's settings on this chart's data. Its id is -1.
   const [arExtraReq, setArExtraReq] = useState<{
-    symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir']; cfg?: Partial<ArStrategyCfg>; trade?: ArTrade;
+    symbol: string; tfId: string; entryTime: number; dir: ArTrade['dir']; cfg: Partial<ArStrategyCfg>;
   } | null>(null);
   const arExtra = useMemo(() => {
     const r = arExtraReq;
     if (!r || r.symbol !== symbol || r.tfId !== tfId) return null;
-    const trade = r.trade
-      ?? arState?.runStrat?.(r.cfg)?.trades.find((t) => t.dir === r.dir && bars[t.entryIndex]?.time === r.entryTime);
+    const trade = arState?.runStrat?.(r.cfg)?.trades.find((t) => t.dir === r.dir && bars[t.entryIndex]?.time === r.entryTime);
     return trade ? { ...trade, id: -1 } : null;
   }, [arExtraReq, arState, bars, symbol, tfId]);
   const selectedArTrade = arReview?.symbol === symbol && arReview.tfId === tfId
@@ -3312,6 +3311,13 @@ export function TvChart({
       setTradeFocus(null);
       pendingReviewRef.current = { f, since: Date.now() };
       setReviewTick((n) => n + 1);
+      // only the AR Strategy can draw it: a chart without it (or with it hidden) gets it
+      const strat = indicators.find((i) => i.type === 'arstrat');
+      if (!strat) setIndicators((list) => (list.some((i) => i.type === 'arstrat') ? list : [...list, makeIndicator('arstrat', list)]));
+      else if (strat.hidden || hiddenAll(strat.id)) {
+        setRevealed((list) => (list.includes(strat.id) ? list : [...list, strat.id]));
+        setIndicators((list) => list.map((i) => (i.type === 'arstrat' ? { ...i, hidden: false } : i)));
+      }
     } else {
       pendingReviewRef.current = null;
       setTradeFocus(f);
@@ -3360,7 +3366,7 @@ export function TvChart({
     const id = window.setTimeout(() => goToTimeRef.current(at, f.symbol), 50);
     return () => window.clearTimeout(id);
   }, [symbol, tradeBarsReady, tradeJumpTick, raw.key]);
-  // A trade opened "as the strategy draws it" (Compare's recorded futures): find it in the chart's own run, or in a run
+  // A trade opened "as the strategy draws it" (the AR Strategy page's replays): find it in the chart's own run, or in a run
   // of the variant's settings; the footprints may still be loading, so keep looking for a few seconds, then fall back
   // to the paper-trade review.
   useEffect(() => {
@@ -3549,12 +3555,6 @@ export function TvChart({
   const lotSize = meta?.lotSize;
   const tickSize = meta?.tickSize;
   const testerContract = useMemo(() => (lotSize ? { lotSize, tickSize } : undefined), [lotSize, tickSize]);
-  const runStrat = arState?.runStrat;
-  const runVariant = useCallback(
-    // the same gamma rule as the chart's own run, so a variant equal to the chart gives the chart's result
-    (arStrat: Partial<ArStrategyCfg>) => (runStrat ? runStrat(dropGamma(arStrat)) : null),
-    [runStrat],
-  );
   useEffect(() => {
     arPrimRef.current?.setState(
       arState
@@ -5241,7 +5241,7 @@ export function TvChart({
   useEffect(() => {
     setTesterOpen(load<boolean>('tv:testerDrawerOpen', false));
     const savedTab = load<string>('tv:testerTab', 'overview');
-    if (savedTab === 'overview' || savedTab === 'trades' || savedTab === 'compare' || savedTab === 'costs') setTesterTabState(savedTab);
+    if (savedTab === 'overview' || savedTab === 'trades' || savedTab === 'costs') setTesterTabState(savedTab);
     setArPanelOpen(load<number>('tv:arPanelOpen', 1) !== 0);
   }, []);
   const showTester = (open: boolean) => {
@@ -5299,20 +5299,6 @@ export function TvChart({
     pendingReviewRef.current = null;
     setTradeFocus(null);
     setArExtraReq(null);
-    setArReview({ symbol, tfId, entryTime, dir: trade.dir });
-    if (!compact) showArPanel(true);
-    setArGammaPin(tradeGamma(trade));
-    goToBar(trade.entryIndex, true, true);
-  };
-  /** Strategy Tester → Compare: a trade only the variant takes is not in the chart's run, so it is drawn beside the
-   *  chart's own trades, as the strategy draws them (the trade is kept, on this chart only). */
-  const showVariantTrade = (trade: ArTrade) => {
-    const entryTime = bars[trade.entryIndex]?.time;
-    if (entryTime == null) return;
-    pendingTradeRef.current = null;
-    pendingReviewRef.current = null;
-    setTradeFocus(null);
-    setArExtraReq({ symbol, tfId, entryTime, dir: trade.dir, trade });
     setArReview({ symbol, tfId, entryTime, dir: trade.dir });
     if (!compact) showArPanel(true);
     setArGammaPin(tradeGamma(trade));
@@ -6382,8 +6368,6 @@ export function TvChart({
                   cfg={stratInd}
                   hidden={!!stratInd && (!!stratInd.hidden || hiddenAll(stratInd.id))}
                   result={arState?.strat ?? null}
-                  runVariant={runVariant}
-                  onCfg={(c) => setIndicators((list) => list.map((i) => (i.id === c.id ? c : i)))}
                   onAdd={() =>
                     setIndicators((list) =>
                       list.some((i) => i.type === 'arstrat') ? list : [...list, makeIndicator('arstrat', list)],
@@ -6402,8 +6386,6 @@ export function TvChart({
                   selectedTradeId={selectedArTrade?.id}
                   onSelectTrade={reviewArTrade}
                   onFocusTrade={setArFocus}
-                  onShowVariantTrade={showVariantTrade}
-                  onShowTrade={(f) => showTradeRef.current(f)}
                   costs={testerCosts}
                   onCosts={updateTesterCosts}
                   onClose={() => showTester(false)}

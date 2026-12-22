@@ -1,0 +1,529 @@
+'use client';
+
+import Link from 'next/link';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
+import { dropGamma, readShared, sameCfg, untestedLive, writeShared } from '../../lib/tv/ar-shared';
+import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
+import { makeIndicator } from '../../lib/tv/indicator-defs';
+import { openOnChart } from '../../lib/tv/open-chart';
+import { DEFAULT_DAYS, DEFAULT_RANGE, type DayRange } from '../../lib/tv/recorded-run';
+import { load, save as store } from '../../lib/tv/storage';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { ArStrategyFields } from '../tv/indicator-dialog';
+import { SETTING, changes } from '../tv/strategy-tester-panel';
+import { Results, type Side } from './results';
+import { Dialog, Switch, button, field, link, money, plural, primary, tone } from './ui';
+import { type Preset, idOf, useArPresets } from './use-ar-presets';
+import { useReplay } from './use-replay';
+
+/**
+ * The AR Strategy page: the presets of one market on the left, the open one replayed over the recorded sessions on the
+ * right, compared with another. Futures and stocks each have their own presets; any number can paper trade live.
+ */
+
+type Settings = Partial<ArStrategyCfg>;
+
+const TZ = 'Asia/Kolkata';
+const DEFAULTS = arStrategyDefaults(TZ);
+/** Every setting written out, as a replay (recorded ticks only) runs it. */
+const full = (cfg: Settings): Settings => ({ ...dropGamma({ ...DEFAULTS, ...migrateLocations(cfg) }), footprint: 'ticks' });
+
+/** What the page remembers in this browser. */
+interface View {
+  market: PresetMarket;
+  /** The open preset, and what it is compared with ('none', 'chart' or a preset), per market. */
+  open: Partial<Record<PresetMarket, string>>;
+  compare: Partial<Record<PresetMarket, string>>;
+  range: DayRange;
+  settings: boolean;
+  /** Edits not saved yet, by preset. */
+  drafts: Record<string, Settings>;
+}
+const VIEW = 'ar:view';
+const NEW_VIEW: View = { market: 'futures', open: {}, compare: {}, range: DEFAULT_RANGE, settings: false, drafts: {} };
+
+const MARKETS: { id: PresetMarket; label: string; one: string }[] = [
+  { id: 'futures', label: 'Futures', one: 'future' },
+  { id: 'stocks', label: 'Stocks', one: 'stock' },
+];
+
+const appliedOn = (ms: number) =>
+  new Date(ms).toLocaleString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+type Ask =
+  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset }
+  | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
+  | { kind: 'delete'; preset: Preset };
+
+export function ArStrategyPage() {
+  const store$ = useArPresets();
+  const { presets, live } = store$;
+  const [view, setViewState] = useState<View | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [chartCfg, setChartCfg] = useState<Settings | null>(null);
+  const setView = (patch: Partial<View> | ((v: View) => Partial<View>)) =>
+    setViewState((v) => {
+      const next = { ...v!, ...(typeof patch === 'function' ? patch(v!) : patch) };
+      store(VIEW, next);
+      return next;
+    });
+
+  // where this browser left off; the address (?tab=stocks&preset=…) wins
+  useEffect(() => {
+    const saved = { ...NEW_VIEW, ...load<Partial<View>>(VIEW, {}) };
+    const q = new URLSearchParams(window.location.search);
+    const tab = q.get('tab');
+    const market = isPresetMarket(tab) ? tab : saved.market;
+    const name = q.get('preset');
+    setViewState({ ...saved, market, open: name ? { ...saved.open, [market]: presetId(name, market) } : saved.open });
+    setChartCfg(readShared());
+  }, []);
+
+  const market = view?.market ?? 'futures';
+  const one = MARKETS.find((m) => m.id === market)!.one;
+  const mine = useMemo(() => (presets ?? []).filter((p) => p.market === market), [presets, market]);
+  const liveOf = (p: Pick<Preset, 'name' | 'market'>) => live?.lives.find((l) => presetId(l.name, l.market) === idOf(p));
+  const canTrade = live?.traded.includes(market) ?? false;
+  const selected = mine.find((p) => idOf(p) === view?.open[market]) ?? mine.find((p) => liveOf(p)) ?? mine[0] ?? null;
+  const draft = selected ? view?.drafts[idOf(selected)] : undefined;
+  const settings = draft ?? selected?.settings ?? null;
+  const unsaved = !!selected && !!draft && !sameCfg(full(draft), full(selected.settings));
+
+  // compared with: what was picked, else another preset that is live, else nothing
+  const others = mine.filter((p) => p !== selected);
+  const picked = view?.compare[market];
+  const compareId =
+    picked === 'none' || (picked === 'chart' && chartCfg) || others.some((p) => idOf(p) === picked)
+      ? picked!
+      : (others.find((p) => liveOf(p)) ? idOf(others.find((p) => liveOf(p))!) : 'none');
+  const comparePreset = others.find((p) => idOf(p) === compareId);
+  const compared: Side | null =
+    compareId === 'chart' ? { name: 'The chart’s settings', cfg: full(chartCfg!) } : comparePreset ? { name: comparePreset.name, cfg: full(comparePreset.settings) } : null;
+  const side: Side | null = selected && settings ? { name: selected.name, cfg: full(settings) } : null;
+
+  const range = view?.range ?? DEFAULT_RANGE;
+  const { replay, tallyOf, runAgain } = useReplay(market, range, compared?.cfg ?? null, view ? (side?.cfg ?? null) : null, mine.map((p) => full(p.settings)));
+
+  useEffect(() => {
+    if (!view || !presets) return;
+    const q = new URLSearchParams({ tab: market, ...(selected ? { preset: selected.name } : {}) });
+    window.history.replaceState(window.history.state, '', `/ar?${q}`);
+  }, [view, presets, market, selected]);
+
+  if (!view || (!presets && !store$.error)) return <div className="ar-page p-6 text-[13px] text-[#9598a1]">Opening your presets…</div>;
+  if (!presets) {
+    return (
+      <div className="ar-page p-6 text-[13px]" role="alert">
+        Your presets could not be opened: {store$.error}{' '}
+        <button type="button" onClick={() => void store$.reload()} className={link}>Try again</button>
+      </div>
+    );
+  }
+
+  const act = async (work: () => Promise<unknown>, done?: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await work();
+      setAsk(null);
+      if (done) setMessage({ text: done });
+    } catch (e) {
+      setAsk(null);
+      setMessage({ text: e instanceof Error ? e.message : String(e), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id } }));
+  const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
+  const edit = (next: Settings) => selected && setView((v) => ({ drafts: { ...v.drafts, [idOf(selected)]: next } }));
+  const saveNow = async (p: Preset, next: Settings) => {
+    await store$.save({ name: p.name, market: p.market, settings: full(next) });
+    dropDraft(idOf(p));
+  };
+  const showOnChart = (focus: TradeFocus) => {
+    if (!openOnChart(focus)) setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
+  };
+  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, rename?: Preset) =>
+    setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, rename });
+  const submitName = (name: string) => {
+    if (ask?.kind !== 'name') return;
+    const { rename } = ask;
+    const next = { name, market: ask.market, settings: rename ? rename.settings : full(ask.settings) };
+    void act(async () => {
+      await store$.save(next, rename?.name);
+      setView((v) => {
+        const old = rename && v.drafts[idOf(rename)];
+        const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
+        if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
+        return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, drafts };
+      });
+    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
+  };
+  const toggleLive = (p: Preset, on: boolean) => {
+    if (on) {
+      const d = view.drafts[idOf(p)];
+      setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
+    } else void act(() => store$.setLive(p, false), `“${p.name}” is off. It takes no new trades; an open one is managed to its exit.`);
+  };
+
+  const liveCount = live?.lives.length ?? 0;
+  const liveHere = selected && liveOf(selected);
+  const outdated = !!liveHere && liveHere.outdated;
+  const diff = side && compared ? changes(DEFAULTS, compared.cfg, side.cfg) : [];
+  const symbols = replay.items ? new Set(replay.items.map((i) => i.session.market)).size : 0;
+  const livesFutures = live?.lives.filter((l) => l.market === 'futures') ?? [];
+
+  return (
+    <div className="ar-page flex min-h-[calc(100vh-4rem)] flex-col">
+      <h1 className="sr-only">AR Strategy</h1>
+      <div className="flex items-center justify-between border-b border-[#2a2e39] px-4">
+        <nav aria-label="Market" className="flex">
+          {MARKETS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              aria-current={m.id === market ? 'page' : undefined}
+              onClick={() => {
+                setMessage(null);
+                setView({ market: m.id });
+              }}
+              className={`min-h-11 border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </nav>
+        {live && (
+          <Link href="/ar-auto" className="rounded text-[13px] text-[#42bda8] hover:underline">
+            {liveCount ? `${liveCount} live · see ${liveCount === 1 ? 'its' : 'their'} trades` : 'Nothing live · see past trades'}
+          </Link>
+        )}
+      </div>
+
+      <div className="flex flex-1 flex-col lg:flex-row">
+        <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[264px] lg:border-b-0 lg:border-r">
+          <div className="flex items-center justify-between px-3.5">
+            <h2 className="text-[14px] font-semibold text-white">{market === 'stocks' ? 'Stock' : 'Futures'} presets</h2>
+            <button type="button" onClick={() => askName('New preset', 'Create', '', {})} className={`${link} min-h-8 px-1 text-[13px]`}>+ New</button>
+          </div>
+          {mine.length > 0 && (
+            <div className="mt-1 flex justify-between px-3.5 text-[12px] text-[#9598a1]"><span>Net after costs</span><span>Live</span></div>
+          )}
+          <ul className="mt-1 max-h-[40vh] overflow-auto lg:max-h-none">
+            {mine.map((p) => {
+              const t = tallyOf(full(p.settings));
+              const on = !!liveOf(p);
+              return (
+                <li key={idOf(p)} className={`flex items-center gap-2 pr-3.5 ${p === selected ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
+                  <button type="button" aria-current={p === selected ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                    <span className="block truncate text-[13px] font-semibold text-[#d1d4dc]" title={p.name}>{p.name}</span>
+                    <span className="block text-[12px] tabular-nums text-[#9598a1]">
+                      {t ? <><span className={tone(t.net)}>{money(t.net)}</span> · {plural(t.count, 'trade')}</> : '–'}
+                    </span>
+                  </button>
+                  <Switch
+                    on={on}
+                    label={`${p.name} live`}
+                    disabled={busy || (!canTrade && !on)}
+                    title={canTrade || on ? undefined : 'Stocks are recorded, but the trader cannot trade them yet'}
+                    onChange={(next) => toggleLive(p, next)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-3 px-3.5 text-[12px] leading-snug text-[#9598a1]">
+            {canTrade
+              ? `Live presets paper trade every ${one} at the same time, each in its own account.`
+              : 'Stock presets can’t go live yet: the trader records stocks but doesn’t trade them.'}
+          </p>
+          {market === 'futures' && live?.trader === 'one' && livesFutures.length > 1 && (
+            <p role="status" className="mt-2 px-3.5 text-[12px] leading-snug text-[#f5a623]">
+              The trader now deployed follows one preset only: {livesFutures[0]!.name}. The others start once the new version is deployed.
+            </p>
+          )}
+        </aside>
+
+        <div className="min-w-0 flex-1 px-4 py-3 lg:px-5">
+          {message && (
+            <p role={message.bad ? 'alert' : 'status'} className={`mb-3 flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-[13px] ${message.bad ? 'border-[#f7525f]/50 text-[#f7a1a8]' : 'border-[#26a69a]/40 text-[#8fd3ca]'}`}>
+              {message.text}
+              <button type="button" aria-label="Dismiss" onClick={() => setMessage(null)} className="px-1">×</button>
+            </p>
+          )}
+          {!selected || !settings || !side ? (
+            <Empty
+              stocks={market === 'stocks'}
+              futures={presets.filter((p) => p.market === 'futures')}
+              onNew={() => askName('New preset', 'Create', '', {})}
+              onCopy={(p) => askName(`Copy “${p.name}” to stocks`, 'Copy', p.name, p.settings, 'stocks')}
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="min-w-0 truncate text-[18px] font-bold text-white">{selected.name}</h2>
+                {unsaved && <span className="text-[13px] text-[#f5a623]">Not saved</span>}
+                <div className="ml-auto flex items-center gap-2">
+                  <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
+                  <button type="button" disabled={!unsaved || busy} onClick={() => void act(() => saveNow(selected, settings), `Saved “${selected.name}”.`)} className={primary}>Save</button>
+                  <More
+                    items={[
+                      ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings)],
+                      ...(unsaved ? [['Undo changes', () => dropDraft(idOf(selected))] as const] : []),
+                      ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, selected)],
+                      [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
+                      ['Use on the chart', () => {
+                        writeShared(full(settings));
+                        setChartCfg(readShared());
+                        setMessage({ text: 'The chart’s AR Strategy now uses these settings.' });
+                      }],
+                      ['Run again', () => runAgain(true)],
+                      ['Delete', liveHere ? null : () => setAsk({ kind: 'delete', preset: selected })],
+                    ]}
+                    note={liveHere ? 'Switch it off to rename or delete it.' : undefined}
+                  />
+                </div>
+              </div>
+              {outdated && (
+                <p className="mt-1 text-[13px] text-[#f5a623]">
+                  Live with the version from {appliedOn(liveHere!.appliedAt)}.{' '}
+                  <button type="button" disabled={busy} onClick={() => toggleLive(selected, true)} className={link}>Use the saved version</button>
+                </p>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
+                <label htmlFor="ar-compare">Compare with</label>
+                <select id="ar-compare" value={compareId} onChange={(e) => setView((v) => ({ compare: { ...v.compare, [market]: e.target.value } }))} className={`${field} max-w-[220px]`}>
+                  <option value="none">Nothing</option>
+                  {others.map((p) => <option key={idOf(p)} value={idOf(p)}>{p.name}{liveOf(p) ? ' (live)' : ''}</option>)}
+                  {chartCfg && <option value="chart">The chart’s settings</option>}
+                </select>
+                <label htmlFor="ar-days">over</label>
+                <select id="ar-days" value={range.mode} onChange={(e) => setView({ range: { ...range, mode: e.target.value as DayRange['mode'] } })} className={field}>
+                  <option value="recent">Last {DEFAULT_DAYS} days</option>
+                  <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>
+                  <option value="all">All recorded days</option>
+                  <option value="dates">Choose dates</option>
+                </select>
+                {range.mode === 'dates' && (
+                  <>
+                    <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setView({ range: { ...range, from: e.target.value } })} className={field} />
+                    <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
+                  </>
+                )}
+                {replay.running ? (
+                  <span role="status" className="flex items-center gap-2">
+                    {replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…'}
+                    <span className="h-1 w-24 overflow-hidden rounded bg-[#2a2e39]">
+                      <span className="block h-full bg-[#2962ff] transition-all" style={{ width: replay.total ? `${(100 * replay.done) / replay.total}%` : 0 }} />
+                    </span>
+                  </span>
+                ) : replay.items && <span>{plural(symbols, one)}, {plural(replay.items.length, 'session')}</span>}
+              </div>
+              {compared && <Different items={diff} />}
+
+              {replay.error && (
+                <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{replay.error} <button type="button" onClick={() => runAgain()} className={link}>Try again</button></p>
+              )}
+              {replay.items && (
+                <div className={replay.running ? 'opacity-50' : ''} aria-busy={replay.running}>
+                  <Results items={replay.items} preset={side} compared={compared} onOpen={showOnChart} />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {view.settings && selected && settings && (
+          <aside aria-label="Settings" className="fixed inset-y-0 right-0 z-30 flex w-[min(420px,100vw)] flex-col border-l border-[#2a2e39] bg-[#131722] shadow-2xl xl:sticky xl:inset-auto xl:top-16 xl:z-0 xl:h-[calc(100vh-4rem)] xl:shrink-0 xl:shadow-none">
+            <div className="flex items-center justify-between border-b border-[#2a2e39] px-4 py-2.5">
+              <h2 className="text-[14px] font-semibold text-white">Settings</h2>
+              <button type="button" aria-label="Close settings" onClick={() => setView({ settings: false })} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto px-4 py-2" data-tv-ui>
+              <ArStrategyFields
+                key={idOf(selected)}
+                cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
+                timeZone={TZ}
+                baseline={compared ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
+                onChange={(c) => edit({ ...(c.arStrat ?? {}) })}
+              />
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {ask?.kind === 'name' && (
+        <NameDialog
+          title={ask.title}
+          action={ask.action}
+          initial={ask.name}
+          busy={busy}
+          taken={(name) => presets.some((p) => idOf(p) === presetId(name, ask.market) && p !== ask.rename)}
+          onClose={() => setAsk(null)}
+          onSubmit={submitName}
+        />
+      )}
+      {ask?.kind === 'live' && (
+        <Dialog title={`Paper trade “${ask.preset.name}” live?`} onClose={() => setAsk(null)}>
+          <p className="mt-2 leading-relaxed">
+            It trades every {one} from the next confirmed setup, in its own paper account. Presets already live keep running.
+          </p>
+          {live && !live.enabled && <p className="mt-2 text-[#f5a623]">“Take new trades” is off on AR auto, so nothing is traded until you turn it on.</p>}
+          {live?.trader === 'one' && livesFutures.some((l) => presetId(l.name, l.market) !== idOf(ask.preset)) && (
+            <p className="mt-2 text-[#f5a623]">The trader now deployed follows only {livesFutures[0]!.name}. This one starts once the new version is deployed.</p>
+          )}
+          {untestedLive(ask.settings).length > 0 && (
+            <details className="mt-2 text-[#b2b5be]">
+              <summary className="cursor-pointer">{plural(untestedLive(ask.settings).length, 'setting')} not run live before</summary>
+              <p className="mt-1">{untestedLive(ask.settings).map((k) => SETTING[k as keyof ArStrategyCfg] ?? k).join(', ')}.</p>
+            </details>
+          )}
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setAsk(null)} className={button}>Cancel</button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act(async () => {
+                if (ask.unsaved) await saveNow(ask.preset, ask.settings);
+                await store$.setLive(ask.preset, true);
+              }, `“${ask.preset.name}” is live.`)}
+              className={primary}
+            >
+              {ask.unsaved ? 'Save and go live' : 'Go live'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {ask?.kind === 'delete' && (
+        <Dialog title={`Delete “${ask.preset.name}”?`} onClose={() => setAsk(null)}>
+          <p className="mt-2">Its settings are removed for good. Trades it took stay on AR auto.</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setAsk(null)} className={button}>Cancel</button>
+            <button type="button" disabled={busy} onClick={() => void act(async () => { await store$.remove(ask.preset); dropDraft(idOf(ask.preset)); }, `Deleted “${ask.preset.name}”.`)} className={`${primary} bg-[#c62f3b] hover:bg-[#a82630]`}>Delete</button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+const FIRST_CHIPS = 6;
+
+/** The settings that differ from the compared preset, before → after. */
+function Different({ items }: { items: string[] }) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return <p className="mt-2 text-[13px] text-[#9598a1]">Same settings as the preset it is compared with.</p>;
+  const shown = all ? items : items.slice(0, FIRST_CHIPS);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+      <span className="text-[13px] text-[#9598a1]">Different:</span>
+      {shown.map((item) => <span key={item} className="rounded bg-[#1e222d] px-2 py-1">{item}</span>)}
+      {items.length > FIRST_CHIPS && (
+        <button type="button" onClick={() => setAll(!all)} className={`${link} px-1 py-1`}>{all ? 'Fewer' : `${items.length - FIRST_CHIPS} more`}</button>
+      )}
+    </div>
+  );
+}
+
+function Empty({ stocks, futures, onNew, onCopy }: { stocks: boolean; futures: Preset[]; onNew: () => void; onCopy: (p: Preset) => void }) {
+  return (
+    <div className="max-w-[520px] py-6 text-[14px]">
+      <h2 className="text-[18px] font-bold text-white">No {stocks ? 'stock' : 'futures'} presets yet</h2>
+      <p className="mt-2 text-[#b2b5be]">
+        {stocks && futures.length ? 'Start from the standard settings, or copy a futures preset and change it for stocks.' : 'Start from the standard settings and change what you want to test.'}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onNew} className={primary}>New preset</button>
+        {stocks && futures.length > 0 && (
+          <select
+            aria-label="Copy a futures preset"
+            value=""
+            onChange={(e) => {
+              const p = futures.find((x) => idOf(x) === e.target.value);
+              if (p) onCopy(p);
+            }}
+            className={field}
+          >
+            <option value="">Copy a futures preset…</option>
+            {futures.map((p) => <option key={idOf(p)} value={idOf(p)}>{p.name}</option>)}
+          </select>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function More({ items, note }: { items: readonly (readonly [string, (() => void) | null])[]; note?: string }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      const el = ref.current;
+      if (!el?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !el.contains(e.target as Node)) el.open = false;
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  return (
+    <details ref={ref} className="relative">
+      <summary aria-label="More" className={`${button} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>•••</summary>
+      <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[13px] shadow-xl">
+        {items.map(([label, run]) => (
+          <button
+            key={label}
+            type="button"
+            disabled={!run}
+            onClick={() => {
+              if (ref.current) ref.current.open = false;
+              run?.();
+            }}
+            className="block min-h-9 w-full px-3 text-left hover:bg-[#2a2e39] disabled:text-[#5d606b] disabled:hover:bg-transparent"
+          >
+            {label}
+          </button>
+        ))}
+        {note && <p className="px-3 py-1.5 text-[12px] text-[#9598a1]">{note}</p>}
+      </div>
+    </details>
+  );
+}
+
+function NameDialog({ title, action, initial, busy, taken, onClose, onSubmit }: {
+  title: string;
+  action: string;
+  initial: string;
+  busy: boolean;
+  taken: (name: string) => boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const [name, setName] = useState(initial);
+  const trimmed = name.trim();
+  const problem = trimmed && taken(trimmed) ? 'That name is already used.' : '';
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (trimmed && !problem) onSubmit(trimmed);
+  };
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <form onSubmit={submit}>
+        <label htmlFor="ar-name" className="mt-3 block text-[#b2b5be]">Name</label>
+        <input id="ar-name" autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} aria-describedby="ar-name-problem" className={`${field} mt-1 w-full`} />
+        <p id="ar-name-problem" aria-live="polite" className="mt-1 min-h-5 text-[12px] text-[#f7a1a8]">{problem}</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={button}>Cancel</button>
+          <button type="submit" disabled={!trimmed || !!problem || busy} className={primary}>{action}</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
