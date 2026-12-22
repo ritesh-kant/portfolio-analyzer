@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import { type PresetMarket, presetId } from '../../lib/tv/ar-presets';
 
@@ -42,10 +42,19 @@ export function useArPresets() {
   const [live, setLiveState] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
 
+  // a read that started before a change was made would put the old list back
+  const changes = useRef(0);
+
   const reload = useCallback(async () => {
+    const before = changes.current;
     try {
       const [p, l] = await Promise.all([api<{ presets: Preset[] }>(PRESETS), api<LiveState>(LIVE)]);
-      setPresets(p.presets);
+      if (changes.current !== before) return;
+      // the server lists them by last save: one already shown keeps its place
+      setPresets((shown) => {
+        const place = new Map((shown ?? []).map((x, i) => [idOf(x), i] as const));
+        return [...p.presets].sort((x, y) => (place.get(idOf(x)) ?? Infinity) - (place.get(idOf(y)) ?? Infinity) || 0);
+      });
       setLiveState(l);
       setError('');
     } catch (e) {
@@ -56,6 +65,7 @@ export function useArPresets() {
 
   /** Save (or overwrite) a preset; `rename` = the name it had. */
   const save = async (preset: Omit<Preset, 'updatedAt'>, rename?: string) => {
+    changes.current++;
     await api(PRESETS, { method: 'POST', body: JSON.stringify({ ...preset, rename }) });
     const next: Preset = { ...preset, updatedAt: Date.now() };
     const old = rename ? presetId(rename, preset.market) : idOf(next);
@@ -67,11 +77,14 @@ export function useArPresets() {
     if (live?.lives.some((l) => presetId(l.name, l.market) === idOf(next))) setLiveState(await api<LiveState>(LIVE));
   };
   const remove = async (preset: Preset) => {
+    changes.current++;
     await api(`${PRESETS}?name=${encodeURIComponent(preset.name)}&market=${preset.market}`, { method: 'DELETE' });
     setPresets((list) => (list ?? []).filter((p) => idOf(p) !== idOf(preset)));
   };
-  const setLive = async (preset: Pick<Preset, 'name' | 'market'>, on: boolean) =>
+  const setLive = async (preset: Pick<Preset, 'name' | 'market'>, on: boolean) => {
+    changes.current++;
     setLiveState(await api<LiveState>(LIVE, { method: 'POST', body: JSON.stringify({ name: preset.name, market: preset.market, on }) }));
+  };
 
   return { presets, live, error, reload, save, remove, setLive };
 }

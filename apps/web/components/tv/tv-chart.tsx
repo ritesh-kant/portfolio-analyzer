@@ -255,6 +255,7 @@ import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
 import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
 import { type GammaScope, type GammaSnap, gammaLevelInfo, gammaSet } from '../../lib/tv/gamma-history';
 import { type TradeFocus, parseTradeParam } from '../../lib/tv/trade-focus';
+import { inTab } from '../../lib/tv/open-chart';
 import { stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
@@ -1285,6 +1286,8 @@ export function TvChart({
         tfChanged: boolean;
         goTo?: number;
         trade?: TradeFocus;
+        /** The browser tab `trade` is for (AR Strategy's own chart tab); absent = every chart. */
+        tab?: string;
         live?: boolean;
         xhair?: XhairMsg | null;
         view?: { from: number; to: number };
@@ -1306,6 +1309,7 @@ export function TvChart({
       }
       // a trade was picked in another pane's trade list: this pane shows the same trade (symbol, moment, gamma)
       if (e.data.trade) {
+        if (e.data.tab && !inTab(e.data.tab)) return;
         showTradeRef.current(e.data.trade, false);
         return;
       }

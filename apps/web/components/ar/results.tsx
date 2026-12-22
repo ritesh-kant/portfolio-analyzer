@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { ArStrategyCfg, RefusalKey } from '../../lib/tv/ar-strategy';
+import type { ArStrategyCfg, LocationSource, RefusalKey } from '../../lib/tv/ar-strategy';
 import {
   type ConfirmedLocation,
   DROP_STEPS,
@@ -33,6 +33,8 @@ const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breake
 const wide = 'hidden sm:table-cell';
 const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
 const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
+const chip = (on: boolean) =>
+  `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
 /** The preset's replay: four numbers, its trades, and where the other setups stopped. */
 export function Results({ items, preset, compared, onOpen }: {
@@ -43,22 +45,35 @@ export function Results({ items, preset, compared, onOpen }: {
   onOpen: (focus: TradeFocus) => void;
 }) {
   const [all, setAll] = useState(false);
+  /** The location whose trades are listed; null = every one. */
+  const [place, setPlace] = useState<LocationSource | null>(null);
   const covered = items.filter((i): i is Extract<RecordedComparison, { a: unknown }> => 'a' in i);
   const skipped = items.filter((i) => 'skipped' in i);
   if (!covered.length) return <p className="mt-6 text-[13px] text-[#b2b5be]">No recorded sessions in these days.</p>;
   const a = recordedStats(covered.flatMap((i) => i.a));
   const b = recordedStats(covered.flatMap((i) => i.b));
   const pct = (n: number) => `${Math.round(100 * n)}%`;
-  const cards = [
+  const won = covered.flatMap((i) => i.b).filter((t) => t.net > 0).length;
+  const lost = covered.flatMap((i) => i.b).filter((t) => t.net < 0).length;
+  const cards: { name: string; value: string; note?: string; was: string; color?: string; hint?: string }[] = [
     { name: 'Net after costs', value: money(b.net), was: money(a.net), color: tone(b.net), hint: b.gross != null && b.costs != null ? `${money(b.gross)} before costs, ${money(b.costs)} costs` : undefined },
     { name: 'Trades', value: String(b.count), was: String(a.count) },
     { name: 'Median per trade', value: b.count ? money(b.median) : '–', was: a.count ? money(a.median) : '–', color: b.count ? tone(b.median) : undefined, hint: 'Half the trades made more than this, half made less' },
-    { name: 'Win rate', value: b.count ? pct(b.winRate) : '–', was: a.count ? pct(a.winRate) : '–' },
+    { name: 'Win rate', value: b.count ? pct(b.winRate) : '–', note: b.count ? `${won} won · ${lost} lost` : undefined, was: a.count ? pct(a.winRate) : '–' },
   ];
   const trades = covered
     .flatMap((item) => recordedPairs(item.a, item.b).map((pair) => ({ ...pair, session: item.session, overlap: overlapOf(pair.variant, item.b) })))
     .sort((x, y) => y.trade.entry - x.trade.entry);
-  const shown = all ? trades : trades.slice(0, FIRST_TRADES);
+  // the preset's own trades per location, most first
+  const places = new Map<LocationSource, { count: number; net: number }>();
+  for (const { source, net } of covered.flatMap((i) => i.b)) {
+    if (!source) continue;
+    const p = places.get(source) ?? { count: 0, net: 0 };
+    places.set(source, { count: p.count + 1, net: p.net + net });
+  }
+  const at = place && places.has(place) ? place : null;
+  const listed = at ? trades.filter((t) => t.trade.source === at) : trades;
+  const shown = all ? listed : listed.slice(0, FIRST_TRADES);
   return (
     <>
       <dl className="mt-4 grid grid-cols-2 gap-y-4 rounded-lg border border-[#2a2e39] bg-[#171b26] px-4 py-3 sm:grid-cols-4">
@@ -66,6 +81,7 @@ export function Results({ items, preset, compared, onOpen }: {
           <div key={c.name} title={c.hint}>
             <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
             <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
+            {c.note && <dd className="text-[12px] tabular-nums text-[#9598a1]">{c.note}</dd>}
             {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">compared: {c.was}</dd>}
           </div>
         ))}
@@ -81,6 +97,16 @@ export function Results({ items, preset, compared, onOpen }: {
           <h3 className="text-[14px] font-semibold text-white">
             Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
           </h3>
+          {places.size > 1 && (
+            <div role="group" aria-label="Location" className="mb-1 mt-2 flex flex-wrap gap-1.5 text-[12px] tabular-nums">
+              <button type="button" aria-pressed={!at} onClick={() => setPlace(null)} className={chip(!at)}>All <b>{b.count}</b></button>
+              {[...places].sort(([, x], [, y]) => y.count - x.count).map(([source, p]) => (
+                <button key={source} type="button" aria-pressed={at === source} onClick={() => setPlace(at === source ? null : source)} className={chip(at === source)}>
+                  {SOURCE_NAMES[source]} <b>{p.count}</b> <span className={tone(p.net)}>{money(p.net)}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-[13px] tabular-nums sm:min-w-[640px]">
               <thead>
@@ -123,8 +149,8 @@ export function Results({ items, preset, compared, onOpen }: {
               </tbody>
             </table>
           </div>
-          {trades.length > shown.length && (
-            <button type="button" onClick={() => setAll(true)} className={`${link} mt-2 text-[13px]`}>Show all {trades.length}</button>
+          {listed.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className={`${link} mt-2 text-[13px]`}>Show all {listed.length}</button>
           )}
         </section>
       )}
@@ -187,7 +213,7 @@ function Stops({ rows, locations, onOpen }: { rows: FunnelRow[]; locations: Conf
               type="button"
               aria-pressed={picked === key}
               onClick={() => setPicked(picked === key ? null : key)}
-              className={`min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${picked === key ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`}
+              className={chip(picked === key)}
             >
               <b>{n}</b> {REFUSALS[key]}
             </button>

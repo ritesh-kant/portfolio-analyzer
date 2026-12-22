@@ -1,7 +1,7 @@
 import { type TradeFocus, chartUrlFor } from './trade-focus.ts';
 
 /** The one browser tab other pages open trades in. */
-const CHART_TAB = 'ar-chart';
+export const CHART_TAB = 'ar-chart';
 /** A chart opened this recently may not be listening yet: it is sent a new address instead of a message. */
 const LOADING_MS = 10_000;
 let openedAt = 0;
@@ -24,7 +24,7 @@ export function openOnChart(focus: TradeFocus): boolean {
   }
   if (onChart && Date.now() - openedAt > LOADING_MS && typeof BroadcastChannel !== 'undefined') {
     const channel = new BroadcastChannel('tv-layout');
-    channel.postMessage({ trade: focus });
+    channel.postMessage({ trade: focus, tab: CHART_TAB });
     channel.close();
   } else {
     openedAt = Date.now();
@@ -32,4 +32,13 @@ export function openOnChart(focus: TradeFocus): boolean {
   }
   tab.focus();
   return true;
+}
+
+/** True in the browser tab of that name, and in the chart panes (iframes) inside it. */
+export function inTab(name: string): boolean {
+  try {
+    return (window.top ?? window).name === name;
+  } catch {
+    return false; // framed by another site
+  }
 }
