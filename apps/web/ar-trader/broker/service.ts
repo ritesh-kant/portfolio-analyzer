@@ -23,13 +23,14 @@ export interface LiveService {
 const STEP_MS = 500;
 const TOKEN_MS = 10_000;
 
-/** One paper trader as the executor sees it. */
+/** One paper trader as the executor sees it. Real orders follow one preset: the first live one (what `arm` approves). */
 export function marketView(t: Trader, quote: LiveQuote | null): LiveMarket {
   return {
     market: t.market,
     contract: t.data.contract,
     cfgHash: cfgHash(t.cfg),
     trades: t.book.list(),
+    others: t.slots.slice(1).flatMap((s) => s.book.list()),
     quote,
   };
 }

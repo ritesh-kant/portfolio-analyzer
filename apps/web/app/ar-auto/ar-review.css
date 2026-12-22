@@ -1,66 +1,24 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap');
-
 /*
- * /ar-auto is the one dark page of the app: a trading review reads better on a dark ground, and its recorded chart
- * already is. Everything is scoped to `.ar-review`; the app's header is darkened only while this page is mounted
- * (`body:has(.ar-review)`), so no other page changes.
+ * /ar-auto. The page itself uses the same classes as /ar (app/ar/ar.css darkens the app's frame for both). What is here:
+ * the curve and calendar (overview.tsx), and the real-orders and replay panels, all scoped to `.ar-review`.
  */
 .ar-review {
-  --ar-bg: #0a0e0d;
-  --ar-surface: #111715;
-  --ar-inset: #0b100f;
-  --ar-raised: #1a2420;
-  --ar-border: #22302b;
-  --ar-border-strong: #3a4d46;
-  --ar-text: #e8f0ec;
-  --ar-muted: #93a8a0;
-  --ar-up: #34d399;
-  --ar-down: #f87171;
-  --ar-warn: #fcd34d;
-  --ar-short: #fdba74;
-  --ar-focus: #5eead4;
-  display: grid;
-  gap: 18px;
-  max-width: 1440px;
-  margin-inline: auto;
-  padding-block: 8px 32px;
-  color: var(--ar-text);
+  --ar-bg: #131722;
+  --ar-surface: #171b26;
+  --ar-inset: #1e222d;
+  --ar-raised: #2a2e39;
+  --ar-border: #2a2e39;
+  --ar-border-strong: #363a45;
+  --ar-text: #d1d4dc;
+  --ar-muted: #9598a1;
+  --ar-up: #26a69a;
+  --ar-down: #f7525f;
+  --ar-warn: #f5a623;
+  --ar-focus: #7ea4ff;
 }
 
-body:has(.ar-review) {
-  background: #0a0e0d;
-  color: #e8f0ec;
-}
-
-body:has(.ar-review) .bg-grain {
-  background-image: none;
-}
-
-body:has(.ar-review) > div > header {
-  border-color: #22302b;
-  background: #0d1211;
-}
-
-body:has(.ar-review) > div > header .bg-panel {
-  border-color: #3a4d46;
-  background: #111715;
-}
-
-body:has(.ar-review) > div > header :is(button, summary) {
-  border-color: #3a4d46;
-}
-
-body:has(.ar-review) > div > header :is(a:not([aria-current]), button, summary):hover {
-  background: #1a2420;
-}
-
-body:has(.ar-review) > div > header :focus-visible {
-  outline-color: #5eead4;
-}
-
-/* the tones the kept parts (charges, daily table, replay bar) carry as light-theme utility classes */
-.ar-review .ar-muted,
-.ar-review [class*='text-ink/'] {
+/* the tones the panels carry as light-theme utility classes */
+.ar-review :is(.ar-muted, [class*='text-ink/']) {
   color: var(--ar-muted);
 }
 
@@ -72,83 +30,25 @@ body:has(.ar-review) > div > header :focus-visible {
   color: var(--ar-down);
 }
 
-.ar-review :is(.text-amber-600, .text-amber-700, .text-amber-800) {
+.ar-review :is(.text-amber-600, .text-amber-700) {
   color: var(--ar-warn);
 }
 
-.ar-review :is(.border-black\/5, .border-black\/10) {
-  border-color: var(--ar-border);
-}
-
-.ar-review .bg-panel {
-  background: var(--ar-surface);
-}
-
-.ar-review .shadow-card {
-  box-shadow: none;
-}
-
 .ar-num {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-.ar-r {
-  text-align: right;
-}
-
-.ar-page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px 16px;
-}
-
-.ar-header-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.ar-panel,
-.ar-charges-dialog {
+.ar-panel {
   min-width: 0;
   border: 1px solid var(--ar-border);
-  border-radius: 14px;
+  border-radius: 8px;
   background: var(--ar-surface);
 }
 
-.ar-eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  color: var(--ar-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.ar-eyebrow-sub {
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.ar-label {
-  color: var(--ar-muted);
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 /* controls */
-.ar-review :is(select, input[type='datetime-local'], input[type='number'], input[type='time']),
+.ar-review :is(select, input[type='number'], input[type='time']),
 .ar-control {
-  min-height: 40px;
+  min-height: 36px;
   border: 1px solid var(--ar-border-strong);
   border-radius: 8px;
   background: var(--ar-inset);
@@ -189,20 +89,20 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-icon {
-  width: 40px;
+  width: 36px;
   padding: 0;
   font-size: 1.125rem;
   line-height: 1;
 }
 
 .ar-review .ar-primary {
-  border-color: #0f766e;
-  background: #0f766e;
+  border-color: #2962ff;
+  background: #2962ff;
   color: white;
 }
 
 .ar-review .ar-primary:hover:not(:disabled) {
-  background: #115e59;
+  background: #1e53e5;
 }
 
 .ar-control:disabled {
@@ -231,38 +131,6 @@ body:has(.ar-review) > div > header :focus-visible {
 
 .ar-review :is(summary, [role='region'], .ar-cal-cell):focus-visible {
   outline-offset: -2px;
-}
-
-.ar-segment {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.ar-inline-field {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--ar-muted);
-  font-size: 0.8125rem;
-}
-
-.ar-period {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  padding: 12px 16px;
-}
-
-.ar-period-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-left: auto;
 }
 
 /* the kill switch (components/ar-live-panel.tsx) */
@@ -328,149 +196,7 @@ body:has(.ar-review) > div > header :focus-visible {
   color: var(--ar-down);
 }
 
-/* badges and chips */
-.ar-badge,
-.ar-preset,
-.ar-chip {
-  display: inline-block;
-  border-radius: 999px;
-  padding: 2px 9px;
-  font-family: Manrope, sans-serif;
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-.ar-badge {
-  border-radius: 6px;
-  text-transform: uppercase;
-}
-
-.ar-badge-long,
-.ar-preset,
-.ar-chip-up {
-  background: #12382b;
-  color: #6ee7b7;
-}
-
-.ar-badge-short {
-  background: #3d2a12;
-  color: var(--ar-short);
-}
-
-.ar-chip {
-  background: #1c2622;
-  color: #c9d6d0;
-  white-space: normal;
-}
-
-.ar-chip-down {
-  background: #3d1a1e;
-  color: #fca5a5;
-}
-
-.ar-chip-warn {
-  background: #3a2f12;
-  color: var(--ar-warn);
-}
-
-.ar-long {
-  color: var(--ar-up);
-  font-weight: 600;
-}
-
-.ar-short {
-  color: var(--ar-short);
-  font-weight: 600;
-}
-
-/* overview */
-.ar-overview {
-  display: grid;
-  gap: 16px;
-}
-
-.ar-keys {
-  display: grid;
-  gap: 20px;
-  padding: 18px;
-}
-
-.ar-key-list {
-  display: grid;
-  align-content: start;
-  gap: 18px;
-}
-
-.ar-keys-chart {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ar-split {
-  display: flex;
-  gap: 2px;
-  height: 10px;
-  margin-top: 8px;
-  overflow: hidden;
-  border-radius: 3px;
-}
-
-.ar-split > span {
-  flex-basis: 0;
-  min-width: 3px;
-}
-
-.ar-split-trading {
-  background: var(--ar-down);
-}
-
-.ar-split-charges {
-  background: var(--ar-warn);
-}
-
-.ar-split-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--ar-muted);
-  font-size: 0.75rem;
-}
-
-.ar-split-line .ar-num:not(.ar-down, .ar-up, .text-emerald-800, .text-rose-800) {
-  color: var(--ar-text);
-}
-
-.ar-swatch {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 6px;
-  border-radius: 2px;
-}
-
-.ar-legend-win,
-.ar-legend-loss {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 5px;
-  border-radius: 50%;
-  vertical-align: -1px;
-}
-
-.ar-legend-win {
-  background: var(--ar-up);
-}
-
-.ar-legend-loss {
-  border: 2px solid var(--ar-down);
-}
-
+/* the running net curve */
 .ar-equity {
   display: block;
   width: 100%;
@@ -478,7 +204,7 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-grid {
-  stroke: #1a2421;
+  stroke: #1e222d;
 }
 
 .ar-grid-zero {
@@ -487,7 +213,7 @@ body:has(.ar-review) > div > header :focus-visible {
 
 .ar-axis {
   fill: var(--ar-muted);
-  font: 500 13px 'JetBrains Mono', ui-monospace, monospace;
+  font: 500 12px Manrope, sans-serif;
 }
 
 .ar-axis-strong {
@@ -495,7 +221,7 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-curve {
-  stroke: #5b7a70;
+  stroke: #7ea4ff;
   stroke-width: 1.5;
 }
 
@@ -574,23 +300,11 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-flag-text {
-  fill: #0a0e0d;
-  font: 700 12px 'JetBrains Mono', ui-monospace, monospace;
+  fill: #131722;
+  font: 700 12px Manrope, sans-serif;
 }
 
-.ar-daily {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  align-content: start;
-  gap: 12px;
-  padding: 18px;
-}
-
-.ar-daily .ar-control {
-  min-height: 36px;
-}
-
+/* the calendar */
 .ar-cal {
   display: grid;
   gap: 8px;
@@ -612,10 +326,10 @@ body:has(.ar-review) > div > header :focus-visible {
   flex-direction: column;
   justify-content: space-between;
   min-width: 0;
-  min-height: 64px;
-  border: 1px solid #18211e;
+  min-height: 52px;
+  border: 1px solid #232733;
   border-radius: 8px;
-  background: #0e1412;
+  background: #151923;
   padding: 6px 8px;
   text-align: left;
 }
@@ -626,7 +340,7 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-cal-out .ar-cal-num {
-  color: #7c9088;
+  color: #6f7380;
 }
 
 .ar-cal-out {
@@ -634,19 +348,19 @@ body:has(.ar-review) > div > header :focus-visible {
 }
 
 .ar-cal-up {
-  border-color: #1f5c45;
-  background: #12382b;
+  border-color: #1d5c57;
+  background: #14332f;
 }
 
 .ar-cal-down {
-  border-color: #6b2a31;
-  background: #3d1a1e;
+  border-color: #6b2f38;
+  background: #3a1f27;
 }
 
 .ar-cal-flat,
 .ar-cal-week {
   border-color: var(--ar-border-strong);
-  background: #151d1a;
+  background: #1a1e29;
 }
 
 button.ar-cal-cell:hover {
@@ -672,243 +386,7 @@ button.ar-cal-cell:hover {
   white-space: nowrap;
 }
 
-.ar-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 16px;
-}
-
-.ar-tile {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-}
-
-.ar-gauge {
-  flex: none;
-  width: 72px;
-  height: 42px;
-}
-
-.ar-gauge path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-width: 8;
-}
-
-.ar-gauge-rest {
-  stroke: #2a3a34;
-}
-
-.ar-gauge-fill {
-  stroke: var(--ar-up);
-}
-
-/* trades */
-.ar-workspace {
-  display: grid;
-  align-items: start;
-  gap: 16px;
-}
-
-.ar-log {
-  padding: 16px 8px 8px;
-}
-
-.ar-log-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-inline: 8px;
-}
-
-.ar-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 8px 4px;
-}
-
-.ar-filters select {
-  flex: 1 1 130px;
-  min-width: 0;
-}
-
-.ar-day-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 8px 4px;
-}
-
-.ar-day-head h4 {
-  font-size: 0.8125rem;
-  font-weight: 700;
-}
-
-.ar-log-scroll {
-  overflow-x: auto;
-}
-
-.ar-log-table {
-  width: 100%;
-  min-width: 580px;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.8125rem;
-}
-
-.ar-log-table :is(th, td) {
-  padding: 0 8px;
-  text-align: left;
-  font-weight: 400;
-}
-
-.ar-log-table :is(th, td).ar-r {
-  text-align: right;
-}
-
-.ar-log-table thead th {
-  height: 34px;
-  border-bottom: 1px solid var(--ar-border);
-  color: var(--ar-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.ar-log-table abbr {
-  text-decoration: none;
-}
-
-.ar-log-table tbody :is(th, td) {
-  height: 44px;
-  border-bottom: 1px solid #18211e;
-}
-
-.ar-log-table tbody tr {
-  cursor: pointer;
-}
-
-.ar-log-table tbody tr:hover :is(th, td) {
-  background: #151d1a;
-}
-
-.ar-log-table tbody tr[data-on] :is(th, td) {
-  background: #16302a;
-}
-
-.ar-log-table tbody tr[data-on] > :first-child {
-  box-shadow: inset 3px 0 0 var(--ar-up);
-}
-
-.ar-symbol {
-  min-height: 40px;
-  max-width: 100%;
-  overflow: hidden;
-  font-weight: 700;
-  text-decoration: underline;
-  text-decoration-color: #55665f;
-  text-overflow: ellipsis;
-  text-underline-offset: 3px;
-}
-
-.ar-log-foot {
-  display: grid;
-  gap: 4px;
-  justify-items: start;
-  margin-top: 8px;
-  padding: 4px 8px 8px;
-}
-
-.ar-detail {
-  min-width: 0;
-  scroll-margin-top: 84px;
-}
-
-.ar-trade {
-  display: grid;
-  gap: 16px;
-  padding: 18px;
-}
-
-.ar-trade > * {
-  min-width: 0;
-}
-
-.ar-trade-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.ar-trade-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
-  gap: 14px 12px;
-  border-block: 1px solid var(--ar-border);
-  padding-block: 14px;
-}
-
-.ar-trade-more {
-  border-top: 1px solid var(--ar-border);
-  padding-top: 8px;
-}
-
-.ar-disclosure > summary {
-  min-height: 44px;
-  border-radius: 10px;
-  padding: 11px 12px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ar-charges-dialog {
-  position: fixed;
-  inset: 0;
-  margin: auto;
-  width: min(420px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
-  padding: 20px;
-  text-align: left;
-  color: var(--ar-text);
-  font: 500 0.875rem/1.55 Manrope, sans-serif;
-}
-
-.ar-charges-dialog::backdrop {
-  background: rgb(0 0 0 / 65%);
-}
-
 @media (max-width: 639px) {
-  .ar-review {
-    gap: 14px;
-    padding-top: 0;
-  }
-
-  .ar-keys,
-  .ar-daily,
-  .ar-trade {
-    padding: 14px;
-  }
-
-  .ar-cal-cell {
-    min-height: 58px;
-    padding: 5px;
-  }
-
   .ar-cal-sub,
   .ar-cal-wk {
     display: none;
@@ -923,57 +401,8 @@ button.ar-cal-cell:hover {
   }
 
   .ar-cal-net {
-    font-family: Manrope, sans-serif;
     font-size: 0.75rem;
     letter-spacing: -0.02em;
-  }
-
-  /* a phone shows symbol, side, exit reason and net; the trade panel has the rest */
-  .ar-log-table {
-    min-width: 0;
-    table-layout: auto;
-  }
-
-  .ar-log-table .ar-wide {
-    display: none;
-  }
-
-  .ar-log-table :is(th, td) {
-    padding-inline: 6px;
-  }
-
-  .ar-period-note {
-    margin-left: 0;
-  }
-}
-
-/* the calendar's week column is narrow beside the curve on a small laptop: "W1" there, "Week 1" when there is room */
-@media (min-width: 1280px) and (max-width: 1499px) {
-  .ar-cal-wk {
-    display: none;
-  }
-}
-
-@media (min-width: 768px) {
-  .ar-keys {
-    grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
-  }
-}
-
-@media (min-width: 1280px) {
-  .ar-overview {
-    grid-template-columns: minmax(0, 1.9fr) minmax(400px, 1fr);
-  }
-
-  .ar-workspace {
-    grid-template-columns: minmax(600px, 0.9fr) minmax(0, 1fr);
-  }
-
-  .ar-log {
-    position: sticky;
-    top: 84px;
-    max-height: calc(100vh - 104px);
-    overflow-y: auto;
   }
 }
 
@@ -981,35 +410,4 @@ button.ar-cal-cell:hover {
   .ar-dot {
     transition: r 120ms ease;
   }
-}
-
-/* the old daily table, on the dark page: scrolls inside its card instead of widening it */
-.ar-daily > * {
-  min-width: 0;
-}
-
-.ar-daily-scroll {
-  border: 1px solid var(--ar-border);
-  border-radius: 10px;
-  background: var(--ar-surface);
-}
-
-.ar-daily-scroll table {
-  min-width: 640px;
-  border-collapse: collapse;
-}
-
-.ar-daily-scroll thead,
-.ar-daily-scroll tfoot {
-  background: var(--ar-surface) !important;
-}
-
-.ar-daily-scroll th[scope='col'] {
-  white-space: nowrap;
-  border-bottom: 1px solid var(--ar-border-strong);
-}
-
-.ar-daily-scroll th,
-.ar-daily-scroll td {
-  padding: 9px 10px;
 }

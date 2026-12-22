@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
-import { dropGamma, readShared, sameCfg, untestedLive, writeShared } from '../../lib/tv/ar-shared';
+import { dropGamma, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
 import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
 import { makeIndicator } from '../../lib/tv/indicator-defs';
 import { openOnChart } from '../../lib/tv/open-chart';
@@ -11,7 +11,8 @@ import { DEFAULT_DAYS, DEFAULT_RANGE, type DayRange } from '../../lib/tv/recorde
 import { load, save as store } from '../../lib/tv/storage';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { ArStrategyFields } from '../tv/indicator-dialog';
-import { SETTING, changes } from '../tv/strategy-tester-panel';
+import { changes } from '../tv/strategy-tester-panel';
+import { GoLive, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { Dialog, Switch, button, field, link, money, plural, primary, tone } from './ui';
 import { type Preset, idOf, useArPresets } from './use-ar-presets';
@@ -37,11 +38,13 @@ interface View {
   compare: Partial<Record<PresetMarket, string>>;
   range: DayRange;
   settings: boolean;
+  /** The long explanation under each setting. */
+  explain: boolean;
   /** Edits not saved yet, by preset. */
   drafts: Record<string, Settings>;
 }
 const VIEW = 'ar:view';
-const NEW_VIEW: View = { market: 'futures', open: {}, compare: {}, range: DEFAULT_RANGE, settings: false, drafts: {} };
+const NEW_VIEW: View = { market: 'futures', open: {}, compare: {}, range: DEFAULT_RANGE, settings: false, explain: false, drafts: {} };
 
 const MARKETS: { id: PresetMarket; label: string; one: string }[] = [
   { id: 'futures', label: 'Futures', one: 'future' },
@@ -145,7 +148,8 @@ export function ArStrategyPage() {
     dropDraft(idOf(p));
   };
   const showOnChart = (focus: TradeFocus) => {
-    if (!openOnChart(focus)) setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
+    if (openOnChart(focus)) setMessage(null);
+    else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
   const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, rename?: Preset) =>
     setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, rename });
@@ -167,7 +171,7 @@ export function ArStrategyPage() {
     if (on) {
       const d = view.drafts[idOf(p)];
       setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
-    } else void act(() => store$.setLive(p, false), `“${p.name}” is off. It takes no new trades; an open one is managed to its exit.`);
+    } else void act(() => store$.setLive(p, false), offNote(live, p));
   };
 
   const liveCount = live?.lives.length ?? 0;
@@ -342,9 +346,13 @@ export function ArStrategyPage() {
           <aside aria-label="Settings" className="fixed inset-y-0 right-0 z-30 flex w-[min(420px,100vw)] flex-col border-l border-[#2a2e39] bg-[#131722] shadow-2xl xl:sticky xl:inset-auto xl:top-16 xl:z-0 xl:h-[calc(100vh-4rem)] xl:shrink-0 xl:shadow-none">
             <div className="flex items-center justify-between border-b border-[#2a2e39] px-4 py-2.5">
               <h2 className="text-[14px] font-semibold text-white">Settings</h2>
+              <label className="ml-auto mr-3 flex cursor-pointer items-center gap-1.5 text-[12px] text-[#9598a1]">
+                <input type="checkbox" checked={view.explain} onChange={(e) => setView({ explain: e.target.checked })} className="accent-[#2962ff]" />
+                Explain each setting
+              </label>
               <button type="button" aria-label="Close settings" onClick={() => setView({ settings: false })} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-2" data-tv-ui>
+            <div className={`min-h-0 flex-1 overflow-auto px-4 py-2 ${view.explain ? '' : 'ar-brief'}`} data-tv-ui>
               <ArStrategyFields
                 key={idOf(selected)}
                 cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
@@ -369,35 +377,18 @@ export function ArStrategyPage() {
         />
       )}
       {ask?.kind === 'live' && (
-        <Dialog title={`Paper trade “${ask.preset.name}” live?`} onClose={() => setAsk(null)}>
-          <p className="mt-2 leading-relaxed">
-            It trades every {one} from the next confirmed setup, in its own paper account. Presets already live keep running.
-          </p>
-          {live && !live.enabled && <p className="mt-2 text-[#f5a623]">“Take new trades” is off on AR auto, so nothing is traded until you turn it on.</p>}
-          {live?.trader === 'one' && livesFutures.some((l) => presetId(l.name, l.market) !== idOf(ask.preset)) && (
-            <p className="mt-2 text-[#f5a623]">The trader now deployed follows only {livesFutures[0]!.name}. This one starts once the new version is deployed.</p>
-          )}
-          {untestedLive(ask.settings).length > 0 && (
-            <details className="mt-2 text-[#b2b5be]">
-              <summary className="cursor-pointer">{plural(untestedLive(ask.settings).length, 'setting')} not run live before</summary>
-              <p className="mt-1">{untestedLive(ask.settings).map((k) => SETTING[k as keyof ArStrategyCfg] ?? k).join(', ')}.</p>
-            </details>
-          )}
-          <div className="mt-5 flex justify-end gap-2">
-            <button type="button" onClick={() => setAsk(null)} className={button}>Cancel</button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void act(async () => {
-                if (ask.unsaved) await saveNow(ask.preset, ask.settings);
-                await store$.setLive(ask.preset, true);
-              }, `“${ask.preset.name}” is live.`)}
-              className={primary}
-            >
-              {ask.unsaved ? 'Save and go live' : 'Go live'}
-            </button>
-          </div>
-        </Dialog>
+        <GoLive
+          preset={ask.preset}
+          settings={ask.settings}
+          unsaved={ask.unsaved}
+          live={live}
+          busy={busy}
+          onClose={() => setAsk(null)}
+          onGo={() => void act(async () => {
+            if (ask.unsaved) await saveNow(ask.preset, ask.settings);
+            await store$.setLive(ask.preset, true);
+          }, `“${ask.preset.name}” is live.`)}
+        />
       )}
       {ask?.kind === 'delete' && (
         <Dialog title={`Delete “${ask.preset.name}”?`} onClose={() => setAsk(null)}>

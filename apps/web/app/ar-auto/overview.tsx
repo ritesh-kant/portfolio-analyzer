@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { type ReviewStats, calendarWeeks, niceTicks, shiftMonth } from '../../lib/tv/ar-review';
 
 /**
- * The drawn parts of the /ar-auto overview: the running-P&L curve, the daily P&L calendar and the small gauge tiles.
+ * The drawn parts of the /ar-auto overview: the running-P&L curve, and the daily P&L calendar.
  * They only draw what `reviewStats` worked out; nothing here knows about a trade beyond its net result.
  */
 
@@ -23,9 +23,8 @@ const dayMonth = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day:
 const weekdayDate = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
 
-const W = 640;
-const H = 450;
-const PAD = { l: 10, r: 78, t: 16, b: 28 };
+const H = 230;
+const PAD = { l: 6, r: 84, t: 14, b: 26 };
 
 /** Running net P&L after each closed trade: a filled dot for a winner, a hollow ring for a loser. */
 export function EquityCurve({
@@ -45,8 +44,17 @@ export function EquityCurve({
   const { curve } = stats;
   // the point under the pointer (or the last one tapped): its tooltip is drawn over the chart
   const [hover, setHover] = useState<number | null>(null);
-  if (!curve.length) return <p className="ar-muted py-10 text-center text-sm">No closed trades in this period.</p>;
-  const ticks = niceTicks(Math.min(...curve.map((p) => p.cum)), Math.max(...curve.map((p) => p.cum)));
+  // drawn at the size it is shown, so its text stays readable on a phone
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(640);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const o = new ResizeObserver(() => setW(Math.max(260, el.clientWidth)));
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+  const ticks = niceTicks(Math.min(...curve.map((p) => p.cum)), Math.max(...curve.map((p) => p.cum)), 4);
   const lo = ticks[0]!;
   const hi = ticks[ticks.length - 1]!;
   const x = (i: number) => PAD.l + ((W - PAD.l - PAD.r) * i) / curve.length;
@@ -63,7 +71,7 @@ export function EquityCurve({
   const tipX = hover != null ? x(hover + 1) : 0;
   const tipY = tip ? y(tip.cum) : 0;
   return (
-    <div className="ar-equity-wrap" onPointerLeave={() => setHover(null)}>
+    <div ref={box} className="ar-equity-wrap" onPointerLeave={() => setHover(null)}>
     <svg
       viewBox={`0 0 ${W} ${H}`}
       role="img"
@@ -159,7 +167,7 @@ export function PnlCalendar({
   return (
     <div className="ar-cal">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold" aria-live="polite">{title}</h3>
+        <h3 className="text-[13px]" aria-live="polite">{title}</h3>
         <div className="flex gap-1">
           <button type="button" className="ar-control ar-icon" aria-label="Previous month" onClick={() => onMonth(shiftMonth(month, -1))}>
             <span aria-hidden="true">‹</span>
@@ -206,31 +214,6 @@ export function PnlCalendar({
           ];
         })}
       </div>
-    </div>
-  );
-}
-
-/** A half-circle showing a share (0–1); decorative, the number beside it says the same. */
-function Gauge({ share }: { share: number }) {
-  const f = Math.min(1, Math.max(0, share));
-  const a = Math.PI * (1 - f);
-  return (
-    <svg viewBox="0 0 72 42" aria-hidden="true" className="ar-gauge">
-      <path d="M6 36 A30 30 0 0 1 66 36" className="ar-gauge-rest" />
-      {f > 0 ? <path d={`M6 36 A30 30 0 0 1 ${(36 + 30 * Math.cos(a)).toFixed(1)} ${(36 - 30 * Math.sin(a)).toFixed(1)}`} className="ar-gauge-fill" /> : null}
-    </svg>
-  );
-}
-
-export function Tile({ label, value, sub, share }: { label: string; value: React.ReactNode; sub: string; share?: number | null }) {
-  return (
-    <div className="ar-tile ar-panel">
-      <div>
-        <h3 className="ar-muted text-xs font-normal">{label}</h3>
-        <p className="ar-num mt-1 text-xl font-bold">{value}</p>
-        <p className="ar-muted mt-0.5 text-xs">{sub}</p>
-      </div>
-      {share != null ? <Gauge share={share} /> : null}
     </div>
   );
 }

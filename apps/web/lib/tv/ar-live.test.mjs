@@ -41,7 +41,7 @@ function world(over = {}) {
     w.quote = { t: w.now, traded: w.now, ltp, bid: ltp - 0.1, ask: ltp + 0.1 };
     sim.quote(SYM, w.quote);
     for (const t of w.trades) if (!w.mute) t.updatedAt = w.now;
-    await w.x.step(w.now, [{ market: 'TCS', contract, cfgHash: w.cfgHash, trades: w.trades, quote: w.quote }]);
+    await w.x.step(w.now, [{ market: 'TCS', contract, cfgHash: w.cfgHash, trades: w.trades, others: w.others, quote: w.quote }]);
   };
   w.steps = async (ltp, n) => { for (let i = 0; i < n; i++) await w.step(ltp); };
   w.paper = (o = {}) => {
@@ -108,6 +108,25 @@ test('ar-live: short trades mirror', async () => {
   await w.steps(2497, 3);
   flat(w);
   assert.ok(w.live().gross > 0);
+});
+
+test('ar-live: another preset becomes the first: the open trade is still managed, the new one opens nothing', async () => {
+  const w = await started();
+  const p = w.paper();
+  await w.steps(2500, 4);
+  assert.equal(w.pos(), 225);
+  // its preset was switched off: the trade moves to `others`; the new first preset has its own trade and settings
+  w.others = [p];
+  w.trades = [{ ...p, key: 'TCS:9:long' }];
+  w.cfgHash = 'other';
+  p.stopNow = 2500;
+  await w.steps(2505, 3);
+  assert.equal(w.resting()[0].trigger, 2500, 'the stop follows');
+  assert.equal(w.pos(), 225, 'nothing opened for the other preset');
+  assert.equal(w.saved.get('live:TCS:9:long').state, 'skipped');
+  Object.assign(p, { status: 'closed', outcome: 'target' });
+  await w.steps(2522, 4);
+  flat(w);
 });
 
 test('ar-live: a pull-back order rests at its price and is cancelled with the paper order', async () => {

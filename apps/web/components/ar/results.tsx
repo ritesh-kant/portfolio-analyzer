@@ -29,8 +29,10 @@ const SMALL_SAMPLE = 20;
 const FIRST_TRADES = 50;
 
 const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
-const th = 'whitespace-nowrap px-2.5 py-2 text-left text-[12px] font-normal text-[#9598a1]';
-const td = 'whitespace-nowrap px-2.5 py-2.5';
+/** Columns a phone leaves out, so the result always fits. */
+const wide = 'hidden sm:table-cell';
+const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
+const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
 
 /** The preset's replay: four numbers, its trades, and where the other setups stopped. */
 export function Results({ items, preset, compared, onOpen }: {
@@ -80,12 +82,12 @@ export function Results({ items, preset, compared, onOpen }: {
             Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-[13px] tabular-nums">
+            <table className="w-full text-[13px] tabular-nums sm:min-w-[640px]">
               <thead>
                 <tr className="border-b border-[#363a45]">
-                  {['Time', 'Symbol', 'Side', 'Location', 'Exit'].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}
+                  {['Time', 'Symbol', 'Side', 'Location', 'Exit'].map((h) => <th key={h} scope="col" className={h === 'Side' || h === 'Location' ? `${th} ${wide}` : th}>{h}</th>)}
                   <th scope="col" className={`${th} text-right`}>Net</th>
-                  {compared && <th scope="col" className={`${th} text-right`}>Compared</th>}
+                  {compared && <th scope="col" className={`${th} ${wide} text-right`}>Compared</th>}
                 </tr>
               </thead>
               <tbody>
@@ -100,8 +102,8 @@ export function Results({ items, preset, compared, onOpen }: {
                         </button>
                       </td>
                       <td className={`${td} font-semibold`}>{session.market}</td>
-                      <td className={td}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
-                      <td className={td} title={trade.location}>
+                      <td className={`${td} ${wide}`}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
+                      <td className={`${td} ${wide}`} title={trade.location}>
                         {trade.source ? SOURCE_NAMES[trade.source] : '–'}
                         <CounterTag against={trade.against} />
                         {overlap && <span className="ml-1"><OverlapTag kind={overlap} /></span>}
@@ -109,7 +111,7 @@ export function Results({ items, preset, compared, onOpen }: {
                       <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}</td>
                       <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}</td>
                       {compared && (
-                        <td className={`${td} text-right ${!chart ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}`}>
+                        <td className={`${td} ${wide} text-right ${!chart ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}`}>
                           {!chart ? 'New' : !variant ? 'Not taken' : same ? 'Same' : `Was ${money(chart.net)}`}
                         </td>
                       )}

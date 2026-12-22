@@ -1,5 +1,5 @@
 /*
- * /ar uses the chart's dark colours and the full window. The app's header and page frame change only while this page is
+ * /ar and /ar-auto use the chart's dark colours and the full window. The app's header and page frame change only while this page is
  * mounted (`body:has(.ar-page)`), so no other page does.
  */
 body:has(.ar-page) {
@@ -44,4 +44,9 @@ body:has(.ar-page) #main-content {
 
 body:has(.ar-page) #main-content {
   padding: 0;
+}
+
+/* the settings drawer without the paragraphs under each setting (the fields are the chart dialog's, which shows them) */
+.ar-brief :is(div.pb-1.leading-snug, div.mb-2.leading-snug) {
+  display: none;
 }
