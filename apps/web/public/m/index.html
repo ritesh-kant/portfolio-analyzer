@@ -81,6 +81,7 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 .head h1, .head .amount { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -.4px; }
 h2 { margin: 26px 0 4px; font-size: 19px; line-height: 24px; }
 canvas { display: block; width: calc(100% + 40px); margin: 14px -20px 0; }
+.hold { display: flex; align-items: center; justify-content: center; margin-top: 14px; text-align: center; }
 canvas.move { touch-action: none; }
 .switch.top { border: 0; margin-bottom: 14px; }
 .quiet.tap { text-align: center; }
@@ -328,6 +329,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const prices = Object.fromEntries((got.strategy ? got.strategy.futures : []).map((f) => [f.name, f.price]));
     openSheet('Futures', ...MARKETS.map((m) => { const b = button('button.row.pair.tap', '', () => { sheet.close(); setMarket(m); show('charts'); }); b.append(el('span.name', m), el('span', prices[m] == null ? '' : px(prices[m]))); return b; }));
   };
+  const CHART_H = 'max(260px, calc(100dvh - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))';
   const drawCharts = () => {
     const c = got[chartKey()];
     const name = button('button.pick', market, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
@@ -335,13 +337,16 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     if (c) {
       const n = c.bars.length;
       if (!win) win = { count: Math.min(60, n), back: 0 };
-      const cv = canvas('max(260px, calc(100dvh - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))', `${market} ${frame} candles, last price ${px(c.last)}`);
+      const cv = canvas(CHART_H, `${market} ${frame} candles, last price ${px(c.last)}`);
       cv.className = 'move';
       const marks = c.trades.map((t) => ({ from: barAt(c.bars, t.entryTime), entry: t.entry, to: t.exitTime == null ? n - 1 : barAt(c.bars, t.exitTime), exit: t.exit }));
       paint = () => drawChart(cv, { bars: c.bars, end: n - 1 - win.back, count: win.count, days: frame === '1D', dated: frame === '1h' || frame === '15m', marks, boxes: c.zone ? [{ ...c.zone, color: css('--warn'), name: c.zone.side === 'long' ? 'Buy zone' : c.zone.side === 'short' ? 'Sell zone' : 'Key price' }] : [], lines: [{ price: c.last, color: css('--muted'), tag: short(c.last) }] });
       drag(cv, n);
       out.push(cv);
-    } else out.push(loading('the chart'));
+    } else {
+      // the chart's own space, so the buttons below it do not jump when it arrives
+      const hold = el('div.hold', loading('the chart')); hold.style.height = CHART_H; out.push(hold);
+    }
     out.push(el('div.frames', ...['5m', '15m', '1h', '1D'].map((f) => { const b = button('button', f, () => { frame = f; win = null; show('charts'); }); b.setAttribute('aria-pressed', f === frame); return b; })));
     if (c && (failed || (c.refreshMs && Date.now() - c.at > 120_000))) out.push(el('p.sub', (failed ? failed + ' ' : '') + 'Last updated ' + clock(c.at)));
     return out;
