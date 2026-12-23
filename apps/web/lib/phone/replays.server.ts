@@ -3,26 +3,22 @@ import type { ArStore } from '../../ar-trader/store';
 import type { ArStrategyCfg } from '../tv/ar-strategy';
 import { codeVersion, listRecordedFutures, streamRecordedComparisons } from '../tv/recorded-futures.server';
 import type { RecordedComparison } from '../tv/recorded-futures';
-import { DEFAULT_RANGE, sessionsIn, sessionsStamp } from '../tv/recorded-run';
+import { DEFAULT_RANGE, sessionsIn } from '../tv/recorded-run';
+import { type KeptRun, missing, runOfKept, withAnswers } from './kept-run';
 import type { Run } from './presets';
 
 /**
  * The replay behind each preset on the phone: the same sessions and the same code as the website's AR Strategy page,
  * run here so the phone downloads totals only. Each result is kept in Mongo beside the replay cache (same expiry), so
- * the phone always has the last one at once; `stamp` says whether it still is what a new run would give (another
- * recorded day or another version of the website makes it old).
+ * the phone has the last one at once, and only sessions not in it yet are replayed. The deployed site manages about
+ * two sessions a second, so everything over again (191 sessions, 9 presets) takes minutes: that happens only when the
+ * strategy's own code changed, not on every deploy as for the website's cache.
  */
 
-interface Kept extends Run {
-  stamp: string;
-  /** Sessions that could not be replayed this time (a failed fetch): tried again after a while. */
-  failed: number;
-}
-const RETRY_MS = 10 * 60_000;
-/** Skips that are an answer, not a failure (`lasting` in recorded-futures.server.ts). */
-const EMPTY = ['No recorded ticks', 'No full 5-minute candles covered by ticks'];
-
-const idOf = (cfg: ArStrategyCfg) => `phone:${createHash('sha1').update(JSON.stringify(Object.entries(cfg).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex')}`;
+const deployed = !!process.env.VERCEL;
+/** Kept apart from a local run's: this Mac also reads its own recorder's tick files, which the deployed site has not. */
+const idOf = (cfg: ArStrategyCfg) => `phone:${deployed ? 'site' : 'local'}:${createHash('sha1').update(JSON.stringify(Object.entries(cfg).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex')}`;
+const strategyVersion = async () => (deployed ? process.env.STRATEGY_VERSION : await codeVersion()) ?? '';
 
 export interface Wanted {
   id: string;
@@ -30,50 +26,39 @@ export interface Wanted {
 }
 
 /**
- * The kept replay of each preset, and how many need another run. With `budgetMs`, runs those first, for about that
- * long: what is finished is kept, and a pair cut short carries on from its finished sessions the next time.
+ * The kept replay of each preset, and how many still miss sessions. With `budgetMs`, works on those first, for about
+ * that long: what is finished is kept, and a pair cut short carries on from its finished sessions the next time.
  */
 export async function presetRuns(store: ArStore, wanted: Wanted[], budgetMs = 0): Promise<{ runs: Map<string, Run>; pending: number }> {
   const [inventory, version, rows] = await Promise.all([
     listRecordedFutures(),
-    codeVersion(),
+    strategyVersion(),
     store.compareCache.find({ _id: { $in: wanted.map((w) => idOf(w.cfg)) } }).toArray(),
   ]);
-  const kept = new Map(rows.map((r) => [r._id, { at: r.at.getTime(), run: r.result as Kept }]));
-  const answer = (pending: number) => ({ runs: new Map(wanted.flatMap((w) => { const k = kept.get(idOf(w.cfg)); return k ? [[w.id, k.run] as const] : []; })), pending });
+  const kept = new Map(rows.map((r) => [r._id, r.result as KeptRun]));
+  const answer = (pending: number) => ({
+    runs: new Map(wanted.flatMap((w) => { const k = kept.get(idOf(w.cfg)); return k ? [[w.id, runOfKept(k)] as const] : []; })),
+    pending,
+  });
   // the list of recorded sessions could not be read: the kept results stand
   if (inventory.traderUnavailable) return answer(0);
   const sessions = sessionsIn(inventory.sessions, DEFAULT_RANGE);
-  if (!sessions.length) return answer(0);
-  const stamp = sessionsStamp(sessions, version);
-  const days = [...new Set(sessions.map((s) => s.day))].sort();
-  const old = wanted.filter((w) => {
-    const k = kept.get(idOf(w.cfg));
-    return !k || k.run.stamp !== stamp || (k.run.failed > 0 && Date.now() - k.at > RETRY_MS);
-  });
+  const open = () => wanted.filter((w) => missing(kept.get(idOf(w.cfg)), sessions, version, Date.now()).length > 0);
 
-  const end = Date.now() + budgetMs;
-  let left = old.length;
-  // two at a time: one replay request answers for two settings
+  const old = open(), end = Date.now() + budgetMs;
+  // two at a time: one replay answers for two settings
   for (let i = 0; i < old.length && Date.now() < end; i += 2) {
-    const [a, b] = [old[i]!, old[i + 1]];
-    const lines = await replayed(sessions, a.cfg, (b ?? a).cfg, end - Date.now());
+    const pair = old.slice(i, i + 2);
+    const todo = new Set(pair.flatMap((w) => missing(kept.get(idOf(w.cfg)), sessions, version, Date.now())));
+    const lines = await replayed(sessions.filter((s) => todo.has(s)), pair[0]!.cfg, pair.at(-1)!.cfg, end - Date.now());
     if (!lines) break;
-    for (const [w, side] of [[a, 'a'], [b, 'b']] as const) {
-      if (!w) continue;
-      const run: Kept = {
-        stamp,
-        days,
-        failed: lines.filter((l) => 'skipped' in l && !EMPTY.includes(l.skipped)).length,
-        trades: lines.flatMap((l) => ('skipped' in l ? [] : l[side].map((t) => ({ at: t.entry, day: l.session.day, net: t.net, source: t.source })))),
-      };
-      const row = { at: new Date(), result: run };
-      await store.compareCache.replaceOne({ _id: idOf(w.cfg) }, row, { upsert: true });
-      kept.set(idOf(w.cfg), { at: row.at.getTime(), run });
-      left -= 1;
+    for (const [n, w] of pair.entries()) {
+      const _id = idOf(w.cfg), run = withAnswers(kept.get(_id), sessions, lines, n ? 'b' : 'a', version, Date.now());
+      await store.compareCache.replaceOne({ _id }, { at: new Date(), result: run }, { upsert: true });
+      kept.set(_id, run);
     }
   }
-  return answer(left);
+  return answer(open().length);
 }
 
 /** Every session's answer, or null when the time ran out first. */

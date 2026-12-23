@@ -22,10 +22,11 @@ export interface PresetRow {
   updatedAt: number;
 }
 
-/** One replayed trade, as kept: when (unix seconds), its IST day, ₹ after charges, where. */
+/** One replayed trade, as kept: when (unix seconds), its session's IST day and future, ₹ after charges, where. */
 export interface RunTrade {
   at: number;
   day: string;
+  key: string;
   net: number;
   source?: LocationSource;
 }

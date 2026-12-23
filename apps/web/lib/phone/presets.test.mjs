@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveCfg } from '../../ar-trader/core.ts';
 import { SETTING } from '../../components/tv/setting-names.ts';
+import { missing, runOfKept, withAnswers } from './kept-run.ts';
 import { buildPresets, presetItems, replayCfg } from './presets.ts';
 import { plainChanges, plainRules } from './rules.ts';
 
@@ -11,7 +12,7 @@ const NOON = at('2026-12-23T12:00:00');
 const LIVE_AT = at('2026-12-19T14:40:44');
 const saved = (name, settings = {}, updatedAt = 1, market) => ({ _id: name.toLowerCase(), name, settings, updatedAt, ...(market ? { market } : {}) });
 const live = (name, cfg = {}, appliedAt = LIVE_AT) => ({ name, cfg, appliedAt });
-const run = (days, trades) => ({ days, trades: trades.map(([when, net, source]) => ({ at: at(when) / 1000, day: when.slice(0, 10), net, source })) });
+const run = (days, trades) => ({ days, trades: trades.map(([when, net, source]) => ({ at: at(when) / 1000, day: when.slice(0, 10), key: 'K', net, source })) });
 const paper = (preset, day, pnl, more = {}) => ({ preset, day, status: 'closed', dir: 'long', qty: 100, entry: 1000, exit: 1000 + pnl / 100, pnl, ...more });
 const build = (o = {}) => {
   const items = presetItems(o.presets ?? [], { lives: o.lives ?? [] });
@@ -107,4 +108,32 @@ test('changes: on and off first, in words, nothing the trader ignores', () => {
 
 test('every setting has a name', () => {
   for (const k of Object.keys(resolveCfg({}, true))) assert.ok(SETTING[k], k);
+});
+
+const S = (day, key = 'K1') => ({ day, key, market: 'M' });
+const line = (s, nets, more = {}) => ({ session: s, a: nets.map((net) => ({ entry: 1, net, source: 'gamma' })), b: [], ...more });
+
+test('kept replays: a new day replays that day only, and an old day falls out', () => {
+  const [d1, d2, d3] = [S('2026-12-01'), S('2026-12-02'), S('2026-12-03')];
+  const first = withAnswers(undefined, [d1, d2], [line(d1, [5]), line(d2, [7])], 'a', 'v1', NOON);
+  assert.deepEqual(missing(first, [d2, d3], 'v1', NOON), [d3]);
+  const next = withAnswers(first, [d2, d3], [line(d3, [9])], 'a', 'v1', NOON);
+  assert.deepEqual(next.trades.map((t) => t.net), [7, 9]);
+  assert.deepEqual(runOfKept(next).days, ['2026-12-02', '2026-12-03']);
+  assert.deepEqual(missing(next, [d2, d3], 'v1', NOON), []);
+});
+
+test('kept replays: other strategy code starts over; a session answered again is not counted twice', () => {
+  const d = S('2026-12-01');
+  const k = withAnswers(undefined, [d], [line(d, [5])], 'a', 'v1', NOON);
+  assert.deepEqual(missing(k, [d], 'v2', NOON), [d]);
+  assert.deepEqual(withAnswers(k, [d], [line(d, [6])], 'a', 'v2', NOON).trades.map((t) => t.net), [6]);
+  assert.deepEqual(withAnswers(k, [d], [line(d, [6])], 'a', 'v1', NOON).trades.map((t) => t.net), [6]);
+});
+
+test('kept replays: a failed session is tried again after ten minutes, an empty one never', () => {
+  const [d, e] = [S('2026-12-01'), S('2026-12-01', 'K2')];
+  const k = withAnswers(undefined, [d, e], [{ session: d, skipped: 'Could not replay this session' }, { session: e, skipped: 'No recorded ticks' }], 'a', 'v1', NOON);
+  assert.deepEqual(missing(k, [d, e], 'v1', NOON + 60_000), []);
+  assert.deepEqual(missing(k, [d, e], 'v1', NOON + 11 * 60_000), [d]);
 });

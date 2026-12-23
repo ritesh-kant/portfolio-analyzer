@@ -38,8 +38,10 @@ Web apps on the Home Screen can receive push alerts without a developer account
   - A live preset is replayed with the settings that are trading, not the ones saved since. The website's AR Strategy page
     replays the saved ones, so the two differ while a preset has changes that are not live.
   - The replays run on the server (`lib/phone/replays.server.ts`, the website's own replay code) and only totals reach the
-    phone. Each result is kept in `ar_compare_cache` (`_id` `phone:…`, 30 days), so the phone shows the last one at once and
-    asks for a new run (`?run=1`) only when a recorded day was added, the settings changed or the website was deployed.
+    phone. They are kept session by session in `ar_compare_cache` (`_id` `phone:site:…`, 30 days), so the phone shows the
+    last ones at once and `?run=1` works on what is missing. The deployed site replays about two sessions a second: a new
+    recorded day is under a minute, but everything (191 sessions, 9 presets) takes minutes. So they start over only when
+    `lib/tv` or `ar-trader` changed (`STRATEGY_VERSION`, worked out in `next.config.mjs`), not on every deploy.
   - The rule sentences are `lib/phone/rules.ts`: a new location or exit setting needs its words there, and every new
     setting a name in `components/tv/setting-names.ts`.
 - The plain lines of the four steps come from `lib/phone/words.ts`, which reads the texts `lib/tv/ar-strategy.ts` writes. A wording it does

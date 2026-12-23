@@ -1,7 +1,28 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+
+/**
+ * A version of the strategy's own code, for the replays the phone app keeps (lib/phone/replays.server.ts): they stay
+ * right through a deploy that changes only pages. The same files as codeVersion() in lib/tv/recorded-futures.server.ts,
+ * read at build time because a deployed function has no sources to read.
+ */
+function strategyVersion() {
+  const hash = createHash('sha1');
+  for (const dir of ['lib/tv', 'ar-trader']) {
+    for (const name of readdirSync(path.join(import.meta.dirname, dir)).sort()) {
+      if (!/\.(ts|tsx|mjs)$/.test(name) || /\.test\./.test(name)) continue;
+      hash.update(name).update(readFileSync(path.join(import.meta.dirname, dir, name)));
+    }
+  }
+  return hash.digest('hex');
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  env: { STRATEGY_VERSION: strategyVersion() },
   // next/image is not used; this turns the /_next/image endpoint off (it has had unauthenticated RCE and DoS bugs).
   images: { unoptimized: true },
   // The phone app is one static page (public/m/index.html) at /m; its service worker lives in /m/ but looks after /m.
