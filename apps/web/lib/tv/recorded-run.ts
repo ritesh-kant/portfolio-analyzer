@@ -1,6 +1,7 @@
 import type { ArStrategyCfg } from './ar-strategy.ts';
 import type { PresetMarket } from './ar-presets.ts';
 import type { ConfirmedLocation, RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade } from './recorded-futures.ts';
+import { tradeLevel } from './ar-location.ts';
 import type { TradeFocus } from './trade-focus.ts';
 
 /**
@@ -154,6 +155,7 @@ export function tradeFocusOf(session: RecordedSession, trade: RecordedTrade, nam
     target: trade.target ?? null,
     label: `${name} · ${trade.side} ${session.market} · ${whenIst(trade.entry)} · ${trade.outcome}`,
     strategy: { which: 'Variant', cfg },
+    level: tradeLevel(trade),
     ...(trade.fvg ? { fvg: trade.fvg } : {}),
   };
 }
@@ -167,6 +169,7 @@ export function locationFocusOf(location: ConfirmedLocation, name: string, cfg: 
     t: at,
     dir,
     label: `${name} · ${dir} ${session.market} · ${whenIst(at)} · ${location.where} · ${traded ? 'traded' : 'not traded'}`,
+    level: tradeLevel({ source: location.source, location: location.where }),
     ...(traded ? { entryTime: at, strategy: { which: 'Variant' as const, cfg } } : {}),
   };
 }

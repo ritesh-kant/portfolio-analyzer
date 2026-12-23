@@ -1,3 +1,4 @@
+import { marketOf } from './ar-auto.ts';
 import type { NewsItem, NewsKind } from './news-types';
 
 /*
@@ -45,6 +46,20 @@ const NSE_OFFERING =
   /allotment|preferential issue|qualified institutions? placement|\bqip\b|rights issue|fund raising|issue of (equity|securities)|warrants/i;
 
 const ddmmyyyy = (date: string) => date.split('-').reverse().join('-');
+
+/** Index futures: no company behind them, so no filings. */
+const NSE_INDEX_FUTURE = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|NIFTYNXT50)$/;
+
+/**
+ * The company whose NSE announcements belong on a chart: `TCS.NS`, and its futures `TCS1!.NFO` / `TCS26DECFUT.NFO` →
+ * `TCS`. `index` for an index future; null when the chart is not an NSE stock or future.
+ */
+export function nseCompany(symbol: string): { company: string } | 'index' | null {
+  if (symbol.endsWith('.NS')) return { company: symbol.slice(0, -3) };
+  if (!symbol.endsWith('.NFO')) return null;
+  const company = marketOf(symbol);
+  return NSE_INDEX_FUTURE.test(company) ? 'index' : { company };
+}
 
 export function nseFilings(symbol: string, from: string, to: string): Promise<NewsItem[]> {
   return cached(`NSE:${symbol}:${from}:${to}`, async () => {

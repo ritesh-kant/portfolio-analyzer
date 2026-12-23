@@ -47,6 +47,8 @@ export interface TradeFocus {
   strategy?: { which: 'Chart' | 'Variant'; cfg?: Partial<import('./ar-strategy').ArStrategyCfg> };
   /** Taken at a thin fair value gap: drawn with the trade. */
   fvg?: TradeGap;
+  /** The level it was taken at (previous-session, weekly, gamma …): drawn as a labelled line. */
+  level?: import('./ar-location').TradeLevel | null;
 }
 
 /** The booked AR auto trade behind a TradeFocus (ar-trader/ BookedTrade, trimmed to what the chart shows). */

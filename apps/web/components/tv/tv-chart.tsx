@@ -89,6 +89,15 @@ type XhairMsg = { t: number; price: number; symbol: string };
 import { load, save } from '../../lib/tv/storage';
 import { resolveDisplayTz, setDisplayTz, useDisplayTzSetting } from '../../lib/tv/display-tz';
 
+/** The level an opened trade was taken at (previous-session, weekly, gamma …), as a labelled line; a box gets both edges. */
+function tradeLevelLines(series: ISeriesApi<SeriesType, Time>, level: TradeLevel | null | undefined): IPriceLine[] {
+  if (!level) return [];
+  const { title, color } = levelMark(level);
+  const line = (price: number, label: string) =>
+    series.createPriceLine({ price, color, lineWidth: 2 as LineWidth, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, title: label });
+  return level.to == null ? [line(level.price, title)] : [line(level.price, title), line(level.to, '')];
+}
+
 const VIEW_KEY = 'tv:view';
 
 /** Index of the last candle starting at or before `t` (unix s); 0 when every candle is later. */
@@ -254,6 +263,7 @@ import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, type ArTrade, runArStrategy }
 import { gammaDiff } from '../../lib/tv/ar-gamma-diff';
 import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, writeShared } from '../../lib/tv/ar-shared';
 import { type GammaScope, type GammaSnap, gammaLevelInfo, gammaSet } from '../../lib/tv/gamma-history';
+import { type TradeLevel, tradeLevel } from '../../lib/tv/ar-location';
 import { type TradeFocus, parseTradeParam } from '../../lib/tv/trade-focus';
 import { inTab } from '../../lib/tv/open-chart';
 import { stackedZones } from '../../lib/tv/stacked-imbalance';
@@ -267,6 +277,7 @@ import {
 } from '../../lib/tv/sessions';
 import { ReplayBar } from './replay-bar';
 import { ArBookedCard } from './ar-booked-card';
+import { levelMark } from './location-tag';
 import { type TradeFocusMark, TradeFocusPrimitive } from './trade-focus-primitive';
 import {
   PaperOrderDialog,
@@ -3444,7 +3455,7 @@ export function TvChart({
     }
     const main = mainRef.current;
     if (!main || !tradeFocus || tradeFocus.symbol !== symbol) return;
-    const lines: IPriceLine[] = [];
+    const lines: IPriceLine[] = tradeLevelLines(main.series, tradeFocus.level);
     const side = tradeFocus.dir === 'short' ? 'Short' : 'Long';
     if (tradeFocus.entry != null)
       lines.push(main.series.createPriceLine({ price: tradeFocus.entry, color: '#2962ff', lineWidth: 2 as LineWidth, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: tradeFocus.booked && tradeFocus.entryTime == null ? 'Order' : `${side} entry` }));
@@ -3483,7 +3494,7 @@ export function TvChart({
     const main = mainRef.current;
     const t = selectedArTrade;
     if (!main || !t || tradeFocus) return;
-    const lines: IPriceLine[] = [];
+    const lines: IPriceLine[] = tradeLevelLines(main.series, tradeLevel(t));
     if (Number.isFinite(t.target))
       lines.push(main.series.createPriceLine({ price: t.target, color: UP, lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Target' }));
     if (t.exit != null && t.exitIndex != null) {

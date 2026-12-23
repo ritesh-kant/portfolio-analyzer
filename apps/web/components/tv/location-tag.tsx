@@ -1,6 +1,9 @@
 import type { LocationSource } from '../../lib/tv/ar-strategy';
 import { LOCATION_TAGS } from './location-tags';
 
+/** A level's line on the chart: "PDL · Prev day", in its technique's colour. */
+export const levelMark = (level: { source: LocationSource; name: string }) => ({ title: `${level.name} · ${LOCATION_TAGS[level.source].text}`, color: LOCATION_TAGS[level.source].color });
+
 /** One small pill per trade: which technique found its location. */
 export function LocationTag({ source, location, count }: { source?: LocationSource; location?: string; count?: number }) {
   if (!source) return null;

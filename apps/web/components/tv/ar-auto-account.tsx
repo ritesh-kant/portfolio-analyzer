@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { type ArAutoResponse, istClock } from '../../lib/tv/ar-auto';
 import { STEPS } from '../../lib/tv/ar-strategy';
+import { tradeLevel } from '../../lib/tv/ar-location';
 import type { BookedFocus, TradeFocus } from '../../lib/tv/trade-focus';
 import { tradeMoney } from '../../lib/tv/ar-money';
 
@@ -40,6 +41,7 @@ export function focusOf(t: BookedTrade): TradeFocus {
     label: `AR ${t.dir} ${t.market} · ${when(t.entryTime ?? t.confirmTime)}${t.status === 'cancelled' ? ' (cancelled)' : ''}`,
     stop: t.stop,
     target: t.target,
+    level: tradeLevel(t),
     booked: bookedFocus(t),
   };
 }

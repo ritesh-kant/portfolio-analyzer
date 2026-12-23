@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { edgarFilings, nseFilings } from '../../../../lib/tv/filings';
+import { edgarFilings, nseCompany, nseFilings } from '../../../../lib/tv/filings';
 import { blsReleases, cotReports, fedReleases, metalRoot } from '../../../../lib/tv/macro';
 import type { NewsResponse } from '../../../../lib/tv/news-types';
 
@@ -15,7 +15,7 @@ const none = (reason: string): NewsResponse => ({
   items: [],
 });
 
-/** Company filings for a chart symbol over `from..to` (YYYY-MM-DD). `.NS` → NSE announcements; plain tickers → SEC EDGAR. */
+/** Company filings for a chart symbol over `from..to` (YYYY-MM-DD). `.NS` and stock futures (`TCS1!.NFO`) → the company's NSE announcements; plain tickers → SEC EDGAR. */
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const symbol = (sp.get('symbol') ?? '').trim().toUpperCase();
@@ -25,8 +25,14 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'bad symbol or dates' }, { status: 400 });
   }
   try {
-    if (symbol.endsWith('.NS')) {
-      const items = await nseFilings(symbol.slice(0, -3), from, to);
+    const nse = nseCompany(symbol);
+    if (nse === 'index') {
+      return NextResponse.json(
+        none('An index future has no company behind it, so there are no filings to show. Stock futures show their company’s NSE filings.'),
+      );
+    }
+    if (nse) {
+      const items = await nseFilings(nse.company, from, to);
       return NextResponse.json({
         source: 'nse_filings',
         supported: true,
@@ -54,7 +60,7 @@ export async function GET(req: Request) {
     if (/^\^|=|-USD$|\.[A-Z]{1,3}$/.test(symbol)) {
       return NextResponse.json(
         none(
-          'News exists for NSE (.NS) and US stocks (company filings) and for gold, silver, platinum and palladium futures (Fed, BLS, CFTC).',
+          'News exists for NSE stocks and stock futures and US stocks (company filings) and for gold, silver, platinum and palladium futures (Fed, BLS, CFTC).',
         ),
       );
     }

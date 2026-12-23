@@ -41,3 +41,26 @@ export function tradeLocation(t: Located): { source: LocationSource; where: stri
   const reached = /^price (?:reached|is in|is back at the thin part of the gap,) (.+?)(?: from (?:above|below))? \((?:long|short) if /.exec(lines?.[0]?.text ?? '');
   return { source, where: reached?.[1] ?? '' };
 }
+
+/** The price level a trade was taken at, for the chart to mark. */
+export interface TradeLevel {
+  source: LocationSource;
+  /** "PDL", "pVAH", "wPOC", "C1" … */
+  name: string;
+  price: number;
+  /** The other edge, for a level that is a box (stacked value-area highs). */
+  to?: number;
+}
+
+/**
+ * The level behind a trade, read from its location's words ("PDL 1078.20 (previous session)", "stacked VAH
+ * 30795.00–30822.25 (…)"), so trades booked before this was drawn have it too. Null for a Fib zone (a range, not a
+ * level), a fair value gap (drawn as its own box), and a trade that does not name its level.
+ */
+export function tradeLevel(t: Located): TradeLevel | null {
+  const at = tradeLocation(t);
+  if (!at || at.source === 'fib' || at.source === 'fvg') return null;
+  const m = /^(.+?) (\d+\.\d{2})(?:–(\d+\.\d{2}))?(?= \(|$)/.exec(at.where);
+  if (!m) return null;
+  return { source: at.source, name: m[1]!, price: Number(m[2]), ...(m[3] ? { to: Number(m[3]) } : {}) };
+}
