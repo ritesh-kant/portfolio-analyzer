@@ -1,0 +1,214 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EquityCurve } from '../../app/ar-auto/overview';
+import { istDay, reviewStats } from '../../lib/tv/ar-review';
+import type { LocationSource } from '../../lib/tv/ar-strategy';
+import { type RecordedComparison, recordedStats } from '../../lib/tv/recorded-futures';
+import { replaySessions, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run';
+import { type TogetherTrade, sharedSetups, togetherTrades } from '../../lib/tv/recorded-together';
+import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { SOURCE_NAMES } from '../tv/location-funnel';
+import { FIRST_TRADES, LocationChips, OUTCOME, SMALL_SAMPLE, type Side, td, th, wide } from './results';
+import { link, money, plural, tone } from './ui';
+import type { Replay } from './use-replay';
+
+/** A live preset as the trader runs it. */
+export interface LiveSide extends Side {
+  id: string;
+  /** "19 Dec, 14:40" when it was saved with other settings since: these results are of the version that is live. */
+  version?: string;
+}
+
+const pct = (n: number) => `${Math.round(100 * n)}%`;
+
+/**
+ * The live presets of a market added up over the recorded days. The page's own replay holds the first two (`b`, `a`);
+ * the rest are replayed here, two at a time, once that is done.
+ */
+export function Together({ sides, replay, onOpen, onPreset }: {
+  sides: LiveSide[];
+  replay: Replay;
+  onOpen: (focus: TradeFocus) => void;
+  onPreset: (id: string) => void;
+}) {
+  const [rest, setRest] = useState<{ of: RecordedComparison[]; runs: RecordedComparison[][] } | null>(null);
+  const [error, setError] = useState('');
+  const [tries, setTries] = useState(0);
+  const items = replay.stale ? null : replay.items;
+  const extra = sides.slice(2);
+  const extraKey = JSON.stringify(extra.map((s) => s.cfg));
+  const now = useRef(extra);
+  now.current = extra;
+  useEffect(() => {
+    if (!items || !now.current.length) return;
+    const ctl = new AbortController();
+    setError('');
+    void (async () => {
+      const cfgs = now.current.map((s) => s.cfg);
+      const runs: RecordedComparison[][] = [];
+      try {
+        for (let i = 0; i < cfgs.length; i += 2) runs.push(await replaySessions(items.map((x) => x.session), cfgs[i + 1] ?? cfgs[i]!, cfgs[i]!, { signal: ctl.signal }));
+        if (!ctl.signal.aborted) setRest({ of: items, runs });
+      } catch (e) {
+        if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => ctl.abort();
+  }, [items, extraKey, tries]);
+
+  const runs = !items ? null : !extra.length ? [items] : rest?.of === items ? [items, ...rest.runs] : null;
+  if (error) return <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{error} <button type="button" onClick={() => setTries((n) => n + 1)} className={link}>Try again</button></p>;
+  // unlike one preset's results, the last ones are not kept meanwhile: they could be another preset's
+  if (!runs) return replay.error ? null : <p role="status" className="mt-6 text-[13px] text-[#9598a1]">Adding up {plural(sides.length, 'preset')}…</p>;
+  return <Totals sides={sides} runs={runs} onOpen={onOpen} onPreset={onPreset} />;
+}
+
+function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: RecordedComparison[][]; onOpen: (focus: TradeFocus) => void; onPreset: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const [place, setPlace] = useState<LocationSource | null>(null);
+  const trades = useMemo(() => togetherTrades(runs, sides.length), [runs, sides.length]);
+  const curve = useMemo(() => {
+    // on the curve a trade counts when it closes
+    const rows = trades.map((t, i) => ({ key: String(i), day: istDay(t.trade.entry * 1000), at: (t.trade.exit ?? t.trade.entry) * 1000, net: t.trade.net }));
+    return reviewStats(rows);
+  }, [trades]);
+  if (!runs[0]!.some((i) => 'a' in i)) return <p className="mt-6 text-[13px] text-[#b2b5be]">No recorded sessions in these days.</p>;
+
+  const total = recordedStats(trades.map((t) => t.trade));
+  const shared = sharedSetups(trades);
+  const rows = sides.map((side, i) => ({ side, stats: recordedStats(trades.filter((t) => t.preset === i).map((t) => t.trade)) }));
+  const open = (t: TogetherTrade) => onOpen(tradeFocusOf(t.session, t.trade, sides[t.preset]!.name, sides[t.preset]!.cfg));
+  const cards: { name: string; value: string; note?: string; color?: string; hint?: string }[] = [
+    { name: 'Net after costs', value: money(total.net), color: tone(total.net) },
+    { name: 'Trades', value: String(total.count) },
+    { name: 'Median per trade', value: total.count ? money(total.median) : '–', color: total.count ? tone(total.median) : undefined, hint: 'Half the trades made more than this, half made less' },
+    { name: 'Win rate', value: total.count ? pct(total.winRate) : '–', note: total.count ? `${curve.wins} won · ${curve.losses} lost` : undefined },
+    { name: 'Largest fall', value: money(curve.maxDrawdown), color: curve.maxDrawdown < 0 ? tone(curve.maxDrawdown) : undefined, hint: 'The most the running net fell from its highest point, over closed trades' },
+  ];
+  const at = place && trades.some((t) => t.trade.source === place) ? place : null;
+  const listed = trades.filter((t) => !at || t.trade.source === at).reverse();
+  const shown = all ? listed : listed.slice(0, FIRST_TRADES);
+  const num = `${td} text-right`;
+  const cost = (n: number | null) => (n == null ? '–' : money(n));
+  return (
+    <>
+      <dl className="mt-4 grid grid-cols-2 gap-y-4 rounded-lg border border-[#2a2e39] bg-[#171b26] px-4 py-3 sm:grid-cols-5">
+        {cards.map((c) => (
+          <div key={c.name} title={c.hint}>
+            <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
+            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
+            {c.note && <dd className="text-[12px] tabular-nums text-[#9598a1]">{c.note}</dd>}
+          </div>
+        ))}
+      </dl>
+      {total.count < SMALL_SAMPLE && (
+        <p className="mt-2 text-[12px] text-[#f5a623]">
+          {total.count ? `Only ${plural(total.count, 'trade')}. Under ${SMALL_SAMPLE} is too few to judge.` : 'No trades in these days.'}
+        </p>
+      )}
+
+      <section aria-label="By preset" className="mt-5">
+        <h3 className="text-[14px] font-semibold text-white">By preset</h3>
+        <table className="w-full text-[13px] tabular-nums">
+          <thead>
+            <tr className="border-b border-[#363a45]">
+              <th scope="col" className={th}>Preset</th>
+              <th scope="col" className={`${th} text-right`}>Trades</th>
+              <th scope="col" className={`${th} ${wide} text-right`}>Win rate</th>
+              <th scope="col" className={`${th} ${wide} text-right`}>Before costs</th>
+              <th scope="col" className={`${th} text-right`}>Costs</th>
+              <th scope="col" className={`${th} text-right`}>Net</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ side, stats }) => (
+              <tr key={side.id} className="border-b border-[#1f2430]">
+                <th scope="row" className="max-w-0 px-2 py-2.5 text-left font-semibold sm:w-2/5 sm:px-2.5">
+                  <button type="button" onClick={() => onPreset(side.id)} title={side.name} className={`${link} max-w-full text-left [overflow-wrap:anywhere]`}>{side.name}</button>
+                  {side.version && <span className="block text-[12px] font-normal text-[#9598a1]" title="Saved with other settings since; these are the results of the version that is live">{side.version} version</span>}
+                </th>
+                <td className={num}>{stats.count}</td>
+                <td className={`${num} ${wide}`}>{stats.count ? pct(stats.winRate) : '–'}</td>
+                <td className={`${num} ${wide}`}>{cost(stats.gross)}</td>
+                <td className={num}>{cost(stats.costs)}</td>
+                <td className={`${num} ${tone(stats.net)}`}>{money(stats.net)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-bold text-white">
+              <th scope="row" className={`${td} text-left`}>Together</th>
+              <td className={num}>{total.count}</td>
+              <td className={`${num} ${wide}`}>{total.count ? pct(total.winRate) : '–'}</td>
+              <td className={`${num} ${wide}`}>{cost(total.gross)}</td>
+              <td className={num}>{cost(total.costs)}</td>
+              <td className={`${num} ${tone(total.net)}`}>{money(total.net)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        {shared > 0 && (
+          <p className="mt-1 text-[12px] text-[#9598a1]">
+            {plural(shared, 'setup')} {shared === 1 ? 'was' : 'were'} taken by more than one preset. Each counts, because each preset trades its own account.
+          </p>
+        )}
+      </section>
+
+      {curve.curve.length > 1 && (
+        <section aria-label="Running net" className="ar-review mt-5">
+          <h3 className="mb-1 text-[14px] font-semibold text-white">Running net</h3>
+          <EquityCurve
+            stats={curve}
+            labels={new Map(trades.map((t, i) => [String(i), `${t.session.market} ${t.trade.side} · ${sides[t.preset]!.name}`]))}
+            selected={null}
+            onSelect={(key) => {
+              open(trades[Number(key)]!);
+            }}
+          />
+        </section>
+      )}
+
+      {trades.length > 0 && (
+        <section aria-label="Trades" className="mt-5">
+          <h3 className="text-[14px] font-semibold text-white">
+            Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
+          </h3>
+          <LocationChips trades={trades.map((t) => t.trade)} picked={at} onPick={setPlace} />
+          <table className="w-full text-[13px] tabular-nums">
+            <thead>
+              <tr className="border-b border-[#363a45]">
+                {['Time', 'Symbol', 'Preset', 'Side', 'Location', 'Exit'].map((h) => (
+                  <th key={h} scope="col" className={['Preset', 'Side', 'Location'].includes(h) ? `${th} ${wide}` : th}>{h}</th>
+                ))}
+                <th scope="col" className={`${th} text-right`}>Net</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((t, i) => (
+                <tr key={i} onClick={() => open(t)} className="cursor-pointer border-b border-[#1f2430] hover:bg-[#1e222d]">
+                  <td className={td}>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); open(t); }} aria-label={`Open ${t.session.market} ${whenIst(t.trade.entry)} on the chart`} className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
+                      {whenIst(t.trade.entry)}
+                    </button>
+                  </td>
+                  <td className={`${td} font-semibold`}>
+                    {t.session.market}
+                    <span className="block max-w-20 truncate text-[12px] font-normal text-[#9598a1] sm:hidden">{sides[t.preset]!.name}</span>
+                  </td>
+                  <td className={`${td} ${wide} max-w-48 truncate text-[#9598a1]`} title={sides[t.preset]!.name}>{sides[t.preset]!.name}</td>
+                  <td className={`${td} ${wide}`}>{t.trade.side === 'long' ? 'Long' : 'Short'}</td>
+                  <td className={`${td} ${wide}`} title={t.trade.location}>{t.trade.source ? SOURCE_NAMES[t.trade.source] : '–'}</td>
+                  <td className={td}>{OUTCOME[t.trade.outcome] ?? t.trade.outcome}</td>
+                  <td className={`${num} ${tone(t.trade.net)}`}>{money(t.trade.net)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {listed.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className={`${link} mt-2 text-[13px]`}>Show all {listed.length}</button>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

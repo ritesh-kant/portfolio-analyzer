@@ -7,6 +7,7 @@ import { dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib
 import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
 import { makeIndicator } from '../../lib/tv/indicator-defs';
 import { openOnChart } from '../../lib/tv/open-chart';
+import { sumTallies } from '../../lib/tv/recorded-together';
 import { DEFAULT_DAYS, DEFAULT_RANGE, type DayRange } from '../../lib/tv/recorded-run';
 import { load, save as store } from '../../lib/tv/storage';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -14,9 +15,10 @@ import { ArStrategyFields } from '../tv/indicator-dialog';
 import { changes } from '../tv/strategy-tester-panel';
 import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
+import { type LiveSide, Together } from './together';
 import { Dialog, Switch, button, field, goLive, link, money, plural, primary, tone } from './ui';
 import { type Preset, idOf, useArPresets } from './use-ar-presets';
-import { useReplay } from './use-replay';
+import { type Tally, useReplay } from './use-replay';
 import { useReturn } from './use-return';
 
 /**
@@ -37,6 +39,8 @@ interface View {
   /** The open preset, and what it is compared with ('none', 'chart' or a preset), per market. */
   open: Partial<Record<PresetMarket, string>>;
   compare: Partial<Record<PresetMarket, string>>;
+  /** Showing all live presets added up instead of the open one, per market. */
+  together?: Partial<Record<PresetMarket, boolean>>;
   range: DayRange;
   settings: boolean;
   /** The long explanation under each setting. */
@@ -96,7 +100,8 @@ export function ArStrategyPage() {
     const tab = q.get('tab');
     const market = isPresetMarket(tab) ? tab : saved.market;
     const name = q.get('preset');
-    setViewState({ ...saved, market, open: name ? { ...saved.open, [market]: presetId(name, market) } : saved.open });
+    const asked = q.get('view') === 'live' ? true : name ? false : undefined;
+    setViewState({ ...saved, market, ...(asked == null ? {} : { together: { ...saved.together, [market]: asked } }), open: name ? { ...saved.open, [market]: presetId(name, market) } : saved.open });
     setChartCfg(readShared());
     return onShared(() => setChartCfg(readShared()));
   }, []);
@@ -133,13 +138,25 @@ export function ArStrategyPage() {
   const side: Side | null = selected && settings ? { name: selected.name, cfg: full(settings) } : null;
 
   const range = view?.range ?? DEFAULT_RANGE;
-  const { replay, tallyOf, runAgain } = useReplay(market, range, compared?.cfg ?? null, view ? (side?.cfg ?? null) : null, mine.map((p) => full(p.settings)));
+  // the live presets as the trader runs them: a preset saved again since is still live with its older version
+  const liveSides: LiveSide[] = mine.flatMap((p) => {
+    const l = liveOf(p);
+    return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
+  });
+  const together = liveSides.length > 1 && !!view?.together?.[market];
+  const { replay, tallyOf, runAgain } = useReplay(
+    market,
+    range,
+    together ? liveSides[1]!.cfg : (compared?.cfg ?? null),
+    !view ? null : together ? liveSides[0]!.cfg : (side?.cfg ?? null),
+    [...mine.map((p) => full(p.settings)), ...(liveSides.length > 1 ? liveSides.filter((s) => s.version).map((s) => s.cfg) : [])],
+  );
 
   useEffect(() => {
     if (!view || !presets) return;
-    const q = new URLSearchParams({ tab: market, ...(selected ? { preset: selected.name } : {}) });
+    const q = new URLSearchParams({ tab: market, ...(together ? { view: 'live' } : selected ? { preset: selected.name } : {}) });
     window.history.replaceState(window.history.state, '', `/ar?${q}`);
-  }, [view, presets, market, selected]);
+  }, [view, presets, market, selected, together]);
 
   if (!view || (!presets && !store$.error)) return <div className="ar-page p-6 text-[13px] text-[#9598a1]">Opening your presets…</div>;
   if (!presets) {
@@ -165,7 +182,7 @@ export function ArStrategyPage() {
       setBusy(false);
     }
   };
-  const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id } }));
+  const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
   const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
   const edit = (next: Settings) => selected && setView((v) => ({ drafts: { ...v.drafts, [idOf(selected)]: next } }));
   const resetToSaved = (p: Preset) => {
@@ -193,7 +210,7 @@ export function ArStrategyPage() {
         const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
         if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
         if (from) delete drafts[idOf(from)]; // its unsaved changes are the new preset's now
-        return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, drafts };
+        return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, together: { ...v.together, [next.market]: false }, drafts };
       });
     }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
   };
@@ -210,6 +227,29 @@ export function ArStrategyPage() {
   const diff = side && compared ? changes(DEFAULTS, compared.cfg, side.cfg) : [];
   const symbols = replay.items ? new Set(replay.items.map((i) => i.session.market)).size : 0;
   const livesFutures = live?.lives.filter((l) => l.market === 'futures') ?? [];
+
+  /** The days to replay, and how far that is. */
+  const days = (
+    <>
+      <select id="ar-days" value={range.mode} onChange={(e) => setView({ range: { ...range, mode: e.target.value as DayRange['mode'] } })} className={field}>
+        <option value="recent">Last {DEFAULT_DAYS} days</option>
+        <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>
+        <option value="all">All recorded days</option>
+        <option value="dates">Choose dates</option>
+      </select>
+      {range.mode === 'dates' && (
+        <>
+          <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setView({ range: { ...range, from: e.target.value } })} className={field} />
+          <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
+        </>
+      )}
+      {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
+      <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
+        {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
+          : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
+      </span>
+    </>
+  );
 
   return (
     <div className="ar-page flex min-h-[calc(100vh-4rem)] flex-col">
@@ -248,16 +288,23 @@ export function ArStrategyPage() {
             <div className="mt-1 flex justify-between px-3.5 text-[12px] text-[#9598a1]"><span>Net after costs</span><span>Live</span></div>
           )}
           <ul className="mt-1 max-h-[40vh] overflow-auto lg:max-h-none">
+            {liveSides.length > 1 && (
+              <li className={`border-b border-[#2a2e39] ${together ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
+                <button type="button" aria-current={together ? 'true' : undefined} onClick={() => setView((v) => ({ together: { ...v.together, [market]: true } }))} className="w-full px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                  <span className="block text-[13px] font-semibold text-[#d1d4dc]">All live presets</span>
+                  <TallyLine tally={sumTallies(liveSides.map((s) => tallyOf(s.cfg)))} />
+                </button>
+              </li>
+            )}
             {mine.map((p) => {
+              const shownHere = p === selected && !together;
               const t = tallyOf(full(p.settings));
               const on = !!liveOf(p);
               return (
-                <li key={idOf(p)} className={`flex items-center gap-2 pr-3.5 ${p === selected ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
-                  <button type="button" aria-current={p === selected ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                <li key={idOf(p)} className={`flex items-center gap-2 pr-3.5 ${shownHere ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
+                  <button type="button" aria-current={shownHere ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
                     <span className="block truncate text-[13px] font-semibold text-[#d1d4dc]" title={p.name}>{p.name}</span>
-                    <span className="block text-[12px] tabular-nums text-[#9598a1]">
-                      {t ? <><span className={tone(t.net)}>{money(t.net)}</span> · {plural(t.count, 'trade')}{t.count > 0 && <> · <span title="Win rate">{Math.round(100 * t.winRate)}% won</span></>}</> : '–'}
-                    </span>
+                    <TallyLine tally={t} />
                   </button>
                   <Switch
                     on={on}
@@ -290,7 +337,19 @@ export function ArStrategyPage() {
               <button type="button" aria-label="Dismiss" onClick={() => setMessage(null)} className="px-1">×</button>
             </p>
           )}
-          {!selected || !settings || !side ? (
+          {together ? (
+            <>
+              <h2 className="text-[18px] font-bold text-white">All live presets</h2>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
+                <label htmlFor="ar-days">Replayed over</label>
+                {days}
+              </div>
+              {replay.error && (
+                <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{replay.error} <button type="button" onClick={() => runAgain()} className={link}>Try again</button></p>
+              )}
+              <Together key={market} sides={liveSides} replay={replay} onOpen={showOnChart} onPreset={open} />
+            </>
+          ) : !selected || !settings || !side ? (
             <Empty
               stocks={market === 'stocks'}
               futures={presets.filter((p) => p.market === 'futures')}
@@ -356,23 +415,7 @@ export function ArStrategyPage() {
                   {chartCfg && <option value="chart">The chart’s settings</option>}
                 </select>
                 <label htmlFor="ar-days">over</label>
-                <select id="ar-days" value={range.mode} onChange={(e) => setView({ range: { ...range, mode: e.target.value as DayRange['mode'] } })} className={field}>
-                  <option value="recent">Last {DEFAULT_DAYS} days</option>
-                  <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>
-                  <option value="all">All recorded days</option>
-                  <option value="dates">Choose dates</option>
-                </select>
-                {range.mode === 'dates' && (
-                  <>
-                    <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setView({ range: { ...range, from: e.target.value } })} className={field} />
-                    <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
-                  </>
-                )}
-                {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
-                <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
-                  {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
-                    : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
-                </span>
+                {days}
               </div>
               {compared && <Different items={diff} label={compareId === 'saved' ? 'Changed:' : 'Different:'} />}
 
@@ -389,7 +432,7 @@ export function ArStrategyPage() {
           )}
         </div>
 
-        {view.settings && selected && settings && (
+        {view.settings && selected && settings && !together && (
           <aside aria-label="Settings" className="fixed inset-y-0 right-0 z-30 flex w-[min(420px,100vw)] flex-col border-l border-[#2a2e39] bg-[#131722] shadow-2xl xl:sticky xl:inset-auto xl:top-16 xl:z-0 xl:h-[calc(100vh-4rem)] xl:shrink-0 xl:shadow-none">
             <div className="flex items-center justify-between border-b border-[#2a2e39] px-4 py-2.5">
               <h2 className="text-[14px] font-semibold text-white">Settings</h2>
@@ -465,6 +508,15 @@ export function ArStrategyPage() {
         </Dialog>
       )}
     </div>
+  );
+}
+
+/** "₹32,349 · 20 trades · 85% won" under a name in the list. */
+function TallyLine({ tally: t }: { tally: Pick<Tally, 'net' | 'count' | 'winRate'> | undefined }) {
+  return (
+    <span className="block text-[12px] tabular-nums text-[#9598a1]">
+      {t ? <><span className={tone(t.net)}>{money(t.net)}</span> · {plural(t.count, 'trade')}{t.count > 0 && <> · <span title="Win rate">{Math.round(100 * t.winRate)}% won</span></>}</> : '–'}
+    </span>
   );
 }
 

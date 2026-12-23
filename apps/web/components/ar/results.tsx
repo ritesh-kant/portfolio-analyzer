@@ -25,14 +25,14 @@ export interface Side {
 }
 
 /** Under this many trades a win rate or a median is a hint, not a result. */
-const SMALL_SAMPLE = 20;
-const FIRST_TRADES = 50;
+export const SMALL_SAMPLE = 20;
+export const FIRST_TRADES = 50;
 
-const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
+export const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
 /** Columns a phone leaves out, so the result always fits. */
-const wide = 'hidden sm:table-cell';
-const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
-const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
+export const wide = 'hidden sm:table-cell';
+export const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
+export const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
 const chip = (on: boolean) =>
   `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
@@ -42,6 +42,27 @@ type Change = keyof typeof CHANGES;
 const changeOf = (p: { chart?: unknown; variant?: unknown; same: boolean }): Change | null =>
   !p.chart ? 'added' : !p.variant ? 'dropped' : p.same ? null : 'altered';
 const signed = (n: number) => `${Math.round(n) > 0 ? '+' : ''}${money(n)}`;
+
+/** How many trades each location found and their net, most first; a click lists only those. Hidden with one location. */
+export function LocationChips({ trades, picked, onPick }: { trades: { source?: LocationSource; net: number }[]; picked: LocationSource | null; onPick: (place: LocationSource | null) => void }) {
+  const places = new Map<LocationSource, { count: number; net: number }>();
+  for (const { source, net } of trades) {
+    if (!source) continue;
+    const p = places.get(source) ?? { count: 0, net: 0 };
+    places.set(source, { count: p.count + 1, net: p.net + net });
+  }
+  if (places.size < 2) return null;
+  return (
+    <div role="group" aria-label="Location" className="mb-1 mt-2 flex flex-wrap gap-1.5 text-[12px] tabular-nums">
+      <button type="button" aria-pressed={!picked} onClick={() => onPick(null)} className={chip(!picked)}>All <b>{trades.length}</b></button>
+      {[...places].sort(([, x], [, y]) => y.count - x.count).map(([source, p]) => (
+        <button key={source} type="button" aria-pressed={picked === source} onClick={() => onPick(picked === source ? null : source)} className={chip(picked === source)}>
+          {SOURCE_NAMES[source]} <b>{p.count}</b> <span className={tone(p.net)}>{money(p.net)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** The preset's replay: four numbers, its trades, and where the other setups stopped. */
 export function Results({ items, preset, compared, was, onOpen }: {
@@ -75,14 +96,8 @@ export function Results({ items, preset, compared, was, onOpen }: {
   const trades = covered
     .flatMap((item) => recordedPairs(item.a, item.b).map((pair) => ({ ...pair, session: item.session, overlap: overlapOf(pair.variant, item.b) })))
     .sort((x, y) => y.trade.entry - x.trade.entry);
-  // the preset's own trades per location, most first
-  const places = new Map<LocationSource, { count: number; net: number }>();
-  for (const { source, net } of covered.flatMap((i) => i.b)) {
-    if (!source) continue;
-    const p = places.get(source) ?? { count: 0, net: 0 };
-    places.set(source, { count: p.count + 1, net: p.net + net });
-  }
-  const at = place && places.has(place) ? place : null;
+  const own = covered.flatMap((i) => i.b);
+  const at = place && own.some((t) => t.source === place) ? place : null;
   // what the preset does differently from the one it is compared with, and what each kind is worth
   const kinds = compared
     ? (Object.keys(CHANGES) as Change[]).flatMap((kind) => {
@@ -132,16 +147,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
               </div>
             )}
           </div>
-          {places.size > 1 && (
-            <div role="group" aria-label="Location" className="mb-1 mt-2 flex flex-wrap gap-1.5 text-[12px] tabular-nums">
-              <button type="button" aria-pressed={!at} onClick={() => setPlace(null)} className={chip(!at)}>All <b>{b.count}</b></button>
-              {[...places].sort(([, x], [, y]) => y.count - x.count).map(([source, p]) => (
-                <button key={source} type="button" aria-pressed={at === source} onClick={() => setPlace(at === source ? null : source)} className={chip(at === source)}>
-                  {SOURCE_NAMES[source]} <b>{p.count}</b> <span className={tone(p.net)}>{money(p.net)}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <LocationChips trades={own} picked={at} onPick={setPlace} />
           <div className="overflow-x-auto">
             <table className="w-full text-[13px] tabular-nums sm:min-w-[640px]">
               <thead>
