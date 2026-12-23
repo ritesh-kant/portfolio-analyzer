@@ -83,6 +83,8 @@ test('one trade: after charges when closed; the stop in force while open', () =>
   const t = { key: 'TCS:1:long', day: '2026-12-22', market: 'TCS', dir: 'long', status: 'closed', qty: 225, entry: 2509.2, exit: 2514.8, pnl: 1260, outcome: 'trail', stop: 2506.6, stopNow: 2514.8, target: 2514.8, entryTime: 1797918300, exitTime: 1797918900, confirmTime: 1797918300, checklist: null, instrumentKey: 'k' };
   const v = buildTrade(t);
   assert.equal(v.text, 'Long, trailing stop');
+  assert.equal(v.tag, null);
+  assert.equal(buildTrade({ ...t, source: 'session', location: 'PDL 1.00 (previous session)' }).tag.text, 'Prev day');
   assert.ok(v.net < 1260 && Math.abs(v.net + v.charges - 1260) < 1e-6);
   assert.equal(Math.round(v.risk), 585);
   assert.equal(v.stop, 2506.6);

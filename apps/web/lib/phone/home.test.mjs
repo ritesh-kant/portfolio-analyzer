@@ -65,6 +65,16 @@ test('the closest future: steps in a row, only on a day without a trade', () => 
   assert.equal(home({ beats, enabled: false }).closest, null);
 });
 
+test('each trade says where it was taken, as on the website', () => {
+  const [row] = home({ trades: [trade({ source: 'gamma', location: 'C1 2504.99 (call wall)' })] }).recent[0].trades;
+  assert.deepEqual(row.tag, { text: 'Gamma', color: '#b388ff' });
+  // booked before the trader kept it: read from its checklist
+  const old = { location: { detail: 'session level as the location (band 1.00–2.00)', lines: [{ state: 'pass', text: 'price reached PDL 1078.20 (previous session) from below (short if buyers fail there)' }] } };
+  assert.equal(home({ trades: [trade({ checklist: old })] }).recent[0].trades[0].tag.text, 'Prev day');
+  assert.equal(home({ trades: [trade({ status: 'open', exit: null, pnl: null, source: 'fib' })] }).open[0].tag.text, 'Fib');
+  assert.equal(home({ trades: [trade({})] }).recent[0].trades[0].tag, null);
+});
+
 test('the preset is named only when two presets took the same trade', () => {
   const two = home({ trades: [trade({ preset: 'a' }), trade({ preset: 'b', exitTime: 3 })] }).recent[0].trades;
   assert.deepEqual(two.map((t) => t.text), ['Long, target hit · b', 'Long, target hit · a']);

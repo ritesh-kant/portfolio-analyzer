@@ -4,7 +4,9 @@ import { ENDED } from '../../ar-trader/push-text.ts';
 import type { Heartbeat } from '../../ar-trader/store.ts';
 import { AR_AUTO_STALE_MS } from '../tv/ar-auto.ts';
 import { STEPS } from '../tv/ar-strategy.ts';
+import type { Located } from '../tv/ar-location.ts';
 import { tradeMoney } from '../tv/ar-money.ts';
+import { type PhoneTag, locationTag } from './tag.ts';
 
 /**
  * What the phone app's Trades screen shows (GET /api/phone/home), worked out here so the screen itself
@@ -15,25 +17,30 @@ export type HomeTrade = Pick<
   BookedTrade,
   | 'key' | 'day' | 'market' | 'dir' | 'status' | 'qty' | 'entry' | 'exit' | 'pnl' | 'outcome' | 'stop' | 'stopNow'
   | 'target' | 'entryTime' | 'exitTime' | 'confirmTime' | 'preset' | 'pointValue' | 'currency'
->;
+> &
+  Located;
 export type HomeBeat = Pick<Heartbeat, '_id' | 'at' | 'status' | 'lastPrice' | 'checklist'>;
 
 /** The fields to ask Mongo for: without this a month of trades is ~20× larger. */
-export const HOME_TRADE_FIELDS: Record<keyof HomeTrade, 1> = {
+export const HOME_TRADE_FIELDS: Record<Exclude<keyof HomeTrade, 'checklist'> | 'checklist.location.detail' | 'checklist.location.lines', 1> = {
   key: 1, day: 1, market: 1, dir: 1, status: 1, qty: 1, entry: 1, exit: 1, pnl: 1, outcome: 1, stop: 1, stopNow: 1,
   target: 1, entryTime: 1, exitTime: 1, confirmTime: 1, preset: 1, pointValue: 1, currency: 1,
+  // where it was taken; the checklist names it for trades booked before the first two were kept
+  source: 1, location: 1, 'checklist.location.detail': 1, 'checklist.location.lines': 1,
 };
 
 export interface HomeRow {
   key: string;
   name: string;
   text: string;
+  tag: PhoneTag | null;
   net: number;
 }
 export interface HomeOpen {
   key: string;
   name: string;
   text: string;
+  tag: PhoneTag | null;
   /** ₹ before charges at `price`; null before the first tick. */
   pnl: number | null;
   price: number | null;
@@ -115,6 +122,7 @@ export function buildHome(a: { trades: HomeTrade[]; beats: HomeBeat[]; enabled: 
         key: t.key,
         name: t.market,
         text: `Open ${t.dir}, before charges`,
+        tag: locationTag(t),
         pnl: price == null ? null : (price - entry) * (t.dir === 'long' ? 1 : -1) * t.qty * (t.pointValue ?? 1),
         price,
         stop: t.stopNow,
@@ -155,7 +163,7 @@ export function buildHome(a: { trades: HomeTrade[]; beats: HomeBeat[]; enabled: 
       trades: xs.map(({ t, net }) => {
         // two presets can take the same trade: only then does the row need the preset's name
         const twin = xs.some((o) => o.t !== t && o.t.market === t.market && o.t.dir === t.dir && o.t.preset !== t.preset);
-        return { key: t.key, name: t.market, text: `${side(t)}, ${ENDED[t.outcome ?? ''] ?? 'closed'}${twin && t.preset ? ` · ${t.preset}` : ''}`, net };
+        return { key: t.key, name: t.market, text: `${side(t)}, ${ENDED[t.outcome ?? ''] ?? 'closed'}${twin && t.preset ? ` · ${t.preset}` : ''}`, tag: locationTag(t), net };
       }),
     })),
     month: { net: sum(days), trades: days.reduce((s, d) => s + d.trades, 0), days },

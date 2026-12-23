@@ -1,6 +1,7 @@
 import type { BookedTrade } from '../../ar-trader/core.ts';
 import { ENDED } from '../../ar-trader/push-text.ts';
 import { tradeMoney } from '../tv/ar-money.ts';
+import { type PhoneTag, locationTag } from './tag.ts';
 import { type PlainStep, plainSteps } from './words.ts';
 
 /** One trade on the phone (GET /api/phone/trade). Pure. */
@@ -9,10 +10,12 @@ export type TradeDoc = Pick<
   BookedTrade,
   | 'key' | 'day' | 'market' | 'dir' | 'status' | 'qty' | 'entry' | 'exit' | 'pnl' | 'outcome' | 'stop' | 'stopNow' | 'target'
   | 'entryTime' | 'exitTime' | 'liveFillAt' | 'liveExitAt' | 'confirmTime' | 'checklist' | 'instrumentKey' | 'pointValue' | 'currency' | 'preset'
+  | 'source' | 'location'
 >;
 export const TRADE_FIELDS: Record<keyof TradeDoc, 1> = {
   key: 1, day: 1, market: 1, dir: 1, status: 1, qty: 1, entry: 1, exit: 1, pnl: 1, outcome: 1, stop: 1, stopNow: 1, target: 1,
   entryTime: 1, exitTime: 1, liveFillAt: 1, liveExitAt: 1, confirmTime: 1, checklist: 1, instrumentKey: 1, pointValue: 1, currency: 1, preset: 1,
+  source: 1, location: 1,
 };
 
 export interface TradeView {
@@ -20,6 +23,8 @@ export interface TradeView {
   day: string;
   name: string;
   text: string;
+  /** Where it was taken. */
+  tag: PhoneTag | null;
   dir: 'long' | 'short';
   /** ₹ after charges; null while it is open. */
   net: number | null;
@@ -57,6 +62,7 @@ export function buildTrade(t: TradeDoc, price: number | null = null): TradeView 
     day: t.day,
     name: t.market,
     text: `${side}, ${t.status === 'closed' ? (ENDED[t.outcome ?? ''] ?? 'closed') : 'still open'}`,
+    tag: locationTag(t),
     dir: t.dir,
     net: m?.net ?? null,
     charges: m?.charges.total ?? null,
