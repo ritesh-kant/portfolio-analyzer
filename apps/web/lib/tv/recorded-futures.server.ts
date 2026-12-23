@@ -3,19 +3,20 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { NSE_TZ, type Contract, type SessionData, isMcxKey, istDay, prepareRun, priorSteps, sessionClose, sessionOpen } from '../../ar-trader/core';
+import { NSE_TZ, type Contract, type SessionData, isMcxKey, istDay, priorSteps, sessionClose, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { equityByKey, futureContracts, type FutureContract } from '../broker/upstox-instruments';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, type LocationSource, migrateLocations, type RefusalKey } from './ar-strategy';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, migrateLocations } from './ar-strategy';
 import { dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { mergeSnapshots, parseSnapshots, snapshotFileName } from './gamma-history';
-import type { RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade, SourceFunnel, FunnelLocation } from './recorded-futures';
+import type { RecordedComparison, RecordedInventory, RecordedSession } from './recorded-futures';
+import { poolSize, replayPool, type ReplayPool, type ReplayReply } from './recorded-pool.server';
+import { type Prepared, prepareRecorded, type Replayed, replayRecorded } from './recorded-replay';
 import { archivedStockDays, archivedTicks } from './stock-ticks.server';
-import { COST_DEFAULTS, type CostCfg, costPoints, tradeResults } from './strategy-tester';
 import { DAY_DIR, TICKS_DIR, tickFileName } from './ticks.server';
 
 const DAY = 86_400;
@@ -29,9 +30,6 @@ const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as con
 const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
 /** A recorded session is an NSE or MCX future (NSE_FO, MCX_FO) or an NSE cash stock (NSE_EQ, "Recorded stocks"). */
 const isStock = (session: Pick<RecordedSession, 'key'>) => session.key.startsWith('NSE_EQ|');
-const futureCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
-const mcxCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'MCXFUT' };
-const stockCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEEQ' };
 
 /** A session counts from its open: today's counts while it runs (its data keeps growing, so it is never cached). `key`: MCX opens at 09:00. */
 const started = (day: string, now = Date.now() / 1000, key?: string) => sessionOpen(day, key) <= now;
@@ -176,13 +174,11 @@ async function localGamma(session: RecordedSession, contract: Contract) {
   return exact.length ? exact : read(`${session.market}1!.NFO`);
 }
 
-type Prepared =
-  | { skipped: string }
-  | { contract: Contract; prepared: ReturnType<typeof prepareRun> };
 type Loaded = { skipped: string } | { data: SessionData };
 
 /**
- * Three caches, so a settings change re-runs only what it has to:
+ * Three caches, so a settings change re-runs only what it has to. The first two are for replays in this process (a
+ * session still running, or no replay threads); a thread keeps its own prepared sessions.
  * - the loaded ticks and candles (Mongo, disk, candle API), kept on `globalThis` so they survive a dev reload of this
  *   or the strategy's code: a completed session's data never changes, and it holds no code;
  * - the prepared replay, per module instance: it holds the strategy's code, so a code change rebuilds it from the
@@ -190,10 +186,13 @@ type Loaded = { skipped: string } | { data: SessionData };
  * - each session's trades for one exact set of settings (also per module instance): the chart side never changes
  *   while you edit the variant, and going back to an earlier value is instant.
  */
-const shared = globalThis as typeof globalThis & { __recordedFuturesData?: Map<string, Promise<Loaded>> };
+const shared = globalThis as typeof globalThis & {
+  __recordedFuturesData?: Map<string, Promise<Loaded>>;
+  __recordedFuturesFiles?: Map<string, Promise<SettledFile>>;
+};
 const loadedSessions = (shared.__recordedFuturesData ??= new Map());
 const preparedSessions = new Map<string, Prepared>();
-const tradeCache = new Map<string, { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] }>();
+const tradeCache = new Map<string, Replayed>();
 // Sized above one 60-day window of 12 futures (about 170 sessions): a limit below the run's size makes a first-in
 // first-out cache evict each session just before the next run needs it, so nothing is ever a hit.
 const DATA_LIMIT = 260;
@@ -219,21 +218,60 @@ const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:$
  */
 const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures');
 
+const diskFile = (session: RecordedSession) => path.join(DISK_CACHE, `${sessionId(session).replace(/[^A-Za-z0-9_.-]/g, '_')}.json.gz`);
+
+async function saveToDisk(file: string, data: SessionData) {
+  await fs.mkdir(DISK_CACHE, { recursive: true });
+  await fs.writeFile(`${file}.${process.pid}`, gzipSync(JSON.stringify(data)));
+  await fs.rename(`${file}.${process.pid}`, file);
+}
+
 async function loadSettledSession(session: RecordedSession): Promise<Loaded> {
-  const file = path.join(DISK_CACHE, `${sessionId(session).replace(/[^A-Za-z0-9_.-]/g, '_')}.json.gz`);
+  const file = diskFile(session);
   try {
     return { data: JSON.parse(gunzipSync(await fs.readFile(file)).toString('utf8')) as SessionData };
   } catch {
     /* not cached yet */
   }
   const loaded = await loadSession(session);
-  if ('data' in loaded) {
-    void fs.mkdir(DISK_CACHE, { recursive: true })
-      .then(() => fs.writeFile(`${file}.${process.pid}`, gzipSync(JSON.stringify(loaded.data))))
-      .then(() => fs.rename(`${file}.${process.pid}`, file))
-      .catch(() => undefined);
-  }
+  if ('data' in loaded) void saveToDisk(file, loaded.data).catch(() => undefined);
   return loaded;
+}
+
+/**
+ * For the replay threads, which read the file themselves: a settled session's file, fetched and written first when it is
+ * not there. Only the answer is kept here, not the data. At most `FETCHES` are fetched at a time, as without threads.
+ */
+type SettledFile = { skipped: string } | { file: string };
+const settledFiles = (shared.__recordedFuturesFiles ??= new Map());
+const FETCHES = 6;
+let fetching = 0;
+const waiting: (() => void)[] = [];
+
+function settledFile(session: RecordedSession): Promise<SettledFile> {
+  const id = sessionId(session);
+  const known = settledFiles.get(id);
+  if (known) return known;
+  const finding = (async (): Promise<SettledFile> => {
+    const file = diskFile(session);
+    if (await fs.access(file).then(() => true, () => false)) return { file };
+    if (fetching >= FETCHES) await new Promise<void>((resolve) => waiting.push(resolve));
+    else fetching += 1;
+    try {
+      const loaded = await loadSession(session);
+      if ('skipped' in loaded) return loaded;
+      await saveToDisk(file, loaded.data);
+      return { file };
+    } finally {
+      // the turn passes straight to the next one waiting
+      const next = waiting.shift();
+      if (next) next();
+      else fetching -= 1;
+    }
+  })();
+  settledFiles.set(id, finding);
+  finding.catch(() => settledFiles.delete(id));
+  return finding;
 }
 
 // A running session's data grows, so it is not kept for long: a short reuse covers settings changed in quick succession.
@@ -262,19 +300,30 @@ function loadedSession(session: RecordedSession): Promise<Loaded> {
   return loading;
 }
 
-/**
- * The volume steps of the same future's last recorded session before this one (up to a week back, so a weekend or a
- * holiday is crossed), for `sessionProfile: 'ticks'`. Undefined when there is none: the strategy then builds that
- * session's value area from the candles, and says so in the level's name.
- */
-async function priorTape(session: RecordedSession) {
+/** The first answer from the same instrument's last week of days before this session, latest first (so a weekend or a holiday is crossed). */
+async function lastSessionBefore<T>(session: RecordedSession, look: (earlier: RecordedSession) => Promise<T | undefined>): Promise<T | undefined> {
   for (let back = 1; back <= 7; back += 1) {
     const day = istDay(sessionOpen(session.day, session.key) - back * DAY);
-    const loaded = await loadedSession({ day, key: session.key, market: session.market }).catch(() => null);
-    if (loaded && 'data' in loaded && loaded.data.ticks.length) return priorSteps(loaded.data.ticks);
+    const found = await look({ day, key: session.key, market: session.market }).catch(() => undefined);
+    if (found) return found;
   }
   return undefined;
 }
+
+/**
+ * The volume steps of the same future's last recorded session before this one, for `sessionProfile: 'ticks'`. Undefined
+ * when there is none: the strategy then builds that session's value area from the candles, and says so in the level's name.
+ */
+const priorTape = (session: RecordedSession) => lastSessionBefore(session, async (earlier) => {
+  const loaded = await loadedSession(earlier);
+  return 'data' in loaded ? priorSteps(loaded.data.ticks) : undefined;
+});
+
+/** The file those steps are in, for a replay thread. */
+const priorFile = (session: RecordedSession) => lastSessionBefore(session, async (earlier) => {
+  const found = await settledFile(earlier);
+  return 'file' in found ? found.file : undefined;
+});
 
 async function preparedSession(session: RecordedSession, fresh = false): Promise<Prepared> {
   const id = sessionId(session);
@@ -285,10 +334,7 @@ async function preparedSession(session: RecordedSession, fresh = false): Promise
   if ('skipped' in loaded) return loaded;
   const { data } = loaded;
   // a running session is replayed as of now (its last candle is still forming); a finished one as of its close
-  const prepared = prepareRun(data, live ? Math.floor(Date.now() / 1000) : sessionClose(session.day, session.key), { recordedOnly: true });
-  const result: Prepared = prepared.tickCandles
-    ? { contract: data.contract, prepared }
-    : { skipped: 'No full 5-minute candles covered by ticks' };
+  const result = prepareRecorded(data, live ? Math.floor(Date.now() / 1000) : sessionClose(session.day, session.key));
   if (live) return result;
   preparedSessions.set(id, result);
   if (preparedSessions.size > DATA_LIMIT) preparedSessions.delete(preparedSessions.keys().next().value!);
@@ -348,8 +394,6 @@ async function loadSession(session: RecordedSession): Promise<Loaded> {
   return { data: { ...data, gamma } };
 }
 
-type Replayed = { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] };
-
 /**
  * An MCX session trades the whole exchange session, as the NSE default does (window = open to 15 minutes before the
  * close, flat then): the chart's NSE clock settings mean nothing at 09:00–23:30, so they are replaced, not merged.
@@ -380,24 +424,26 @@ let versionMemo: { at: number; version: Promise<string | null> } | null = null;
 
 export function codeVersion(): Promise<string | null> {
   if (versionMemo && Date.now() - versionMemo.at < 10_000) return versionMemo.version;
-  const version = (async () => {
-    if (process.env.VERCEL_GIT_COMMIT_SHA) return `vercel:${process.env.VERCEL_GIT_COMMIT_SHA}`;
-    try {
-      const hash = createHash('sha1');
-      for (const dir of ['lib/tv', 'ar-trader']) {
-        const root = path.join(process.cwd(), dir);
-        for (const name of (await fs.readdir(root)).sort()) {
-          if (!/\.(ts|tsx|mjs)$/.test(name) || /\.test\./.test(name)) continue;
-          hash.update(name).update(await fs.readFile(path.join(root, name)));
-        }
-      }
-      return hash.digest('hex');
-    } catch {
-      return null;
-    }
-  })();
+  const version = readVersion();
   versionMemo = { at: Date.now(), version };
   return version;
+}
+
+async function readVersion(): Promise<string | null> {
+  if (process.env.VERCEL_GIT_COMMIT_SHA) return `vercel:${process.env.VERCEL_GIT_COMMIT_SHA}`;
+  try {
+    const hash = createHash('sha1');
+    for (const dir of ['lib/tv', 'ar-trader']) {
+      const root = path.join(process.cwd(), dir);
+      for (const name of (await fs.readdir(root)).sort()) {
+        if (!/\.(ts|tsx|mjs)$/.test(name) || /\.test\./.test(name)) continue;
+        hash.update(name).update(await fs.readFile(path.join(root, name)));
+      }
+    }
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
 }
 
 const persistKey = (version: string, id: string) => createHash('sha1').update(`${CACHE_SCHEMA}|${version}|${id}`).digest('hex');
@@ -405,7 +451,8 @@ const skipId = (session: RecordedSession) => `${sessionId(session)}|skip`;
 /** Skips that do not change later (a session without ticks); "candle history unavailable" may be a failed fetch. */
 const lasting = (reason: string) => reason === 'No recorded ticks' || reason === 'No full 5-minute candles covered by ticks';
 const skipCache = new Map<string, string>();
-const pendingWrites = new Map<string, { _id: string; at: Date; result?: Replayed; skipped?: string }>();
+/** `version`: the code that worked it out, when a replay thread did; otherwise the version at the time of saving. */
+const pendingWrites = new Map<string, { at: Date; version?: string; result?: Replayed; skipped?: string }>();
 let indexed = false;
 
 /** One query for everything a run will need: fills the in-memory caches, so the replays below find their results. */
@@ -454,7 +501,7 @@ async function flushResults() {
     await store.compareCache.bulkWrite(
       rows.map(([id, doc]) => ({
         replaceOne: {
-          filter: { _id: persistKey(version, id) },
+          filter: { _id: persistKey(doc.version ?? version, id) },
           replacement: doc.skipped ? { at: doc.at, skipped: doc.skipped } : { at: doc.at, result: doc.result },
           upsert: true,
         },
@@ -466,12 +513,34 @@ async function flushResults() {
   }
 }
 
-const remember = (id: string, doc: { result?: Replayed; skipped?: string }) => {
-  pendingWrites.set(id, { _id: id, at: new Date(), ...doc });
+const remember = (id: string, doc: { version?: string; result?: Replayed; skipped?: string }) => {
+  pendingWrites.set(id, { at: new Date(), ...doc });
   if (pendingWrites.size >= 200) void flushResults();
 };
 
 let streaming = 0;
+
+type Threads = { pool: ReplayPool; version: string } | null;
+
+async function replayThreads(): Promise<Threads> {
+  const version = await codeVersion();
+  const pool = await replayPool(version, readVersion);
+  return pool && version ? { pool, version } : null;
+}
+
+/** A settled session replayed by a thread. Null when that failed: the server then replays it itself. */
+async function replayInThread(pool: ReplayPool, session: RecordedSession, cfgs: ArStrategyCfg[], fresh: boolean, stopped: () => boolean): Promise<ReplayReply | null> {
+  try {
+    const found = await settledFile(session);
+    if ('skipped' in found) return found;
+    const prior = cfgs.some((cfg) => cfg.sessionProfile === 'ticks') ? await priorFile(session) : undefined;
+    return await pool.run({ key: session.key, day: session.day, file: found.file, priorFile: prior, cfgs, fresh }, stopped);
+  } catch (error) {
+    if (stopped()) throw error;
+    settledFiles.delete(sessionId(session)); // its file may be gone (the OS clears its temp folder)
+    return null;
+  }
+}
 
 export async function compareRecordedSession(
   session: RecordedSession,
@@ -479,118 +548,70 @@ export async function compareRecordedSession(
   variant: Partial<ArStrategyCfg>,
   /** "Run again": replay from the loaded ticks and candles, ignoring every stored result (memory and Mongo) and the prepared replay. */
   fresh = false,
+  threads: () => Promise<Threads> = replayThreads,
+  stopped: () => boolean = () => false,
 ): Promise<RecordedComparison> {
   const cfgA = resolveSettings(chart, session);
   const cfgB = resolveSettings(variant, session);
+  const [idA, idB] = [tradeId(session, cfgA), tradeId(session, cfgB)];
   const settled = !inProgress(session);
-  if (settled && !fresh) {
-    // everything for this session already known: no need to load its ticks and candles at all
-    const skip = recent(skipCache, skipId(session));
-    if (skip) return { session, skipped: skip };
-    const a = recent(tradeCache, tradeId(session, cfgA));
-    const b = recent(tradeCache, tradeId(session, cfgB));
-    if (a && b) return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations };
-  }
-  const loaded = await preparedSession(session, fresh);
-  if ('skipped' in loaded) {
-    if (settled && lasting(loaded.skipped)) {
-      skipCache.set(skipId(session), loaded.skipped);
-      remember(skipId(session), { skipped: loaded.skipped });
+  const answer = (a: Replayed, b: Replayed): RecordedComparison => ({ session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations });
+  const skip = (skipped: string, version?: string): RecordedComparison => {
+    if (settled && lasting(skipped)) {
+      skipCache.set(skipId(session), skipped);
+      remember(skipId(session), { version, skipped });
     }
-    return { session, skipped: loaded.skipped };
+    return { session, skipped };
+  };
+  const keep = (id: string, result: Replayed, version?: string) => {
+    tradeCache.set(id, result);
+    remember(id, { version, result });
+    if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
+  };
+  const known = (id: string) => (settled && !fresh ? recent(tradeCache, id) : undefined);
+  const save = () => {
+    if (settled && pendingWrites.size && !streaming) void flushResults();
+  };
+
+  // what is already known needs neither the session's ticks and candles nor a replay
+  const skipped = settled && !fresh ? recent(skipCache, skipId(session)) : undefined;
+  if (skipped) return { session, skipped };
+  let [a, b] = [known(idA), known(idB)];
+  if (a && b) return answer(a, b);
+
+  // a running session is replayed here: its data changes, so it has no file
+  const on = settled ? await threads() : null;
+  if (on) {
+    const missing = new Map([...(a ? [] : [[idA, cfgA] as const]), ...(b ? [] : [[idB, cfgB] as const])]);
+    const reply = await replayInThread(on.pool, session, [...missing.values()], fresh, stopped);
+    if (reply && 'skipped' in reply) return skip(reply.skipped, on.version);
+    if (reply) {
+      const results = new Map([...missing.keys()].map((id, i) => [id, reply.results[i]!]));
+      for (const [id, result] of results) keep(id, result, on.version);
+      save();
+      return answer(a ?? results.get(idA)!, b ?? results.get(idB)!);
+    }
   }
-  const { contract, prepared: { bars, firstToday, run } } = loaded;
-  const costs = isStock(session) ? stockCosts : isMcxKey(session.key) ? mcxCosts : futureCosts;
+
+  const loaded = await preparedSession(session, fresh);
+  if ('skipped' in loaded) return skip(loaded.skipped);
   // the previous session's ticks, loaded only when a variant builds its value area from them
   const prior = cfgA.sessionProfile === 'ticks' || cfgB.sessionProfile === 'ticks' ? await priorTape(session) : undefined;
-
-  const runSettings = (cfg: ArStrategyCfg) => {
-    const id = tradeId(session, cfg);
-    const running = inProgress(session);
-    const cached = running || fresh ? undefined : recent(tradeCache, id);
-    if (cached) return cached;
-    const replayed = replay(cfg);
-    if (running) return replayed;
-    tradeCache.set(id, replayed);
-    remember(id, { result: replayed });
-    if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
-    return replayed;
+  const replay = (id: string, cfg: ArStrategyCfg) => {
+    const result = replayRecorded(loaded, session.key, cfg, prior);
+    if (settled) keep(id, result);
+    return result;
   };
-  const replay = (cfg: ArStrategyCfg) => {
-    const result = run(cfg, (price) => costPoints(costs, price, contract), prior);
-    const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
-    // one location counts once however often price tested it that session: reached, and confirmed if any test was
-    const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; valueBias?: 'with' | 'against'; mtfBias?: 'with' | 'against' | 'mixed'; why?: RefusalKey; note?: string; whyAt: number }>();
-    const note = (source: LocationSource, dir: 'long' | 'short', where: string) => {
-      const key = `${source}|${dir}|${where}`;
-      let entry = seen.get(key);
-      if (!entry) {
-        entry = { source, dir, where, confirmed: false, traded: false, net: 0, tradeAt: 0, whyAt: -1 };
-        seen.set(key, entry);
-      }
-      return entry;
-    };
-    const costed = tradeResults(inSession, costs, contract);
-    for (const { trade, net } of costed) {
-      const entry = note(trade.source ?? 'fib', trade.dir, trade.location ?? '');
-      entry.confirmed = entry.traded = true;
-      entry.net += net;
-      entry.tradeAt = entry.tradeAt || bars[trade.entryIndex]!.time;
-      if (trade.against) entry.against = trade.against;
-      if (trade.valueBias) entry.valueBias = trade.valueBias;
-      if (trade.mtfBias) entry.mtfBias = trade.mtfBias;
-    }
-    for (const end of result.ends ?? []) {
-      if (end.index < firstToday) continue;
-      const entry = note(end.source, end.dir, end.where);
-      if (!end.flipped) continue;
-      entry.confirmed = true;
-      // what finally stopped it: the last confirmed refusal
-      if (end.index >= entry.whyAt) [entry.why, entry.note, entry.whyAt] = [end.why, end.note, end.index];
-    }
-    const funnel: SourceFunnel = {};
-    const locations: FunnelLocation[] = [];
-    for (const { source, dir, where, confirmed, traded, net, tradeAt, against, valueBias, mtfBias, why, note: text, whyAt } of seen.values()) {
-      if (confirmed) {
-        locations.push(traded
-          ? { source, dir, where, at: tradeAt, outcome: 'traded', net, ...(against ? { against } : {}), ...(valueBias ? { valueBias } : {}), ...(mtfBias ? { mtfBias } : {}) }
-          : { source, dir, where, at: bars[whyAt]?.time ?? 0, outcome: why ?? 'data', note: text });
-      }
-      const f = (funnel[source] ??= { reached: 0, confirmed: 0, refused: {} });
-      f.reached += 1;
-      if (confirmed) f.confirmed += 1;
-      if (confirmed && !traded) f.refused![why ?? 'data'] = (f.refused![why ?? 'data'] ?? 0) + 1;
-    }
-    const trades = costed.map(({ trade, net, cost }) => ({
-      entry: bars[trade.entryIndex]!.time,
-      exit: trade.exitAt ?? bars[trade.exitIndex!]!.time,
-      side: trade.dir,
-      outcome: trade.outcome,
-      net,
-      cost,
-      entryPrice: trade.entry,
-      exitPrice: trade.exit ?? null,
-      stop: trade.stop,
-      target: trade.target ?? null,
-      source: trade.source,
-      location: trade.location,
-      ...(trade.against ? { against: trade.against } : {}),
-      ...(trade.valueBias ? { valueBias: trade.valueBias } : {}),
-      ...(trade.mtfBias ? { mtfBias: trade.mtfBias } : {}),
-      ...(trade.fvg ? { fvg: { time: bars[trade.fvg.c1]!.time, bullish: trade.fvg.bullish, top: trade.fvg.top, bottom: trade.fvg.bottom, ce: trade.fvg.ce, pocket: trade.fvg.pocket } } : {}),
-    }));
-    return { trades, funnel, locations };
-  };
-  const a = runSettings(cfgA);
-  const b = runSettings(cfgB);
-  if (!inProgress(session) && pendingWrites.size && !streaming) void flushResults();
-  return { session, a: a.trades, b: b.trades, funnel: { a: a.funnel, b: b.funnel }, locations: b.locations, inProgress: inProgress(session) || undefined };
+  a ??= replay(idA, cfgA);
+  b ??= idA === idB ? a : replay(idB, cfgB);
+  save();
+  return { ...answer(a, b), inProgress: !settled || undefined };
 }
 
 /**
  * Replays many sessions in one request and streams one JSON line per session as it finishes (any order), so the
- * page shows progress without a request per session. Data loads overlap; the replays themselves are CPU and run one
- * at a time. Stops as soon as the page cancels (a newer settings change), so abandoned runs cost nothing.
+ * page shows progress without a request per session. The replays are CPU: they run side by side on the replay threads
+ * (`recorded-pool.server.ts`), or one at a time in the server where there are none. Stops as soon as the page cancels (a newer settings change), so abandoned runs cost nothing.
  */
 export function streamRecordedComparisons(
   sessions: RecordedSession[],
@@ -608,12 +629,15 @@ export function streamRecordedComparisons(
       try {
       if (!fresh) await prefetchResults(sessions, [chart, variant]);
       let cursor = 0;
+      // one set of threads for the whole run, started when the first session needs a replay
+      let starting: Promise<Threads> | undefined;
+      const threads = () => (starting ??= replayThreads());
       const worker = async () => {
         while (cursor < sessions.length && !stopped()) {
           const session = sessions[cursor++]!;
           let line: RecordedComparison;
           try {
-            line = await compareRecordedSession(session, chart, variant, fresh);
+            line = await compareRecordedSession(session, chart, variant, fresh, threads, stopped);
           } catch {
             line = { session, skipped: 'Could not replay this session' };
           }
@@ -623,10 +647,12 @@ export function streamRecordedComparisons(
           await new Promise((resolve) => setImmediate(resolve));
         }
       };
-      await Promise.all(Array.from({ length: Math.min(6, sessions.length) }, worker));
+      await Promise.all(Array.from({ length: Math.min(Math.max(6, poolSize() * 2), sessions.length) }, worker));
       } finally {
         streaming -= 1;
-        await flushResults();
+        // saving to Mongo takes seconds the page need not wait for; Vercel may stop the function once the answer has ended
+        const saving = flushResults();
+        if (process.env.VERCEL) await saving;
       }
       if (!cancelled) controller.close();
     },
