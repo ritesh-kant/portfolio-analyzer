@@ -99,6 +99,14 @@ dialog h2:focus { outline: none; }
 nav { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) * .5 + 14px); transform: translateX(-50%); width: min(calc(100% - 40px), 440px); height: 64px; padding: 5px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 32px; background: #22302c; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
 nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 27px; font-size: 11px; line-height: 14px; font-weight: 600; color: #b4c4bd; }
 nav button[aria-current=page] { background: #3a4b46; color: var(--text); }
+/* From the Home Screen, iOS makes the window shorter by the status bar while the page is shorter than the screen, and
+   everything measured from its bottom slides up. So the page is always as tall as the screen, and the menu and the
+   chart are measured from the screen (lvh), not from the window. */
+html { --full: 100dvh; }
+@media (display-mode: standalone) {
+  html { --full: 100lvh; min-height: 100lvh; }
+  nav { bottom: auto; top: calc(100lvh - env(safe-area-inset-bottom) * .5 - 78px); }
+}
 dialog { width: 100%; max-width: 480px; max-height: 82vh; margin: auto auto 0; padding: 20px 20px calc(env(safe-area-inset-bottom) + 20px); border: 0; border-radius: 30px 30px 0 0; background: var(--card); color: var(--text); overflow-y: auto; }
 dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog h2 { margin: 0 0 6px; font-size: 22px; line-height: 28px; }
@@ -329,7 +337,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const prices = Object.fromEntries((got.strategy ? got.strategy.futures : []).map((f) => [f.name, f.price]));
     openSheet('Futures', ...MARKETS.map((m) => { const b = button('button.row.pair.tap', '', () => { sheet.close(); setMarket(m); show('charts'); }); b.append(el('span.name', m), el('span', prices[m] == null ? '' : px(prices[m]))); return b; }));
   };
-  const CHART_H = 'max(260px, calc(100dvh - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))';
+  const CHART_H = 'max(260px, calc(var(--full) - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))';
   const drawCharts = () => {
     const c = got[chartKey()];
     const name = button('button.pick', market, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
