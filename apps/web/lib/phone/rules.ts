@@ -1,0 +1,174 @@
+import { SETTING } from '../../components/tv/setting-names.ts';
+import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
+import { type ArStrategyCfg, type LocationSource, fvgMode, mtfBiasMode, weeklyMode } from '../tv/ar-strategy.ts';
+import type { PhoneTag } from './tag.ts';
+
+/**
+ * A preset's settings in plain words for the phone app: how it trades, and what differs between two versions of it.
+ * Read-only: the rules are edited on the website. Pure. `c` is always a full settings object (`resolveCfg`).
+ */
+
+export interface PhoneRule {
+  name: string;
+  text: string;
+  tags?: PhoneTag[];
+}
+export interface PhoneChange {
+  name: string;
+  text: string;
+}
+
+const num = (n: number) => String(Math.round(n * 100) / 100);
+const times = (n: number) => `${num(n)} times the risk`;
+const hhmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+const and = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+/** Each location: is it on, only inside the Fib zone, and does it need stacked one-sided orders. */
+function sources(c: ArStrategyCfg): { id: LocationSource; inFib: boolean; stack: boolean }[] {
+  const all: [LocationSource, boolean, boolean, boolean][] = [
+    ['gamma', c.gammaLocations, c.gammaInsideFib, c.gammaRequireStack],
+    ['session', c.sessionLevels === 'on', c.sessionInsideFib, c.sessionRequireStack],
+    ['fib', c.fibZones, false, c.requireStack],
+    ['value', c.valueMigration === true, c.valueMigrationInsideFib, c.valueMigrationRequireStack],
+    ['stack', c.valueStack === true, c.valueStackInsideFib, c.valueStackRequireStack],
+    ['weekly', weeklyMode(c) !== 'off', c.weeklyInsideFib, c.weeklyRequireStack],
+    ['ib', c.ibLevels === true, c.ibInsideFib, c.ibRequireStack],
+    ['fvg', fvgMode(c) !== 'off', false, c.fvgRequireStack],
+    ['eqh', c.equalHighs === true, c.eqhInsideFib, c.eqhRequireStack],
+    ['composite', c.compositeLevels === true, c.compositeInsideFib, c.compositeRequireStack],
+  ];
+  return all.filter(([, on]) => on).map(([id, , inFib, stack]) => ({ id, inFib: inFib === true, stack: stack === true }));
+}
+
+function environment(c: ArStrategyCfg, levels: boolean): string {
+  const hours = c.structTf / 3600;
+  const trend = c.envRule !== 'structure' ? 'main' : Number.isInteger(hours) ? `${hours}-hour` : `${Math.round(c.structTf / 60)}-minute`;
+  return [
+    `Follows the ${trend} trend${c.sideways === 'block' ? ' and stays out when it is sideways.' : c.sideways === 'edges' ? '. When it is sideways, trades only at the edges.' : ' and trades when it is sideways too.'}`,
+    // the rule is about levels: a Fib zone always needs the trend
+    !levels
+      ? null
+      : c.gammaCounter === 'extremes'
+        ? `Goes against it only after an unusually big move${c.gammaLocations ? ', or at the gamma flip' : ''}.`
+        : c.gammaCounter === 'warn'
+          ? 'May go against it at any key level.'
+          : 'Never goes against it.',
+    mtfBiasMode(c) === 'block' ? 'The bigger and smaller candles must agree.' : null,
+    c.minVolume > 0 ? `Skips times with less than ${c.minVolume === 1 ? 'the usual' : `${num(c.minVolume)} times the usual`} volume.` : null,
+  ].filter(Boolean).join(' ');
+}
+
+function location(c: ArStrategyCfg, on: ReturnType<typeof sources>): string {
+  if (!on.length) return 'Every location is off, so it takes no trades.';
+  const names = (xs: typeof on) => and(xs.map((s) => LOCATION_TAGS[s.id].text));
+  const inFib = on.filter((s) => s.inFib), stack = on.filter((s) => s.stack);
+  return [
+    `Waits for price to reach ${on.length === 1 ? 'this place' : 'one of these places'}.`,
+    inFib.length ? `${inFib.length === on.length ? 'Only' : `${names(inFib)} only`} inside the Fib zone.` : null,
+    stack.length ? `${stack.length === on.length ? 'Needs' : `${names(stack)} also needs`} a stack of one-sided orders there.` : null,
+    c.levelFailure ? 'When a level breaks, it may trade the break.' : null,
+  ].filter(Boolean).join(' ');
+}
+
+function exit(c: ArStrategyCfg): string {
+  const fixed = c.targetR > 0, at = fixed ? `At ${times(c.targetR)}` : 'At the next level';
+  const cushion = c.breakevenExtraR > 0 ? ` plus ${times(c.breakevenExtraR)}` : c.breakevenCosts ? ' plus charges' : '';
+  const trail = c.trail === 'candle' ? 'The stop follows each candle.' : c.trail === 'poc15' ? 'The stop follows the busiest price of each 15 minutes.' : null;
+  const lock = c.runnerLockR > 0 ? `to ${times(c.runnerLockR)}` : 'up to that price';
+  return [
+    c.breakeven > 0
+      ? `${c.breakevenRule === 'prevCandle' ? 'Once a candle breaks the one before' : `At ${c.breakevenUnit === 'R' ? times(c.breakeven) : `${num(c.breakeven)} points`}`}, the stop moves to the entry price${cushion}.`
+      : null,
+    trail,
+    c.runner ? `${at} the stop moves ${lock} and ${c.runnerTrail === 'off' ? 'stays there' : 'follows from there'}.` : `${at} it takes the profit.`,
+    c.runner && !c.gammaPositiveRunner ? 'In positive gamma it takes the profit there instead.' : null,
+  ].filter(Boolean).join(' ');
+}
+
+export function plainRules(c: ArStrategyCfg): PhoneRule[] {
+  const on = sources(c);
+  // "his" entries bring their own stop, target and exit
+  const own = [fvgMode(c) !== 'off' && c.fvgTrade === 'k41n' ? 'fvg' : null, c.equalHighs === true && c.eqhTrade === 'k41n' ? 'eqh' : null].filter((x) => x != null);
+  const only = own.length > 0 && own.length === on.length;
+  const ownText = `${and(own.map((id) => LOCATION_TAGS[id as LocationSource].text))} trades are held to the target or the stop.`;
+  const enter = c.entry === 'close' ? '' : ' Then it waits for a small pull-back to enter.';
+  return [
+    { name: 'Environment', text: environment(c, on.some((s) => s.id !== 'fib')) },
+    { name: 'Location', text: location(c, on), tags: on.map(({ id }) => ({ text: LOCATION_TAGS[id].text, color: LOCATION_TAGS[id].color })) },
+    { name: 'Path', text: `Needs room for at least ${times(only ? 2 : c.minRR)}.` },
+    { name: 'Confirmation', text: `The other side must take over in real order flow, within ${c.confirmWithin} candles.${only ? '' : enter}` },
+    { name: 'Exit', text: only ? ownText : [exit(c), own.length ? ownText : null].filter(Boolean).join(' ') },
+    { name: 'Hours', text: `Enters from ${hhmm(c.windowStart)} to ${hhmm(c.windowEnd)} and is out by ${hhmm(c.flatAt)}.` },
+  ];
+}
+
+// ---- what changed between two versions
+
+/** Shorter names than the website's, which have a whole column to themselves. */
+const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
+  valueMigration: 'Value migration levels',
+  weeklyLevels: 'Weekly value levels',
+  weeklyRequireOutside: 'Weekly levels: outside value only',
+  weeklyRequireStack: 'Weekly levels: stacked orders',
+  allowOverlap: 'Trades that overlap',
+  levelFailure: 'Trade a level that breaks',
+  gammaPositiveRunner: 'Run on in positive gamma',
+  gammaDeadShare: 'Ignore quiet gamma strikes below',
+  runnerTrail: 'Stop after the target',
+  fibValue: 'Fib value area',
+  rangeAnchor: 'Week range starts at',
+  sessionLevels: 'Previous-day levels',
+  gammaLocations: 'Gamma levels',
+  fibZones: 'Fib zones',
+  ibLevels: 'First-hour range',
+  valueStack: 'Stacked value areas',
+  equalHighs: 'Broken equal highs',
+  compositeLevels: '30-day value levels',
+  fvg: 'Fair value gaps',
+  gammaCounter: 'Against the trend',
+  targetR: 'Target (times the risk)',
+  minRR: 'Room needed (times the risk)',
+  requireStack: 'Fib: stacked orders',
+  gammaRequireStack: 'Gamma: stacked orders',
+  sessionRequireStack: 'Previous-day: stacked orders',
+};
+
+const SHARES = new Set<string>(['gammaDeadShare', 'flipShare', 'rangeShare', 'range2Share', 'edgeShare', 'counterRank', 'valueStackSpread', 'gammaBreakeven']);
+const CLOCKS = new Set<string>(['windowStart', 'windowEnd', 'flatAt']);
+/** Settings the trader never uses: the location model's stamp, fixed ones, and the continuation test. */
+const UNUSED = /^(locVersion|gamma|footprint|continuation|cont[A-Z].*|ibRead)$/;
+const WORDS: Partial<Record<keyof ArStrategyCfg, Record<string, string>>> = {
+  runnerTrail: { follow: 'as before the target', candle: 'each candle', poc15: '15-minute busiest price' },
+  fibValue: { range: 'range to now', leg: 'the leg' },
+  rangeAnchor: { swing: 'the swing', window: 'a week back' },
+  gammaNearLevel: { skip: 'skip it', refuse: 'no trade' },
+  weeklyLevels: { developing: 'on', last: 'last week' },
+  fvg: { first: 'the first', all: 'all' },
+  gammaCounter: { block: 'never', extremes: 'after a big move', warn: 'allowed' },
+  sideways: { block: 'no trade', edges: 'at the edges', warn: 'allowed' },
+  entry: { close: 'at the close', pullback: 'on a pull-back', lvn: 'on a pull-back to thin volume' },
+  trail: { candle: 'each candle', poc15: '15-minute busiest price' },
+  breakevenRule: { distance: 'at a distance', prevCandle: 'candle breaks the last' },
+};
+
+function word(k: keyof ArStrategyCfg, v: unknown): string {
+  if (v === true) return 'on';
+  if (v == null || v === false || v === 'off') return 'off';
+  if (CLOCKS.has(k)) return hhmm(Number(v));
+  if (typeof v === 'number') return SHARES.has(k) ? `${num(v * 100)}%` : num(v);
+  return WORDS[k]?.[String(v)] ?? String(v);
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What `b` sets differently from `a`, on and off first (they matter most), in the settings' own order. */
+export function plainChanges(a: ArStrategyCfg, b: ArStrategyCfg): PhoneChange[] {
+  const rows = (Object.keys(SETTING) as (keyof ArStrategyCfg)[]).flatMap((k) => {
+    if (UNUSED.test(k)) return [];
+    const [from, to] = [word(k, a[k]), word(k, b[k])];
+    if (from === to) return [];
+    const flip = ['on', 'off'].includes(from) && ['on', 'off'].includes(to);
+    // two long values do not fit beside the name: the new one says enough
+    return [{ flip, name: SHORT[k] ?? SETTING[k], text: cap(from.length + to.length > 14 ? to : `${from} to ${to}`) }];
+  });
+  return rows.sort((x, y) => Number(y.flip) - Number(x.flip)).map(({ name, text }) => ({ name, text }));
+}

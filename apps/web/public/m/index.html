@@ -43,6 +43,7 @@ h1, p { margin: 0; }
 .down { color: var(--down); }
 .card { padding: 18px; margin-bottom: 12px; border-radius: 24px; background: var(--card); }
 .pair { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pair > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .pair > :last-child { text-align: right; flex: none; }
 .name { font-weight: 600; }
 .card .name, .card .val { font-size: 19px; line-height: 24px; font-weight: 650; }
@@ -62,7 +63,25 @@ h1, p { margin: 0; }
 .steps { display: flex; gap: 6px; }
 .steps i { width: 14px; height: 4px; border-radius: 2px; background: #34423e; }
 .steps i.done { background: var(--up); }
+svg.run { display: block; width: 100%; height: auto; margin-top: 12px; }
+svg.go { flex: none; }
 svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
+.val.few { color: var(--muted); }
+.card.tap { display: block; }
+.card.pair.tap { display: flex; padding: 14px 18px; border-radius: 20px; }
+.on-now { display: flex; align-items: center; gap: 7px; }
+.on-now::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--up); }
+.warned { color: var(--warn); }
+.hero h2 { margin: 0; }
+.preset + .hero { padding: 4px 0 18px; }
+.big.mid { font-size: 54px; line-height: 58px; }
+.preset h1 { font-size: 23px; line-height: 30px; overflow-wrap: anywhere; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0 14px; }
+.two b { display: block; margin-top: 2px; font-size: 19px; line-height: 24px; font-weight: 650; }
+.rule { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.rule b { font-size: 16px; line-height: 21px; font-weight: 600; }
+.rule .small { line-height: 19px; margin-top: 1px; }
+.change { min-height: 40px; font-size: 15px; line-height: 20px; }
 .link { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 54px; margin-top: 20px; text-align: left; }
 .card.link { margin: 0 0 12px; }
 .main { width: 100%; min-height: 54px; margin-top: 24px; border-radius: 27px; background: var(--text); color: #101614; font-weight: 600; }
@@ -88,6 +107,7 @@ canvas.move { touch-action: none; }
 .switch.top { border: 0; margin-bottom: 14px; }
 .quiet.tap { text-align: center; }
 dialog h2:focus { outline: none; }
+dialog p + p { margin-top: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .facts b { display: block; font-weight: 600; }
 .step { display: flex; gap: 12px; padding: 9px 0; }
@@ -177,12 +197,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     el('div.pair' + cls, el('div', el('div.name', name), text && el('div.small', text)), el('div', el('div.val.' + (v == null ? '' : tone(v)), val), under && el('div.small', under)));
 
   // a trade's name with the pill of where it was taken, in the website's colours
-  const named = (t) => {
-    if (!t.tag) return t.name;
-    const tag = el('span.tag', t.tag.text);
-    tag.style.cssText = `color:${t.tag.color};border-color:${t.tag.color}55;background:${t.tag.color}1a`;
-    return el('span.named', t.name, tag);
-  };
+  const pill = (t) => { const n = el('span.tag', t.text); n.style.cssText = `color:${t.color};border-color:${t.color}55;background:${t.color}1a`; return n; };
+  const named = (t) => (t.tag ? el('span.named', t.name, pill(t.tag)) : t.name);
 
   const hero = (v, words, sub) => {
     const text = words || inr(v);
@@ -387,7 +403,18 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     cv.onpointerup = cv.onpointercancel = (e) => { at.delete(e.pointerId); held = at.size > 0; };
   };
 
-  // ---- strategy: the switch, the closest future in full, the others in a line
+  // ---- strategy, two halves like Today and December: Now (what auto is doing) and Presets (what it can trade)
+  const halves = () => el('div.tabs', ...[['strategy', 'Now'], ['presets', 'Presets']].map(([v, name]) => { const b = button('button', name, () => show(v)); b.disabled = false; b.setAttribute('aria-pressed', view === v); return b; }));
+  const chevron = () => { const i = document.createElement('span'); i.style.display = 'flex'; i.innerHTML = '<svg class="go" aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#7f928a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L6.8 7l-5.6 5.8"/></svg>'; return i; };
+  // a switch that asks before it changes anything
+  const toggle = (on, label, ask) => {
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: on, disabled: working });
+    box.setAttribute('role', 'switch'); box.setAttribute('aria-label', label);
+    box.onclick = (e) => { e.preventDefault(); ask(!on); };
+    return box;
+  };
+
+  // ---- Now: the switch, the closest future in full, the others in a line
   const setAuto = act0(async (on) => {
     const r = await fetch('/api/chart/ar-auto/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) });
     if (!r.ok) throw new Error('Auto could not be changed. Try again.');
@@ -397,14 +424,141 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const say = on ? ['Turn auto on?', 'It takes new trades on its own from now on.', 'Turn on'] : ['Turn auto off?', 'No new trades. Open ones still run to their exit.', 'Turn off'];
     openSheet(say[0], el('p.sub', say[1]), button('button.main', say[2], () => { sheet.close(); setAuto(on); }), button('button.quiet.tap', 'Cancel', () => sheet.close()));
   };
+  // ---- presets: the list, one preset, how it trades. All three draw from one answer, so opening one waits for nothing.
+  const FEW = 20; // the website's SMALL_SAMPLE
+  let preset = null, presetFrom = 'presets', allChanges = false;
+  const openPreset = (id) => { presetFrom = view; preset = id; allChanges = false; history.pushState({ sub: 1 }, ''); show('preset'); };
+  const theDay = (d) => date(d, { day: 'numeric', month: 'long' });
+  const won = (t) => t.won + ' won';
+  const setLive = act0(async (p, on) => {
+    const r = await fetch('/api/chart/ar-auto/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: p.name, market: 'futures', on }) });
+    if (!r.ok) throw new Error('That did not work. Try again.');
+    // an answer from before the change must not come after it
+    if (asking) { asking.ctl.abort(); asking = null; }
+    if (got.presets) got.presets.pending = 0;
+    await load();
+  });
+  const askLive = (p, on, saved) => {
+    const all = got.presets.presets, others = all.filter((x) => x.live && x.id !== p.id), names = others.map((x) => x.name).join(' and ');
+    const off = !got.presets.enabled && 'Auto is off, so nothing trades until you turn it on.';
+    const [title, say, yes, no] = saved
+      ? ['Trade the saved version?', [`${p.name} takes its next trades with the ${p.changes.length === 1 ? 'saved change' : p.changes.length + ' saved changes'}, still on paper.`, off], 'Trade it', 'Not now']
+      : on
+        ? ['Start paper trading?', [`${p.name} will take the next setup it finds, with its own paper money.`, others.length && `${names} ${others.length === 1 ? 'keeps' : 'keep'} trading too, so you may see the same trade twice.`, p.untested && !p.paper && `${many(p.untested, 'setting')} in it ${p.untested === 1 ? 'has' : 'have'} not been run live before.`, off], 'Start', 'Not now']
+        : ['Stop paper trading?', [`${p.name} takes no new trades. An open one still runs to its exit.`, !others.length && 'No other preset is trading, so auto will take no trades at all.'], 'Stop', 'Keep trading'];
+    openSheet(title, ...say.filter(Boolean).map((t) => el('p.sub', t)), button('button.main', yes, () => { sheet.close(); setLive(p, on); }), button('button.quiet.tap', no, () => sheet.close()));
+  };
+  // offline or old numbers, or a replay still being worked out
+  const presetsNote = () => {
+    const d = got.presets;
+    if (note) return el('p.sub', note);
+    if (failed) return el('p.sub', failed + ' Last updated ' + clock(d.at));
+    return d.pending && d.presets.every((p) => p.run) ? el('p.sub', 'Updating the replays…') : null;
+  };
+  const drawPresets = () => {
+    const d = got.presets, out = [halves()];
+    if (!d) return [...out, loading('your presets')];
+    const say = presetsNote(); if (say) out.push(say);
+    for (const p of d.presets.filter((x) => x.live)) {
+      const b = button('button.card.tap', '', () => openPreset(p.id));
+      b.style.marginTop = '14px';
+      b.append(el('div.small.on-now' + (d.enabled ? '' : '.warned'), d.enabled ? 'Trading now, on paper' : 'Chosen, but auto is off'), el('div.pair', el('span.name', p.name), p.paper && el('span.name.' + tone(p.paper.net), inr(p.paper.net))), el('div.small', p.paper ? `${many(p.paper.trades, 'trade')} since ${theDay(p.paper.since)}, ${won(p.paper)}` : `No trades since ${theDay(p.since)}`));
+      out.push(b);
+    }
+    const rest = d.presets.filter((x) => !x.live), days = Math.max(0, ...rest.map((p) => (p.run ? p.run.days.length : 0)));
+    if (rest.length) out.push(el('h2', 'Not trading'), el('p.small', days ? `What each would have made in the last ${many(days, 'day')}` : 'What each would have made on the recorded days'));
+    for (const p of rest) {
+      const t = p.run, b = button('button.row.pair.tap', '', () => openPreset(p.id));
+      b.append(el('div', el('div.name', p.name), el('div.small', !t ? 'Working it out…' : !t.trades ? 'No trades' : many(t.trades, 'trade') + ', ' + (t.trades < FEW ? 'too few to judge' : won(t)))), el('div', el('div.val.' + (!t || t.trades < FEW ? 'few' : tone(t.net)), t && t.trades ? inr(t.net) : '')));
+      out.push(b);
+    }
+    if (!d.presets.length) out.push(el('p.sub', 'No presets yet. Save one in AR Strategy on the website.'));
+    return out;
+  };
+  // ₹ per recorded day. `since`: the day this version went live; the days before it are muted
+  const runChart = (days, since) => {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+    const put = (tag, o, text) => { const n = document.createElementNS(NS, tag); for (const [a, v] of Object.entries(o)) n.setAttribute(a, v); if (text) n.textContent = text; svg.append(n); };
+    const hi = Math.max(0, ...days.map((d) => d[1])), lo = Math.min(0, ...days.map((d) => d[1])), k = 112 / (hi - lo || 1), zero = hi || lo ? 8 + hi * k : 64;
+    const w = 350 / days.length, bw = Math.min(13, w * 0.67), at = since ? days.findIndex((d) => d[0] >= since) : -1, short = (d) => date(d, { day: 'numeric', month: 'short' });
+    put('path', { d: `M0 ${zero}h350`, stroke: '#2c3a36' });
+    days.forEach(([d, net, n], i) => {
+      const x = i * w + (w - bw) / 2, old = since && d < since;
+      if (!n) return put('circle', { cx: i * w + w / 2, cy: zero, r: 1.5, fill: '#55665f' });
+      const h = Math.max(3, Math.abs(net) * k);
+      put('rect', { x, y: net >= 0 ? zero - h : zero, width: bw, height: h, rx: Math.min(3, bw / 2), fill: net >= 0 ? (old ? '#2f6f59' : '#3ed6a0') : old ? '#8a5248' : '#ff9180' });
+    });
+    const label = (x, anchor, text) => put('text', { x, y: 142, fill: '#a3b5ad', 'font-size': 13, 'text-anchor': anchor }, text);
+    if (days.length) label(0, 'start', short(days[0][0]));
+    const line = at > 0 ? at * w : null, text = since && 'Live from ' + short(since);
+    if (line != null) { put('path', { d: `M${line} 2v126`, stroke: '#a3b5ad', 'stroke-dasharray': '3 4' }); label(Math.max(150, Math.min(350, line + 45)), 'end', text); }
+    // nothing recorded since it went live, or nothing before: no line, only the last day
+    else if (days.length > 1) label(350, 'end', short(days.at(-1)[0]));
+    svg.setAttribute('viewBox', '0 0 350 148'); svg.setAttribute('class', 'run'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Result of each recorded day');
+    return svg;
+  };
+  const drawPreset = () => {
+    const back = button('button.back', presetFrom === 'presets' ? '‹ Presets' : '‹ Now', () => history.back()), d = got.presets;
+    if (!d) return [back, loading('the preset')];
+    const p = d.presets.find((x) => x.id === preset);
+    if (!p) return [back, el('p.sub', 'This preset is no longer saved.')];
+    const t = p.run, n = t ? t.days.length : 0, few = (x) => x.trades && x.trades < FEW && el('p.small.warned', `${many(x.trades, 'trade')}. Under ${FEW} is too few to judge.`);
+    const out = [back, el('div.switch.top.preset', el('span', el('h1', p.name), el('p.sub', !p.live ? 'Not trading' : d.enabled ? 'Trading since ' + theDay(p.since) : 'Chosen, but auto is off')), toggle(p.live, p.name + ' paper trading', (on) => askLive(p, on)))];
+    const say = presetsNote(); if (say) out.push(say);
+    const head = (net, sub) => el('div.hero', el('h2.big.mid.' + tone(net), inr(net)), el('p.sub', sub));
+    const none = (text, sub) => el('div.hero', el('h2.big.words', text), el('p.sub', sub));
+    const rules = button('button.' + (p.live ? 'card' : 'row') + '.pair.tap', '', () => { history.pushState({ sub: 1 }, ''); show('rules'); });
+    rules.append(el('div', el('div.name', 'How it trades'), p.changes.length ? el('div.small.warned', p.changes.length === 1 ? '1 saved change is not live yet' : p.changes.length + ' saved changes are not live yet') : null), chevron());
+    if (p.live) {
+      out.push(p.paper ? head(p.paper.net, `${many(p.paper.trades, 'paper trade')}, ${won(p.paper)}, after charges`) : none('No trades yet', 'Paper trades show here, after charges'), rules);
+      if (!t) return [...out, el('h2', 'If it had run on the recorded days'), el('p.sub', 'Working it out…')];
+      out.push(el('h2', `If it had run for ${many(n, 'day')}`));
+      if (!t.trades) return [...out, el('p.sub', 'It would have taken no trades.')];
+      out.push(runChart(t.days, p.since));
+      const side = (name, x) => el('div', el('div.small', name), el('b.' + tone(x.net), x.trades ? inr(x.net) : 'No trades'), x.trades ? el('div.small', `${x.won} of ${many(x.trades, 'trade')} won`) : null);
+      if (t.before) out.push(el('div.two', side('Before it went live', t.before), side('Since', t.after)), el('p.small', 'The earlier days were already recorded when you built it, so the days since count for more.'));
+      else out.push(el('p.sub', `${inr(t.net)}, ${t.won} of ${many(t.trades, 'trade')} won`));
+    } else {
+      if (!t) return [...out, none('Working it out', 'Replaying the recorded days'), rules];
+      if (!t.trades) out.push(none('No trades', `It would have taken none in ${many(n, 'day')}`));
+      else { out.push(head(t.net, `If it had run for ${many(n, 'day')}, ${t.won} of ${t.trades} won`), runChart(t.days, null)); const f = few(t); if (f) { f.style.margin = '14px 0 6px'; out.push(f); } }
+      out.push(rules);
+    }
+    if (t.places.length) out.push(el('h2', 'Where those trades were'), ...t.places.map((x) => pair('.row', pill(x), many(x.trades, 'trade'), inr(x.net), x.net)));
+    if (!p.live && p.paper) out.push(el('h2', 'Its paper trades so far'), pair('.row', many(p.paper.trades, 'trade'), `Since ${theDay(p.paper.since)}, ${won(p.paper)}`, inr(p.paper.net), p.paper.net));
+    return out;
+  };
+  const drawRules = () => {
+    const d = got.presets, p = d && d.presets.find((x) => x.id === preset), out = [button('button.back', '‹ ' + (p ? p.name : 'Back'), () => history.back()), el('h1.title', 'How it trades')];
+    if (!p) return [...out, d ? el('p.sub', 'This preset is no longer saved.') : loading('the rules')];
+    if (note || failed) out.push(presetsNote());
+    for (const r of p.rules) out.push(el('div.rule', el('b.named', r.name, ...(r.tags || []).map(pill)), el('div.small', r.text)));
+    if (p.changes.length) {
+      const card = el('div.card', el('div.name', 'Saved, but not live yet')), some = allChanges ? p.changes : p.changes.slice(0, 3);
+      card.style.marginTop = '20px';
+      card.append(...some.map((c) => el('div.pair.change', el('span', c.name), el('span.warned', c.text))));
+      if (p.changes.length > 3) { const b = button('button.quiet', allChanges ? 'Show fewer' : `Show ${p.changes.length - 3} more`, () => { allChanges = !allChanges; draw(); }); card.append(b); }
+      const use = button('button.main', 'Trade the saved version', () => askLive(p, true, true)); use.style.marginTop = '8px';
+      card.append(use);
+      out.push(card);
+    }
+    out.push(el('p.hint', 'To change a rule, open AR Strategy on the website.'));
+    return out;
+  };
+
   const drawStrategy = () => {
     const s = got.strategy;
-    if (!s) return [el('h1.title', 'Strategy'), loading('the strategy')];
-    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: s.enabled, disabled: working });
-    box.setAttribute('role', 'switch'); box.setAttribute('aria-label', 'Auto trading');
-    box.onclick = (e) => { e.preventDefault(); askAuto(!s.enabled); };
+    if (!s) return [halves(), loading('the strategy')];
+    const box = toggle(s.enabled, 'Auto trading', askAuto);
     const old = s.refreshMs && Date.now() - s.at > 90_000;
-    const out = [el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
+    const out = [halves(), el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
+    // which preset takes the trades; more than one: the list
+    if (s.trading && s.trading.length) {
+      const one = s.trading.length === 1, b = button('button.row.pair.tap', '', () => { if (one) openPreset(s.trading[0].toLowerCase()); else show('presets'); });
+      b.append(el('div', el('div.small', 'Trading with'), el('div.name', one ? s.trading[0] : many(s.trading.length, 'preset'))), chevron());
+      b.style.marginBottom = '18px';
+      out.push(b);
+    }
     const go = (f, b) => { b.type = 'button'; b.onclick = () => { setMarket(f.name); show('charts'); }; return b; };
     const [top, ...rest] = s.futures.filter((f) => f.steps.length);
     if (top) {
@@ -487,7 +641,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
 
   function button(sel, text, fn) { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; }
   function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); swap(); }
-  window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); };
+  window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); else if (view === 'rules') show('preset'); else if (view === 'preset') show(presetFrom); };
   $('nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
   const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { history.pushState({ sub: 1 }, ''); show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
 
@@ -507,15 +661,17 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
 
+  // opened from another screen, with a way back instead of the menu
+  const SUBS = ['alerts', 'trade', 'preset', 'rules'];
   const draw = () => {
     if (!data) return;
     paint = null;
-    const home = view === 'day' || view === 'month', sub = view === 'alerts' || view === 'trade';
+    const home = view === 'day' || view === 'month', sub = SUBS.includes(view);
     $('top').hidden = !home;
     $('nav').hidden = sub;
-    for (const b of $('nav').children) { if (b.dataset.tab === (view === 'month' ? 'day' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+    for (const b of $('nav').children) { if (b.dataset.tab === (view === 'month' ? 'day' : view === 'presets' ? 'strategy' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
     if (!home) {
-      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : drawStrategy()));
+      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : view === 'presets' ? drawPresets() : view === 'preset' ? drawPreset() : view === 'rules' ? drawRules() : drawStrategy()));
       if (paint) paint();
       return;
     }
@@ -542,8 +698,10 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     : view === 'trade' ? ['trade:' + trade, '/api/phone/trade?key=' + encodeURIComponent(trade)]
     : view === 'charts' ? [chartKey(), '/api/phone/chart?market=' + encodeURIComponent(market) + '&tf=' + frame]
     : view === 'strategy' ? ['strategy', '/api/phone/strategy']
+    // the kept replays at once, then the server works on the ones that are missing or old
+    : ['presets', 'preset', 'rules'].includes(view) ? ['presets', '/api/phone/presets' + (got.presets && got.presets.pending ? '?run=1' : '')]
     : ['home', '/api/phone/home'];
-  const keepable = (k) => k === 'home' || k === 'strategy' || k.startsWith('chart:');
+  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'presets' || k.startsWith('chart:');
   const signedOut = () => {
     data = null;
     for (const k of Object.keys(got)) delete got[k];
@@ -563,7 +721,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return (mine.done = ask(mine, name, url));
   }
   async function ask(mine, name, url) {
-    const cut = setTimeout(() => mine.ctl.abort(), 25_000);
+    const cut = setTimeout(() => mine.ctl.abort(), url.endsWith('?run=1') ? 65_000 : 25_000);
     let next = 30_000;
     try {
       const r = await fetch(url, { cache: 'no-store', signal: mine.ctl.signal });
@@ -620,7 +778,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   let checked = 0, newer = false;
   // reloads onto the new page, never in the middle of something, and lands on the same tab
   const swap = () => {
-    if (!newer || document.hidden || working || held || sheet.open || view === 'trade' || view === 'alerts' || !$('login').hidden) return;
+    if (!newer || document.hidden || working || held || sheet.open || SUBS.includes(view) || !$('login').hidden) return;
     newer = false;
     sessionStorage.setItem(SWAPPED, Date.now());
     sessionStorage.setItem(RESUME, JSON.stringify([view, frame]));

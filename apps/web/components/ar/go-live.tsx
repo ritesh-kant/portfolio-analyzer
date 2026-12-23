@@ -2,7 +2,7 @@
 
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import { untestedLive } from '../../lib/tv/ar-shared';
-import { SETTING } from '../tv/strategy-tester-panel';
+import { SETTING } from '../tv/setting-names';
 import { Dialog, button, plural, primary } from './ui';
 import { type LiveState, type Preset, idOf } from './use-ar-presets';
 

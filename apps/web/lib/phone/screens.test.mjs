@@ -61,7 +61,7 @@ test('no line is ever empty or shows the raw text', () => {
 });
 
 const beat = (m, o = {}) => ({ _id: `live:${m}`, at: NOON - 2000, status: 'running', lastPrice: 100, openTrades: 0, checklist: { environment: { state: 'pass', text: '4h up' }, location: { state: 'wait', text: 'x' }, path: NSE_PATH, confirmation: { state: 'wait', text: 'no zone yet' } }, ...o });
-const strategy = (o = {}) => buildStrategy({ beats: [beat('A'), beat('B')], enabled: true, lives: 1, markets: ['A', 'B', 'C'], nowMs: NOON, ...o });
+const strategy = (o = {}) => buildStrategy({ beats: [beat('A'), beat('B')], enabled: true, lives: ['x'], markets: ['A', 'B', 'C'], nowMs: NOON, ...o });
 
 test('strategy: an open trade first, then the closest; a silent future has no steps', () => {
   const s = strategy({ beats: [beat('A'), beat('B', { openTrades: 1 }), beat('C', { at: NOON - 999_999 })] });
@@ -72,7 +72,7 @@ test('strategy: an open trade first, then the closest; a silent future has no st
 
 test('strategy: the notes say why nothing trades', () => {
   assert.match(strategy({ enabled: false }).note, /^No new trades/);
-  assert.match(strategy({ lives: 0 }).note, /No preset is live/);
+  assert.match(strategy({ lives: [] }).note, /No preset is live/);
   assert.match(strategy({ beats: [] }).note, /trader is not running/);
   const night = strategy({ beats: [beat('A', { status: 'stopped' })], nowMs: Date.parse('2026-12-22T20:00:00+05:30') });
   assert.equal(night.note, 'The market is closed');

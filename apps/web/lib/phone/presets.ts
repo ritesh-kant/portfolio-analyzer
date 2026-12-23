@@ -1,0 +1,135 @@
+import { resolveCfg } from '../../ar-trader/core.ts';
+import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
+import { type LiveSettings, type PresetMarket, liveId, livePresets, presetId } from '../tv/ar-presets.ts';
+import { type MoneyTrade, tradeMoney } from '../tv/ar-money.ts';
+import { dropGamma, untestedLive } from '../tv/ar-shared.ts';
+import { type ArStrategyCfg, type LocationSource, arStrategyDefaults, migrateLocations } from '../tv/ar-strategy.ts';
+import { istDayOf, refreshOf } from './home.ts';
+import { type PhoneChange, type PhoneRule, plainChanges, plainRules } from './rules.ts';
+import type { PhoneTag } from './tag.ts';
+
+/**
+ * The phone app's presets (GET /api/phone/presets): each saved futures preset's paper result, what it would have made on
+ * the recorded days, and how it trades. The phone gets totals only, never the trades. Pure: the replays are run and kept
+ * by `replays.server.ts`.
+ */
+
+export interface PresetRow {
+  _id: string;
+  name: string;
+  market?: PresetMarket;
+  settings: Partial<ArStrategyCfg>;
+  updatedAt: number;
+}
+
+/** One replayed trade, as kept: when (unix seconds), its IST day, ₹ after charges, where. */
+export interface RunTrade {
+  at: number;
+  day: string;
+  net: number;
+  source?: LocationSource;
+}
+/** A preset's replay over the recorded days. */
+export interface Run {
+  days: string[];
+  trades: RunTrade[];
+}
+
+export interface Total {
+  net: number;
+  trades: number;
+  won: number;
+}
+export interface PhonePreset {
+  id: string;
+  name: string;
+  live: boolean;
+  /** Live since (IST day), null when it is not. */
+  since: string | null;
+  /** Its real paper trades, whether or not it is live now; `since` = the earlier of going live and its first trade. */
+  paper: (Total & { since: string }) | null;
+  /** null while it is being worked out. */
+  run: (Total & {
+    /** [day, ₹, trades], oldest first; every recorded day. */
+    days: [string, number, number][];
+    /** Split where this version went live; null when it is not live, or all days are on one side. */
+    before: Total | null;
+    after: Total | null;
+    places: (PhoneTag & Total)[];
+  }) | null;
+  rules: PhoneRule[];
+  /** Live only: what the saved version sets differently. */
+  changes: PhoneChange[];
+  /** Settings the trader has never run live, for the question before starting it. */
+  untested: number;
+}
+export interface PresetsResponse {
+  at: number;
+  refreshMs: number | null;
+  enabled: boolean;
+  /** Replays still to be worked out (or worked out again with the newest day): ask with ?run=1. */
+  pending: number;
+  /** Live first, then the newest saved. */
+  presets: PhonePreset[];
+}
+
+const total = (nets: number[]): Total => ({ net: nets.reduce((s, n) => s + n, 0), trades: nets.length, won: nets.filter((n) => n > 0).length });
+const isFutures = (p: { market?: PresetMarket }) => (p.market ?? 'futures') === 'futures';
+
+/** The settings a preset is replayed with: what is trading for a live one, else as the website's AR Strategy page does. */
+export function replayCfg(saved: Partial<ArStrategyCfg>, live?: Pick<LiveSettings, 'cfg'>): ArStrategyCfg {
+  if (live) return resolveCfg(live.cfg, true);
+  return { ...arStrategyDefaults('Asia/Kolkata'), ...migrateLocations(dropGamma(saved)), footprint: 'ticks' };
+}
+
+/** Every futures preset to show: a live one stays even after its saved copy was deleted. */
+export function presetItems(presets: PresetRow[], control: Parameters<typeof livePresets>[0]) {
+  const lives = livePresets(control, 'futures');
+  const saved = presets.filter(isFutures).sort((a, b) => b.updatedAt - a.updatedAt);
+  const row = (id: string, name: string, p: PresetRow | undefined, live: LiveSettings | undefined) => ({ id, name, saved: p, live, cfg: replayCfg(p?.settings ?? {}, live) });
+  return [
+    ...lives.map((l) => row(liveId(l), l.name, saved.find((p) => p._id === liveId(l)), l)),
+    ...saved.filter((p) => !lives.some((l) => liveId(l) === p._id)).map((p) => row(p._id, p.name, p, undefined)),
+  ];
+}
+export type PresetItem = ReturnType<typeof presetItems>[number];
+
+export type PaperTrade = MoneyTrade & { day: string; preset?: string | null };
+
+function runOf(run: Run, live: LiveSettings | undefined): NonNullable<PhonePreset['run']> {
+  const nets = (keep: (t: RunTrade) => boolean) => run.trades.filter(keep).map((t) => t.net);
+  const places = new Map<LocationSource, number[]>();
+  for (const t of run.trades) if (t.source) places.set(t.source, [...(places.get(t.source) ?? []), t.net]);
+  const from = live && Math.floor(live.appliedAt / 1000), day = live && istDayOf(live.appliedAt);
+  const split = day != null && run.days.length > 0 && run.days[0]! < day;
+  return {
+    ...total(nets(() => true)),
+    days: run.days.map((d) => { const t = total(nets((x) => x.day === d)); return [d, Math.round(t.net), t.trades]; }),
+    before: split ? total(nets((t) => t.at < from!)) : null,
+    after: split ? total(nets((t) => t.at >= from!)) : null,
+    places: [...places].map(([id, xs]) => ({ text: LOCATION_TAGS[id].text, color: LOCATION_TAGS[id].color, ...total(xs) })).sort((a, b) => b.trades - a.trades || b.net - a.net),
+  };
+}
+
+export function buildPresets(a: { items: PresetItem[]; trades: PaperTrade[]; runs: Map<string, Run>; enabled: boolean; pending: number; nowMs: number }): PresetsResponse {
+  const presets = a.items.map(({ id, name, saved, live, cfg }): PhonePreset => {
+    const mine = a.trades.flatMap((t) => { const m = t.preset && presetId(t.preset) === id ? tradeMoney(t) : null; return m ? [{ day: t.day, net: m.net }] : []; });
+    const since = live ? istDayOf(live.appliedAt) : null;
+    const first = mine.reduce<string | null>((d, t) => (d == null || t.day < d ? t.day : d), null);
+    const run = a.runs.get(id);
+    return {
+      id,
+      name,
+      live: !!live,
+      since,
+      paper: first ? { ...total(mine.map((t) => t.net)), since: since && since < first ? since : first } : null,
+      run: run ? runOf(run, live) : null,
+      rules: plainRules(cfg),
+      changes: live && saved ? plainChanges(cfg, resolveCfg(saved.settings, true)) : [],
+      untested: untestedLive(saved?.settings ?? live?.cfg ?? {}).length,
+    };
+  });
+  // trades close at any time in a session, but nothing here is urgent
+  const session = refreshOf(a.nowMs, false);
+  return { at: a.nowMs, refreshMs: a.pending ? 1_000 : session && 60_000, enabled: a.enabled, pending: a.pending, presets };
+}

@@ -15,13 +15,15 @@ export interface StrategyResponse {
   title: string;
   note: string;
   tone: HomeResponse['auto']['tone'];
+  /** The live presets' names; null = the chart's own settings trade (no preset was ever made live). */
+  trading: string[] | null;
   /** Closest to a trade first; `steps` is empty when the trader is not running. */
   futures: { name: string; price: number | null; inTrade: boolean; done: number; of: number; steps: PlainStep[] }[];
 }
 
-export function buildStrategy(a: { beats: StrategyBeat[]; enabled: boolean; lives: number | null; markets: string[]; nowMs: number }): StrategyResponse {
+export function buildStrategy(a: { beats: StrategyBeat[]; enabled: boolean; lives: string[] | null; markets: string[]; nowMs: number }): StrategyResponse {
   const { beats, nowMs } = a;
-  const trades = a.enabled && a.lives !== 0;
+  const trades = a.enabled && a.lives?.length !== 0;
   const auto = autoState(trades, beats, nowMs, istDayOf(nowMs));
   const futures = a.markets
     .map((name) => {
@@ -40,14 +42,15 @@ export function buildStrategy(a: { beats: StrategyBeat[]; enabled: boolean; live
     title: a.enabled ? 'Auto is on' : 'Auto is off',
     note: !a.enabled
       ? 'No new trades. Open ones still run to their exit.'
-      : a.lives === 0
-        ? 'No preset is live, so nothing trades. Choose one on the website.'
+      : a.lives?.length === 0
+        ? 'No preset is live, so nothing trades. Start one under Presets.'
         : auto.tone === 'warn'
           ? 'But the trader is not running.'
           : watching
             ? `Watching ${watching} futures`
             : 'The market is closed',
     tone: auto.tone,
+    trading: a.lives,
     futures,
   };
 }

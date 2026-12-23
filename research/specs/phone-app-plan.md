@@ -12,6 +12,7 @@ Web apps on the Home Screen can receive push alerts without a developer account
 | Push alerts | built 2026-12-22 |
 | Charts, Strategy, one-trade screen (`/api/phone/chart`, `/strategy`, `/trade`) | built 2026-12-22 |
 | Auto on/off from the phone (asks first; `/api/chart/ar-auto/control`) | built 2026-12-22 |
+| Presets under Strategy: results, rules, start, stop, trade the saved version (`/api/phone/presets`) | built 2026-12-23 |
 | Zerodha login | not built, last |
 
 ## Rules
@@ -20,7 +21,7 @@ Web apps on the Home Screen can receive push alerts without a developer account
   It looks for a new version of itself at opening and on coming back from the background, and switches to it on its own.
 - Nothing runs when the app is closed. It refreshes only while it is on screen: 5 s with a trade open, 30 s otherwise,
   never after the session.
-- Few options. Strategy settings, presets, replays, footprint and gamma stay on the website.
+- Few options. Editing rules, comparing, renaming and deleting presets, stocks, footprint and gamma stay on the website.
 - `/m` holds no data. Every number needs the sign-in.
 
 ## Screens
@@ -30,7 +31,18 @@ Web apps on the Home Screen can receive push alerts without a developer account
   minute behind; the price tag is the trader's last tick). The band is the price the strategy watches now. Drag to go
   back, pinch to zoom.
 - **Strategy**: the switch, the future closest to a trade with its steps, then the others with how far each got.
-- The plain lines come from `lib/phone/words.ts`, which reads the texts `lib/tv/ar-strategy.ts` writes. A wording it does
+- **Strategy, Presets**: the live preset(s) with their real paper result, then the others with what each would have made on
+  the recorded days. One preset adds a bar per day (muted before it went live), where the trades were, and its rules in
+  plain words. Starting, stopping and "Trade the saved version" ask first and use the website's own switch
+  (`POST /api/chart/ar-auto/live`): paper money, from the next setup.
+  - A live preset is replayed with the settings that are trading, not the ones saved since. The website's AR Strategy page
+    replays the saved ones, so the two differ while a preset has changes that are not live.
+  - The replays run on the server (`lib/phone/replays.server.ts`, the website's own replay code) and only totals reach the
+    phone. Each result is kept in `ar_compare_cache` (`_id` `phone:…`, 30 days), so the phone shows the last one at once and
+    asks for a new run (`?run=1`) only when a recorded day was added, the settings changed or the website was deployed.
+  - The rule sentences are `lib/phone/rules.ts`: a new location or exit setting needs its words there, and every new
+    setting a name in `components/tv/setting-names.ts`.
+- The plain lines of the four steps come from `lib/phone/words.ts`, which reads the texts `lib/tv/ar-strategy.ts` writes. A wording it does
   not know becomes a general line. If those texts change, change it too (`lib/phone/screens.test.mjs`).
 
 ## Alerts
