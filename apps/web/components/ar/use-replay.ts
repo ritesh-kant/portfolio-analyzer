@@ -25,6 +25,8 @@ export interface Replay {
 export interface Tally {
   net: number;
   count: number;
+  /** Share of the trades that made money, 0–1. */
+  winRate: number;
 }
 
 const TALLIES = 'ar:tallies';
@@ -55,16 +57,16 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
   const [tallies, setTallies] = useState<Record<string, Tally>>({});
   const talliesRef = useRef(tallies);
   useEffect(() => {
-    // totals saved before they said which recordings they cover ('v2') are left behind
-    const saved = Object.fromEntries(Object.entries(load<Record<string, Tally>>(TALLIES, {})).filter(([k]) => k.startsWith('v2|')));
+    // totals saved without a win rate (before 'v3') are left behind
+    const saved = Object.fromEntries(Object.entries(load<Record<string, Tally>>(TALLIES, {})).filter(([k]) => k.startsWith('v3|')));
     talliesRef.current = { ...saved, ...talliesRef.current };
     setTallies(talliesRef.current);
   }, []);
   const note = useCallback((key: string, items: RecordedComparison[], side: 'a' | 'b') => {
-    const { net, count } = recordedStats(covered(items).flatMap((i) => i[side]));
+    const { net, count, winRate } = recordedStats(covered(items).flatMap((i) => i[side]));
     const { [key]: _old, ...rest } = talliesRef.current;
     void _old;
-    talliesRef.current = Object.fromEntries([...Object.entries(rest), [key, { net, count }] as const].slice(-MAX_TALLIES));
+    talliesRef.current = Object.fromEntries([...Object.entries(rest), [key, { net, count, winRate }] as const].slice(-MAX_TALLIES));
     setTallies(talliesRef.current);
     // a session still running changes all day: its totals last for this visit only
     save(TALLIES, Object.fromEntries(Object.entries(talliesRef.current).filter(([k]) => !k.includes('|live'))));
@@ -83,7 +85,7 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
   const days = rangeDays(range);
   const scope = sessions && `${market}|${days.from}|${days.to}|${days.live ? `live${again.n}|` : ''}${sessionsStamp(sessions, listed!.version)}`;
   /** One set of settings over exactly these sessions. */
-  const tallyKey = (cfg: Settings) => `v2|${scope}|${hash(JSON.stringify(cfg))}`;
+  const tallyKey = (cfg: Settings) => `v3|${scope}|${hash(JSON.stringify(cfg))}`;
 
   // another market's results are not "the previous run"
   useEffect(() => setReplay(NOTHING), [market]);

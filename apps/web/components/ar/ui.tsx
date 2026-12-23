@@ -10,6 +10,10 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' :
 const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7ea4ff]';
 export const button = `inline-flex min-h-9 items-center rounded-md border border-[#363a45] px-3 text-[13px] font-semibold text-[#d1d4dc] hover:bg-[#1e222d] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
 export const primary = `inline-flex min-h-9 items-center rounded-md bg-[#2962ff] px-4 text-[13px] font-semibold text-white hover:bg-[#1e53e5] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
+/** Opens a step towards live: the green of the live switches, dark enough for white text. */
+export const goLive = `inline-flex min-h-9 shrink-0 items-center rounded-md bg-[#1b7f75] px-4 text-[13px] font-semibold text-white hover:bg-[#166b62] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
+/** The click that changes the live trader: amber, so it never looks like an ordinary save. */
+export const caution = `inline-flex min-h-9 shrink-0 items-center rounded-md bg-[#f5a623] px-4 text-[13px] font-semibold text-[#131722] hover:bg-[#ffb84a] disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
 export const field = `min-h-9 rounded-md border border-[#363a45] bg-[#1e222d] px-2.5 text-[13px] text-[#d1d4dc] [color-scheme:dark] ${focusRing}`;
 export const link = `rounded text-[#7ea4ff] hover:underline ${focusRing}`;
 

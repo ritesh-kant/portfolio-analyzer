@@ -99,8 +99,10 @@ export function Results({ items, preset, compared, was, onOpen }: {
         {cards.map((c) => (
           <div key={c.name} title={c.hint}>
             <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
-            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
-            {c.note && <dd className="text-[12px] tabular-nums text-[#9598a1]">{c.note}</dd>}
+            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>
+              {c.value}
+              {c.note && <span className="ml-2 inline-block text-[12px] font-normal leading-4 text-[#9598a1]">{c.note}</span>}
+            </dd>
             {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">{was}: {c.was}</dd>}
           </div>
         ))}
@@ -113,23 +115,23 @@ export function Results({ items, preset, compared, was, onOpen }: {
 
       {trades.length > 0 && (
         <section aria-label="Trades" className="mt-5">
-          <h3 className="text-[14px] font-semibold text-white">
-            Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
-          </h3>
-          {compared && (
-            <div role="group" aria-label="What changed" className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums">
-              {kinds.length ? (
-                <>
-                  <span className="text-[13px] text-[#9598a1]">Against {was === 'saved' ? 'the saved version' : compared.name}: <b className={tone(b.net - a.net)}>{signed(b.net - a.net)}</b></span>
-                  {kinds.map((k) => (
-                    <button key={k.kind} type="button" aria-pressed={only === k.kind} onClick={() => setChange(only === k.kind ? null : k.kind)} className={chip(only === k.kind)}>
-                      {CHANGES[k.kind]} <b>{k.count}</b> <span className={tone(k.net)}>{signed(k.net)}</span>
-                    </button>
-                  ))}
-                </>
-              ) : <span className="text-[13px] text-[#9598a1]">Same trades, same results as {was === 'saved' ? 'the saved version' : compared.name}.</span>}
-            </div>
-          )}
+          <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h3 className="text-[14px] font-semibold text-white" title="Click a trade to open it on the chart">Trades</h3>
+            {!compared ? <span className="text-[12px] text-[#9598a1]">Click one to open it on the chart</span> : (
+              <div role="group" aria-label="What changed" className="flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums sm:ml-auto">
+                {kinds.length ? (
+                  <>
+                    <span className="mr-1 text-[#9598a1]"><b className={tone(b.net - a.net)}>{signed(b.net - a.net)}</b> against {was === 'saved' ? 'saved' : compared.name}</span>
+                    {kinds.map((k) => (
+                      <button key={k.kind} type="button" aria-pressed={only === k.kind} onClick={() => setChange(only === k.kind ? null : k.kind)} className={chip(only === k.kind)}>
+                        {CHANGES[k.kind]} <b>{k.count}</b> <span className={tone(k.net)}>{signed(k.net)}</span>
+                      </button>
+                    ))}
+                  </>
+                ) : <span className="text-[#9598a1]">Same trades, same results as {was === 'saved' ? 'the saved version' : compared.name}</span>}
+              </div>
+            )}
+          </div>
           {places.size > 1 && (
             <div role="group" aria-label="Location" className="mb-1 mt-2 flex flex-wrap gap-1.5 text-[12px] tabular-nums">
               <button type="button" aria-pressed={!at} onClick={() => setPlace(null)} className={chip(!at)}>All <b>{b.count}</b></button>

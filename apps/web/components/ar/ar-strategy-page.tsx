@@ -12,9 +12,9 @@ import { load, save as store } from '../../lib/tv/storage';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { ArStrategyFields } from '../tv/indicator-dialog';
 import { changes } from '../tv/strategy-tester-panel';
-import { GoLive, offNote } from './go-live';
+import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
-import { Dialog, Switch, button, field, link, money, plural, primary, tone } from './ui';
+import { Dialog, Switch, button, field, goLive, link, money, plural, primary, tone } from './ui';
 import { type Preset, idOf, useArPresets } from './use-ar-presets';
 import { useReplay } from './use-replay';
 import { useReturn } from './use-return';
@@ -52,12 +52,10 @@ const MARKETS: { id: PresetMarket; label: string; one: string }[] = [
   { id: 'stocks', label: 'Stocks', one: 'stock' },
 ];
 
-const appliedOn = (ms: number) =>
-  new Date(ms).toLocaleString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-
 type Ask =
   | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
+  | { kind: 'update'; preset: Preset }
   | { kind: 'delete'; preset: Preset };
 
 /** A hairline along the top of the results while a replay runs: it takes no room, and stays in sight when scrolled. */
@@ -199,10 +197,9 @@ export function ArStrategyPage() {
       });
     }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
   };
-  /** `saved`: the version as saved, leaving any unsaved changes alone. */
-  const toggleLive = (p: Preset, on: boolean, saved = false) => {
+  const toggleLive = (p: Preset, on: boolean) => {
     if (on) {
-      const d = saved ? undefined : view.drafts[idOf(p)];
+      const d = view.drafts[idOf(p)];
       setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
     } else void act(() => store$.setLive(p, false), offNote(live, p));
   };
@@ -259,7 +256,7 @@ export function ArStrategyPage() {
                   <button type="button" aria-current={p === selected ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
                     <span className="block truncate text-[13px] font-semibold text-[#d1d4dc]" title={p.name}>{p.name}</span>
                     <span className="block text-[12px] tabular-nums text-[#9598a1]">
-                      {t ? <><span className={tone(t.net)}>{money(t.net)}</span> · {plural(t.count, 'trade')}</> : '–'}
+                      {t ? <><span className={tone(t.net)}>{money(t.net)}</span> · {plural(t.count, 'trade')}{t.count > 0 && <> · <span title="Win rate">{Math.round(100 * t.winRate)}% won</span></>}</> : '–'}
                     </span>
                   </button>
                   <Switch
@@ -302,25 +299,33 @@ export function ArStrategyPage() {
             />
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="min-w-0 truncate text-[18px] font-bold text-white">{selected.name}</h2>
-                {unsaved && <span className="text-[13px] text-[#f5a623]" title="The preset list on the left shows the saved version">Not saved: the results below include your changes</span>}
-                <div className="ml-auto flex items-center gap-2">
-                  <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
-                  {unsaved && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:flex-nowrap">
+                <h2 className="min-w-0 truncate text-[18px] font-bold text-white" title={selected.name}>{selected.name}</h2>
+                {unsaved ? (
+                  <span className="shrink-0 text-[13px] text-[#f5a623]" title="The results below include your changes; the preset list on the left shows the saved version">Not saved</span>
+                ) : outdated && (
+                  <span className="shrink-0 text-[13px] text-[#9598a1]" title="Your saved version is not live yet">Live: {appliedOn(liveHere!.appliedAt)} version</span>
+                )}
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                  {/* the one next step: save the edits, then make what is saved live */}
+                  {unsaved ? (
+                    <button type="button" disabled={busy} onClick={() => void act(() => saveNow(selected, settings), `Saved “${selected.name}”.`)} className={primary}>Save</button>
+                  ) : outdated && (
                     <button
                       type="button"
                       disabled={busy}
-                      title={`Drop the unsaved changes and go back to “${selected.name}” as it was saved`}
-                      onClick={() => resetToSaved(selected)}
-                      className={button}
+                      title={`Live still trades the version from ${appliedOn(liveHere!.appliedAt)}. Shows what will change before anything is replaced.`}
+                      onClick={() => setAsk({ kind: 'update', preset: selected })}
+                      className={goLive}
                     >
-                      Reset to saved
+                      Update live…
                     </button>
                   )}
-                  <button type="button" disabled={!unsaved || busy} onClick={() => void act(() => saveNow(selected, settings), `Saved “${selected.name}”.`)} className={primary}>Save</button>
+                  <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
                   <More
                     items={[
+                      ...(unsaved ? [['Reset to saved', () => resetToSaved(selected)] as const] : []),
+                      ...(unsaved && outdated ? [['Make saved version live…', () => setAsk({ kind: 'update', preset: selected })] as const] : []),
                       ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
                       ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
                       [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
@@ -336,12 +341,6 @@ export function ArStrategyPage() {
                   />
                 </div>
               </div>
-              {outdated && (
-                <p className="mt-1 text-[13px] text-[#f5a623]">
-                  Live with the version from {appliedOn(liveHere!.appliedAt)}.{' '}
-                  <button type="button" disabled={busy} onClick={() => toggleLive(selected, true, true)} className={link}>Use the saved version</button>
-                </p>
-              )}
 
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
                 <label htmlFor="ar-compare">Compare with</label>
@@ -370,7 +369,7 @@ export function ArStrategyPage() {
                   </>
                 )}
                 {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
-                <span className="min-h-5 min-w-40 tabular-nums">
+                <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
                   {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
                     : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
                 </span>
@@ -442,6 +441,18 @@ export function ArStrategyPage() {
             if (ask.unsaved) await saveNow(ask.preset, ask.settings);
             await store$.setLive(ask.preset, true);
           }, `“${ask.preset.name}” is live.`)}
+        />
+      )}
+      {ask?.kind === 'update' && (
+        <UpdateLive
+          preset={ask.preset}
+          running={liveOf(ask.preset)}
+          changed={changes(DEFAULTS, full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
+          unsaved={!!view.drafts[idOf(ask.preset)] && !sameCfg(full(view.drafts[idOf(ask.preset)]!), full(ask.preset.settings))}
+          live={live}
+          busy={busy}
+          onClose={() => setAsk(null)}
+          onGo={() => void act(() => store$.setLive(ask.preset, true), `The saved version of “${ask.preset.name}” is now live.`)}
         />
       )}
       {ask?.kind === 'delete' && (

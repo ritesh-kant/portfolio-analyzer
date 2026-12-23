@@ -8,8 +8,9 @@ import { sameCfg } from '../../../../../lib/tv/ar-shared';
 
 /**
  * Which saved presets paper trade live. Any number can, each in its own book:
- *   GET                              → { lives: [{ name, market, appliedAt, outdated }], enabled, trader }
- *                                      (outdated = the preset was saved with other settings since)
+ *   GET                              → { lives: [{ name, market, appliedAt, outdated, cfg? }], enabled, trader }
+ *                                      (outdated = the preset was saved with other settings since; cfg = those it
+ *                                      trades with, sent only then)
  *   POST { name, market, on: true }  → the preset, as saved now, goes live (again = its newer version)
  *   POST { name, market, on: false } → it takes no new trades; its open trade is managed to the exit
  * The trader reads this within 10 s; setups confirmed before then are not booked. `trader` says what the version
@@ -28,7 +29,8 @@ async function state(store: ArStore) {
   ]);
   const lives = livePresets(control).map((l) => {
     const saved = presets.find((p) => p._id === liveId(l));
-    return { name: l.name, market: l.market ?? 'futures', appliedAt: l.appliedAt, outdated: !!saved && !sameCfg(resolveCfg(saved.settings, true), resolveCfg(l.cfg, true)) };
+    const outdated = !!saved && !sameCfg(resolveCfg(saved.settings, true), resolveCfg(l.cfg, true));
+    return { name: l.name, market: l.market ?? 'futures', appliedAt: l.appliedAt, outdated, ...(outdated ? { cfg: l.cfg } : {}) };
   });
   // what the version that last ran can do, whether or not it is running now
   const newest = beats.reduce<(typeof beats)[number] | null>((a, b) => (!a || b.at > a.at ? b : a), null);

@@ -13,8 +13,8 @@ export interface Preset {
 
 /** What is live, as `/api/chart/ar-auto/live` answers. */
 export interface LiveState {
-  /** `outdated`: saved with other settings since it went live. */
-  lives: { name: string; market: PresetMarket; appliedAt: number; outdated: boolean }[];
+  /** `outdated`: saved with other settings since it went live; `cfg` = the settings it trades with, sent only then. */
+  lives: { name: string; market: PresetMarket; appliedAt: number; outdated: boolean; cfg?: Partial<ArStrategyCfg> }[];
   /** The "take new trades" switch. */
   enabled: boolean;
   /** 'one' = the trader's deployed version follows only the first live futures preset. */
