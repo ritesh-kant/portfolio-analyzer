@@ -1,0 +1,53 @@
+[
+ {
+  "id": "R-001",
+  "title": "No new trades after 14:00: a late trade pays full charges but has no time to work",
+  "set": [
+   "windowEnd=840"
+  ],
+  "near": [
+   "windowEnd=810",
+   "windowEnd=870"
+  ],
+  "copy": null,
+  "commit": "4ef761e9bc3a165d3536cb488e6f15076f3870a1",
+  "preset": "imb_fixedR_against4h",
+  "text": "efaa1d9015754435cc2cd745decbafd6f28eba45",
+  "day": "2026-12-23",
+  "state": "rejected",
+  "engine": "01e3ac2579de1661acead80681c3fe6e72f45e89",
+  "screen": {
+   "days": 18,
+   "changed": 4,
+   "total": -5363,
+   "withoutBestDay": -5459,
+   "halves": [
+    -3721,
+    -1641
+   ],
+   "symbols": 4,
+   "wide": {
+    "changed": 6,
+    "total": -2463
+   },
+   "near": [
+    {
+     "set": "windowEnd=810",
+     "changed": 5,
+     "total": -1595
+    },
+    {
+     "set": "windowEnd=870",
+     "changed": 3,
+     "total": -5459
+    }
+   ],
+   "rejectedFor": [
+    "it lost money (−₹5,363)",
+    "it lost in one half of the days",
+    "it lost with a slightly different number (windowEnd=810, windowEnd=870)",
+    "it lost on the standard settings, so it is not a general effect"
+   ]
+  }
+ }
+]

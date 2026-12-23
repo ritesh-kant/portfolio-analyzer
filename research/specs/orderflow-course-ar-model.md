@@ -1716,6 +1716,40 @@ The limit adds trades (the reward ÷ risk gate now passes) but 14 of the orders 
 and the fills it got were the pull-backs that kept falling: 3 of 5 stopped out. Not adopted; v1 stays the stronger
 reading on these days, and 2–7 trades is not enough to decide anything else.
 
+### The confirmation on 1-minute candles, `flowRule: 'minute'` (built 2026-12-23, chart-only, not adopted)
+
+Why: in his entry video (`CG5Lf8MGjt0`, both examples on a 1-minute footprint) the failure and the turn happen within
+minutes; every rule of ours needs a later 5-minute candle. `lib/tv/ar-minute.ts` asks the two questions of `range2` on the
+1-minute candles since the first one that reached the level:
+- **Push gets no result:** net buying (a short) over the minutes ending at the highest high, over which price closed at
+  most `range2Move` × the 1-minute ATR 14 higher.
+- **The other side gets one:** a LATER minute closes red and below that minute's low, with net selling since the high of at
+  least `range2Share` × the push. He never takes absorption alone (6:03–6:20).
+- The turn must come inside the 5-minute candle being decided and still stand at its close.
+
+His: the order (level, failure, turn), the 1-minute candles. **Ours:** both numbers (0.5 and 0.25, he gives none), "closes past
+that minute" as the meaning of "rewarded", and **entering at the 5-minute close** (he enters on the minute). Deciding inside
+the candle would need the level, trend and stop as they stood at that minute; read from the finished candle they would be
+look-ahead. Recorded ticks only, never estimates. The trader maps it to his decision tree unless a preset is made live on purpose.
+
+Replay, 191 recorded sessions (30 Nov–23 Dec), net of estimated charges. "His location" = `imb_fixedR_against4h` with Fib zones on,
+levels only inside them, outside value, no volume floor and no required stack (range stays week + intraday).
+
+| Settings | Rule | Trades | Net winners | Net ₹ | Median ₹ |
+|---|---|---|---|---|---|
+| `imb_fixedR_against4h` | range (live) | 17 | 14 | +25,720 | +1,312 |
+| | **minute** | 13 | 7 | +3,990 | +374 |
+| His location | range2 | 6 | 2 | −4,409 | −2,016 |
+| | **minute** | 31 | 9 | −37,049 | −1,654 |
+| His location, 4h sideways warns | range2 | 11 | 5 | −3,482 | −1,349 |
+| | **minute** | 41 | 10 | −53,013 | −1,725 |
+| Strategy defaults | tree | 13 | 5 | −9,542 | −1,131 |
+| | **minute** | 6 | 1 | −6,001 | −958 |
+
+It confirms far more setups and most of them stop out: on 1-minute candles a small pause passes for a failure. The SBIN
+short of 22 Dec is still taken. The live preset was chosen on many of these days, so its own row is flattered. **Not adopted.**
+Presets with any other rule are unchanged: 3 presets × 191 sessions gave the same trades, skips and checklists as before.
+
 ## Sixth source: "Order Flow + DeepCharts = My $10K Months" (`KYzWjSurVqE`, read 2026-12-20) and `levelFailure` (chart-only, not adopted)
 
 His method here is three questions: **Where** (a level marked before the open: weekly VAH ≈ 27,500 NQ, also a round number),
