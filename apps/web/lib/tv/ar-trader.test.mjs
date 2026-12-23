@@ -87,9 +87,10 @@ test('ar-trader book: order → fill → stop moves → exit, P&L = points × lo
 
   // filled on candle 3; candle 4 (complete) moved the stop to breakeven; candle 5 (forming) proposes a trail
   const moves = [{ index: 4, price: 100, why: 'breakeven' }, { index: 5, price: 101, why: 'trail' }];
-  r = book.apply(fakeRun({ n: 6, formingLast: true, trades: [trade({ stopMoves: moves, stopNow: 101 })] }), ctx());
+  r = book.apply(fakeRun({ n: 6, formingLast: true, trades: [trade({ stopMoves: moves, stopNow: 101, source: 'session', location: 'session level PDL 98.00 (previous session)' })] }), ctx());
   assert.equal(t.status, 'open');
   assert.equal(t.entryTime, OPEN + 900);
+  assert.deepEqual([t.source, t.location], ['session', 'session level PDL 98.00 (previous session)'], 'the location the strategy traded');
   assert.deepEqual(t.stopMoves.map((m) => m.price), [100], 'the forming candle has not decided its move yet');
   assert.equal(t.stopNow, 100);
   assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['fill', 'stop']);

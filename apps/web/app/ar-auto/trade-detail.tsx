@@ -5,7 +5,9 @@ import type { BookedTrade } from '../../ar-trader/core';
 import { ArTradeChart } from '../../components/ar-trade-chart';
 import { button, tone } from '../../components/ar/ui';
 import { focusOf } from '../../components/tv/ar-auto-account';
+import { SOURCE_NAMES } from '../../components/tv/location-funnel';
 import { type ArTradeChartResponse, istClock } from '../../lib/tv/ar-auto';
+import { tradeLocation } from '../../lib/tv/ar-location';
 import { type TradeMoney, tradeMoney } from '../../lib/tv/ar-money';
 import { STEPS } from '../../lib/tv/ar-strategy';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
@@ -45,6 +47,7 @@ export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onO
 
   const shown = chart?.key === key ? chart : null;
   const money = tradeMoney(t);
+  const at = tradeLocation(t);
   const facts: [string, string][] = [
     [t.entry == null ? 'Order price' : 'Entry', px(t.entry ?? t.limit)],
     ['Exit', px(t.exit)],
@@ -59,6 +62,7 @@ export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onO
             {t.market} {marketTypeOf(t) === 'futures' ? 'future ' : ''}{t.dir} <span className="ml-1 font-semibold text-[#9598a1]">{outcomeOf(t).toLowerCase()}</span>
           </h2>
           <p className="text-[12px] text-[#9598a1]">{whenOf(t)} · {presetName(t)}</p>
+          {at && <p className="mt-0.5 text-[13px] text-[#d1d4dc]">{SOURCE_NAMES[at.source]}{at.where && <span className="text-[#9598a1]">: {at.where}</span>}</p>}
         </div>
         <button type="button" onClick={() => onOpen(focusOf(t))} className={`${button} shrink-0`}>Open on chart</button>
       </div>

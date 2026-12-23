@@ -1,5 +1,6 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { Binary, type Collection, type Db, MongoClient } from 'mongodb';
+import { tradeLocation } from '../lib/tv/ar-location.ts';
 import type { ArStrategyCfg, Check, StepKey } from '../lib/tv/ar-strategy.ts';
 import { type LiveSettings, type PresetMarket, presetId, withLive } from '../lib/tv/ar-presets.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
@@ -201,17 +202,21 @@ export class ArStore {
   }
 
   /**
-   * The review list without the bulky per-trade detail (checklist, events, flow, warnings, gamma, settings): over a slow
+   * The review list without the bulky per-trade detail (checklist, events, flow, warnings, gamma, settings; of the checklist
+   * only the location is read, to name it): over a slow
    * link those are ~80% of the bytes, and the detail view loads the full trade from /trade-chart. `settings` is kept
    * on the newest trade only, which the page shows as "what the replays were run with".
    */
   async slimTrades(account: string, limit = 5000): Promise<BookedTrade[]> {
     const rows = await this.trades
-      .find({ account }, { projection: { checklist: 0, events: 0, flow: 0, warnings: 0, gamma: 0, settings: 0 } })
+      .find({ account }, { projection: { 'checklist.environment': 0, 'checklist.path': 0, 'checklist.confirmation': 0, 'checklist.location.text': 0, events: 0, flow: 0, warnings: 0, gamma: 0, settings: 0 } })
       .sort({ confirmTime: -1 })
       .limit(limit)
       .toArray();
-    const trades = rows.map(({ _id, ...t }) => ({ ...t, warnings: [], events: [], checklist: null, settings: {} }) as unknown as BookedTrade).reverse();
+    const trades = rows.map(({ _id, ...t }) => {
+      const at = tradeLocation(t);
+      return { ...t, ...(at ? { source: at.source, location: at.where } : {}), warnings: [], events: [], checklist: null, settings: {} } as unknown as BookedTrade;
+    }).reverse();
     const newest = trades.reduce<BookedTrade | undefined>((a, t) => (!a || t.day >= a.day ? t : a), undefined);
     if (newest) {
       const full = await this.trades.findOne({ _id: `${account}:${newest.key}` }, { projection: { settings: 1 } });

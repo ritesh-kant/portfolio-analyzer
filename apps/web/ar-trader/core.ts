@@ -323,6 +323,10 @@ export interface BookedTrade {
   flow: ArTrade['flow'];
   /** The four steps at the confirmation candle's close. */
   checklist: Record<StepKey, Check> | null;
+  /** Which technique found the location it was taken at, and that location in words (`tradeLocation`); absent on trades
+   * booked before 2026-12-23 and on an order that has not filled. */
+  source?: ArTrade['source'];
+  location?: string;
   /** The full strategy settings it was taken with. */
   settings: ArStrategyCfg;
   /**
@@ -520,6 +524,8 @@ export class Book {
       t.flow = tr.flow;
       t.gamma = tr.gamma;
       t.warnings = tr.warnings;
+      if (tr.source) t.source = tr.source;
+      if (tr.location) t.location = tr.location;
       t.entryTime = timeAt(bars, tr.entryIndex);
       t.entry = tr.entry;
       t.stop = tr.stop;

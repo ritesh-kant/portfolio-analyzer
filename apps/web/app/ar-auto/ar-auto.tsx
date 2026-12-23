@@ -7,7 +7,10 @@ import { ArLivePanel } from '../../components/ar-live-panel';
 import { GoLive, offNote } from '../../components/ar/go-live';
 import { Switch, field, link, tone } from '../../components/ar/ui';
 import { type Preset, idOf, useArPresets } from '../../components/ar/use-ar-presets';
+import { SOURCE_NAMES } from '../../components/tv/location-funnel';
+import { LocationTag } from '../../components/tv/location-tag';
 import type { ArTradesResponse } from '../../lib/tv/ar-auto';
+import { tradeLocation } from '../../lib/tv/ar-location';
 import { sumMoney, tradeMoney } from '../../lib/tv/ar-money';
 import type { PresetMarket } from '../../lib/tv/ar-presets';
 import {
@@ -449,6 +452,7 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
             <th scope="col" className={th}>Symbol</th>
             <th scope="col" className={`${th} ${wide}`}>Preset</th>
             <th scope="col" className={`${th} ${wide}`}>Side</th>
+            <th scope="col" className={`${th} ${wide}`}>Location</th>
             <th scope="col" className={th}>Exit</th>
             <th scope="col" className={`${th} text-right`}>Net</th>
           </tr>
@@ -457,6 +461,7 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
           {trades.map((t) => {
             const m = tradeMoney(t);
             const on = t.key === selected;
+            const at = tradeLocation(t);
             return (
               <tr key={t.key} onClick={() => onOpen(t.key)} className={`cursor-pointer border-b border-[#1f2430] ${on ? 'bg-[#1e2a4a]' : 'hover:bg-[#1e222d]'}`}>
                 <td className={`${td} text-[#9598a1]`}>{whenOf(t)}</td>
@@ -465,6 +470,7 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
                 </th>
                 <td className={`${td} ${wide} max-w-[180px] truncate text-[#9598a1]`} title={presetName(t)}>{t.preset === undefined ? '–' : presetName(t)}</td>
                 <td className={`${td} ${wide}`}>{t.dir === 'long' ? 'Long' : 'Short'}</td>
+                <td className={`${td} ${wide}`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}</td>
                 <td className={td}>{outcomeOf(t)}</td>
                 <td className={`${td} text-right ${m ? tone(m.net) : 'text-[#9598a1]'}`}>{m ? cash(m.net, t.currency) : '–'}</td>
               </tr>
@@ -478,7 +484,7 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
 
 /** The listed trades as a CSV download, one row per trade, with the page's own numbers. */
 function exportCsv(trades: BookedTrade[], account: string) {
-  const head = ['date', 'time_ist', 'symbol', 'preset', 'side', 'status', 'exit_reason', 'entry', 'exit', 'stop', 'target', 'qty', 'points', 'r', 'gross', 'costs', 'net'];
+  const head = ['date', 'time_ist', 'symbol', 'preset', 'side', 'location', 'level', 'status', 'exit_reason', 'entry', 'exit', 'stop', 'target', 'qty', 'points', 'r', 'gross', 'costs', 'net'];
   const cell = (v: unknown) => {
     const s = v == null ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -486,7 +492,8 @@ function exportCsv(trades: BookedTrade[], account: string) {
   const n2 = (v: number | null | undefined) => (v == null ? '' : v.toFixed(2));
   const lines = trades.map((t) => {
     const m = tradeMoney(t);
-    return [t.day, toIstInput(timeOf(t) * 1000).slice(11), t.market, t.preset ?? '', t.dir, t.status, t.outcome, n2(t.entry), n2(t.exit), n2(t.stop), n2(t.target), t.qty, n2(t.points), n2(t.r), n2(m?.gross), n2(m?.charges.total), n2(m?.net)].map(cell).join(',');
+    const at = tradeLocation(t);
+    return [t.day, toIstInput(timeOf(t) * 1000).slice(11), t.market, t.preset ?? '', t.dir, at ? SOURCE_NAMES[at.source] : '', at?.where, t.status, t.outcome, n2(t.entry), n2(t.exit), n2(t.stop), n2(t.target), t.qty, n2(t.points), n2(t.r), n2(m?.gross), n2(m?.charges.total), n2(m?.net)].map(cell).join(',');
   });
   const url = URL.createObjectURL(new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' }));
   const a = document.createElement('a');
