@@ -26,9 +26,13 @@ button:focus-visible { outline: 2px solid var(--up); outline-offset: 4px; border
 h1, p { margin: 0; }
 [hidden] { display: none !important; }
 .top { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
-.tabs { display: flex; gap: 20px; }
+.tabs { display: flex; gap: 16px; }
 .tabs button { min-height: 44px; font-size: 22px; font-weight: 700; color: var(--dim); }
 .tabs button[aria-pressed=true] { color: var(--text); }
+.side { display: flex; align-items: center; gap: 2px; }
+.again { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: -11px; color: var(--muted); }
+.again.turning svg { animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
 .auto { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); text-align: right; }
 .auto::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--dim); }
 .auto.on::before { background: var(--up); }
@@ -146,7 +150,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
 <main id="app" hidden>
   <div class="top" id="top">
     <div class="tabs"><button type="button" id="t-day" aria-pressed="true">Today</button><button type="button" id="t-month" aria-pressed="false">Month</button></div>
-    <div class="auto" id="auto" role="status"></div>
+    <div class="side"><div class="auto" id="auto" role="status"></div><span id="again"></span></div>
   </div>
   <div id="view"></div>
   <p class="hint" id="install" hidden>To use this as an app, tap Share, then Add to Home Screen.</p>
@@ -367,7 +371,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   const drawCharts = () => {
     const c = got[chartKey()];
     const name = button('button.pick', market, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
-    const out = [el('div.head', el('h1', name), c && el('div', el('div.name', px(c.last)), el('div.small.' + (c.change == null ? '' : tone(c.change * 100)), c.change == null ? '' : (c.change >= 0 ? '+' : '−') + Math.abs(c.change).toFixed(2) + '%')))];
+    const out = [el('div.head', el('h1', name), el('div.side', c && el('div', el('div.name', px(c.last)), el('div.small.' + (c.change == null ? '' : tone(c.change * 100)), c.change == null ? '' : (c.change >= 0 ? '+' : '−') + Math.abs(c.change).toFixed(2) + '%')), again()))];
     if (c) {
       const n = c.bars.length;
       if (!win) win = { count: Math.min(60, n), back: 0 };
@@ -404,7 +408,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   };
 
   // ---- strategy, two halves like Today and December: Now (what auto is doing) and Presets (what it can trade)
-  const halves = () => el('div.tabs', ...[['strategy', 'Now'], ['presets', 'Presets']].map(([v, name]) => { const b = button('button', name, () => show(v)); b.disabled = false; b.setAttribute('aria-pressed', view === v); return b; }));
+  const halves = () => el('div.top', el('div.tabs', ...[['strategy', 'Now'], ['presets', 'Presets']].map(([v, name]) => { const b = button('button', name, () => show(v)); b.disabled = false; b.setAttribute('aria-pressed', view === v); return b; })), again());
   const chevron = () => { const i = document.createElement('span'); i.style.display = 'flex'; i.innerHTML = '<svg class="go" aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#7f928a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L6.8 7l-5.6 5.8"/></svg>'; return i; };
   // a switch that asks before it changes anything
   const toggle = (on, label, ask) => {
@@ -677,6 +681,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     }
     $('login').hidden = true;
     $('app').hidden = false;
+    $('again').replaceChildren(again());
     $('t-day').textContent = dayName(data.day);
     $('t-month').textContent = date(data.day, { month: 'long' });
     $('t-day').setAttribute('aria-pressed', view === 'day');
@@ -744,6 +749,27 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       clearTimeout(cut);
       if (asking === mine) { asking = null; later(next); }
     }
+  }
+  // the round arrow at the top of every tab: this screen's numbers again now, and a newer version of the app if there is one
+  let turning = false;
+  const again = () => {
+    const b = button('button.again' + (turning ? '.turning' : ''), '', refresh);
+    b.setAttribute('aria-label', turning ? 'Refreshing' : 'Refresh');
+    b.innerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.7M20 4v4.7h-4.7"/></svg>';
+    return b;
+  };
+  async function refresh() {
+    if (turning) return;
+    turning = true;
+    // not the answer already on its way, and the list of presets before any replay is worked on
+    if (asking) { asking.ctl.abort(); asking = null; }
+    if (got.presets) got.presets.pending = 0;
+    draw();
+    await Promise.all([load(), new Promise((done) => setTimeout(done, 600))]);
+    turning = false;
+    if (!held) draw();
+    checked = 0;
+    checkPage();
   }
   const saved = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) { draw(); load(); swap(); checkPage(); } });

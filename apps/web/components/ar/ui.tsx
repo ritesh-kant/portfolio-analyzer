@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 export const money = (value: number) => (Math.round(value) < 0 ? `−${rupees.format(-value)}` : rupees.format(Math.abs(Math.round(value))));
@@ -30,6 +30,31 @@ export function Switch({ on, label, title, disabled, onChange }: { on: boolean; 
       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${on ? 'bg-[#26a69a]' : 'bg-[#434651]'} ${focusRing}`}
     >
       <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${on ? 'translate-x-4' : ''}`} />
+    </button>
+  );
+}
+
+/** The round arrow that reads everything on the page again; it turns while `onRefresh` works. */
+export function RefreshButton({ onRefresh }: { onRefresh: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    setBusy(true);
+    // a quick answer still shows that something happened
+    await Promise.allSettled([onRefresh(), new Promise((done) => setTimeout(done, 600))]);
+    setBusy(false);
+  };
+  return (
+    <button
+      type="button"
+      aria-label={busy ? 'Refreshing' : 'Refresh'}
+      title="Refresh"
+      aria-disabled={busy}
+      onClick={() => !busy && void refresh()}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#9598a1] hover:bg-[#1e222d] hover:text-white ${focusRing}`}
+    >
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={busy ? 'animate-spin' : ''}>
+        <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.7M20 4v4.7h-4.7" />
+      </svg>
     </button>
   );
 }

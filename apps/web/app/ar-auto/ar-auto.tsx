@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BookedTrade } from '../../ar-trader/core';
 import { ArLivePanel } from '../../components/ar-live-panel';
 import { GoLive, offNote } from '../../components/ar/go-live';
-import { Switch, field, link, tone } from '../../components/ar/ui';
+import { RefreshButton, Switch, field, link, tone } from '../../components/ar/ui';
 import { type Preset, idOf, useArPresets } from '../../components/ar/use-ar-presets';
 import { SOURCE_NAMES } from '../../components/tv/location-funnel';
 import { LocationTag, TurnTags } from '../../components/tv/location-tag';
@@ -237,13 +237,16 @@ export function ArAuto() {
             <input type="datetime-local" aria-label="To (empty is now)" title="Leave empty for now" value={period.to != null ? toIstInput(period.to) : ''} min={period.from != null ? toIstInput(period.from) : undefined} onChange={(e) => setPeriod({ ...period, to: fromIstInput(e.target.value) })} className={field} />
           </span>
         )}
-        {isLive && live && status && (
-          <div className="ml-auto flex items-center gap-3">
-            <span role="status" className={status[1]} title={live.enabled && !live.running ? 'The trader starts by itself on market days' : undefined}>{status[0]}</span>
-            <span aria-hidden="true">Take new trades</span>
-            <Switch on={live.enabled} label="Take new trades" disabled={busy} onChange={(on) => void takeTrades(on)} />
-          </div>
-        )}
+        <div className="ml-auto flex items-center gap-3">
+          {isLive && live && status && (
+            <>
+              <span role="status" className={status[1]} title={live.enabled && !live.running ? 'The trader starts by itself on market days' : undefined}>{status[0]}</span>
+              <span aria-hidden="true">Take new trades</span>
+              <Switch on={live.enabled} label="Take new trades" disabled={busy} onChange={(on) => void takeTrades(on)} />
+            </>
+          )}
+          <RefreshButton onRefresh={() => Promise.all([refresh(), reload()])} />
+        </div>
       </header>
 
       {message && (

@@ -45,11 +45,12 @@ export function useArPresets() {
   // a read that started before a change was made would put the old list back
   const changes = useRef(0);
 
-  const reload = useCallback(async () => {
+  /** Reads both again; answers what went wrong, or ''. */
+  const reload = useCallback(async (): Promise<string> => {
     const before = changes.current;
     try {
       const [p, l] = await Promise.all([api<{ presets: Preset[] }>(PRESETS), api<LiveState>(LIVE)]);
-      if (changes.current !== before) return;
+      if (changes.current !== before) return '';
       // the server lists them by last save: one already shown keeps its place
       setPresets((shown) => {
         const place = new Map((shown ?? []).map((x, i) => [idOf(x), i] as const));
@@ -57,8 +58,11 @@ export function useArPresets() {
       });
       setLiveState(l);
       setError('');
+      return '';
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const text = e instanceof Error ? e.message : String(e);
+      setError(text);
+      return text;
     }
   }, []);
   useEffect(() => void reload(), [reload]);

@@ -153,6 +153,12 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
   return {
     replay: useMemo<Replay>(() => ({ ...replay, stale }), [replay, stale]),
     tallyOf: (cfg: Settings): Tally | undefined => tallies[tallyKey(cfg)],
+    /** Look for new recordings, keeping what is shown: only what changed is replayed (and a session still running). */
+    refresh: async () => {
+      if (replay.error || !listed) return setAgain((x) => ({ n: x.n + 1, fresh: false }));
+      await readInventory();
+      if (days.live) setAgain((x) => ({ n: x.n + 1, fresh: false }));
+    },
     /** Replay again; `fresh` = without the server's saved results. */
     runAgain: (fresh = false) => {
       setInventory((all) => ({ ...all, [market]: undefined })); // a recording may have been added

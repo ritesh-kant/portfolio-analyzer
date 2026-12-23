@@ -16,7 +16,7 @@ import { changes } from '../tv/strategy-tester-panel';
 import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { type LiveSide, Together } from './together';
-import { Dialog, Switch, button, field, goLive, link, money, plural, primary, tone } from './ui';
+import { Dialog, RefreshButton, Switch, button, field, goLive, link, money, plural, primary, tone } from './ui';
 import { type Preset, idOf, useArPresets } from './use-ar-presets';
 import { type Tally, useReplay } from './use-replay';
 import { useReturn } from './use-return';
@@ -144,7 +144,7 @@ export function ArStrategyPage() {
     return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
   });
   const together = liveSides.length > 1 && !!view?.together?.[market];
-  const { replay, tallyOf, runAgain } = useReplay(
+  const { replay, tallyOf, runAgain, refresh } = useReplay(
     market,
     range,
     together ? liveSides[1]!.cfg : (compared?.cfg ?? null),
@@ -181,6 +181,11 @@ export function ArStrategyPage() {
     } finally {
       setBusy(false);
     }
+  };
+  const refreshAll = async () => {
+    readAt.current = Date.now();
+    const [failed] = await Promise.all([store$.reload(), refresh().catch(() => setMessage({ text: 'The recorded sessions could not be read again.', bad: true }))]);
+    if (failed) setMessage({ text: `The presets could not be refreshed: ${failed}`, bad: true });
   };
   const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
   const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
@@ -271,11 +276,14 @@ export function ArStrategyPage() {
             </button>
           ))}
         </nav>
-        {live && (
-          <Link href="/ar-auto" className="rounded text-[13px] text-[#42bda8] hover:underline">
-            {liveCount ? `${liveCount} live · see ${liveCount === 1 ? 'its' : 'their'} trades` : 'Nothing live · see past trades'}
-          </Link>
-        )}
+        <div className="flex items-center gap-2">
+          {live && (
+            <Link href="/ar-auto" className="rounded text-[13px] text-[#42bda8] hover:underline">
+              {liveCount ? `${liveCount} live · see ${liveCount === 1 ? 'its' : 'their'} trades` : 'Nothing live · see past trades'}
+            </Link>
+          )}
+          <RefreshButton onRefresh={refreshAll} />
+        </div>
       </div>
 
       <div className="flex flex-1 flex-col lg:flex-row">

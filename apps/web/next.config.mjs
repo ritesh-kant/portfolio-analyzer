@@ -3,9 +3,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 /**
- * A version of the strategy's own code, for the replays the phone app keeps (lib/phone/replays.server.ts): they stay
- * right through a deploy that changes only pages. The same files as codeVersion() in lib/tv/recorded-futures.server.ts,
- * read at build time because a deployed function has no sources to read.
+ * A version of the strategy's own code, for the stored replays: they stay right through a deploy that changes only pages,
+ * and the deployed site finds those of a local server. It must hash exactly what readVersion() in
+ * lib/tv/recorded-futures.server.ts does, at build time because a deployed function has no sources to read.
  */
 function strategyVersion() {
   const hash = createHash('sha1');
@@ -52,7 +52,7 @@ const nextConfig = {
   // disk directly, so excluding them from the bundle changes nothing there.
   // Also the build cache: recorded-futures.server.ts's codeVersion() reads path.join(process.cwd(), dir), so tracing
   // takes in all of apps/web, including .next/cache (234 MB of webpack cache when a build cache is restored, as on
-  // Vercel: 266 MB after the first fix). On Vercel codeVersion() uses the commit SHA and reads no files.
+  // Vercel: 266 MB after the first fix). On Vercel codeVersion() uses STRATEGY_VERSION (above) and reads no files.
   outputFileTracingExcludes: {
     '*': ['../signal-engine/**', '.next/cache/**'],
   },

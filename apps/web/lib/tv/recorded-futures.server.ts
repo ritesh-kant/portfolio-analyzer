@@ -13,6 +13,7 @@ import { parseTicks } from './bigtrades';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { mergeSnapshots, parseSnapshots, snapshotFileName } from './gamma-history';
+import { type MacFiles, cacheKey, readsMacFiles } from './recorded-cache';
 import type { RecordedComparison, RecordedInventory, RecordedSession } from './recorded-futures';
 import { poolSize, replayPool, type ReplayPool, type ReplayReply } from './recorded-pool.server';
 import { type Prepared, prepareRecorded, type Replayed, replayRecorded } from './recorded-replay';
@@ -414,11 +415,11 @@ const tradeId = (session: RecordedSession, cfg: ArStrategyCfg) => `${sessionId(s
 /**
  * Results that survive a refresh, a dev reload, a new server instance and a deploy of other code: a settled session's
  * replay for one exact set of settings is stored in Mongo (`ar_compare_cache`, expiring after 30 days) under a key that
- * includes a version of the code that produced it. On Vercel that is the commit; elsewhere a hash of the strategy and
- * trader sources, so an edit to either starts from an empty cache and a stale result is never served. A session that is
+ * includes a version of the code that produced it: a hash of the strategy and trader sources, so an edit to either
+ * starts from an empty cache and a stale result is never served. The deployed site has the same hash for the same code
+ * (from its build), so what a local server replayed is there at once, and the other way round. A session that is
  * still running (or closed under ten minutes ago) is never stored. Where no version can be worked out, nothing is stored.
  */
-const CACHE_SCHEMA = 1;
 const CACHE_DAYS = 30;
 let versionMemo: { at: number; version: Promise<string | null> } | null = null;
 
@@ -430,7 +431,8 @@ export function codeVersion(): Promise<string | null> {
 }
 
 async function readVersion(): Promise<string | null> {
-  if (process.env.VERCEL_GIT_COMMIT_SHA) return `vercel:${process.env.VERCEL_GIT_COMMIT_SHA}`;
+  // a deployed function has no sources to read: worked out by next.config.mjs, which must hash the same files
+  if (process.env.VERCEL) return process.env.STRATEGY_VERSION ?? null;
   try {
     const hash = createHash('sha1');
     for (const dir of ['lib/tv', 'ar-trader']) {
@@ -446,26 +448,41 @@ async function readVersion(): Promise<string | null> {
   }
 }
 
-const persistKey = (version: string, id: string) => createHash('sha1').update(`${CACHE_SCHEMA}|${version}|${id}`).digest('hex');
+/** This Mac's own recordings, listed again after a while; null on the deployed site, which has none. */
+let macFilesMemo: { at: number; files: Promise<MacFiles | null> } | null = null;
+function macFiles(): Promise<MacFiles | null> {
+  if (macFilesMemo && Date.now() - macFilesMemo.at < 10_000) return macFilesMemo.files;
+  const list = (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
+  const files = process.env.VERCEL ? Promise.resolve(null) : (async () => {
+    const days = (await list(TICKS_DIR)).filter((day) => DAY_DIR.test(day));
+    const ticks = await Promise.all(days.map(async (day) => (await list(path.join(TICKS_DIR, day))).map((file) => `${day}/${file}`)));
+    return { ticks: new Set(ticks.flat()), gamma: await list(GAMMA_SNAPSHOTS) };
+  })();
+  macFilesMemo = { at: Date.now(), files };
+  return files;
+}
+/** A skip found here is never shared: it may only mean that this Mac could not read the session. */
+const persistKey = (version: string, session: RecordedSession, id: string, mac: MacFiles | null) =>
+  cacheKey(version, id, !!mac && (id === skipId(session) || readsMacFiles(session, mac)));
 const skipId = (session: RecordedSession) => `${sessionId(session)}|skip`;
 /** Skips that do not change later (a session without ticks); "candle history unavailable" may be a failed fetch. */
 const lasting = (reason: string) => reason === 'No recorded ticks' || reason === 'No full 5-minute candles covered by ticks';
 const skipCache = new Map<string, string>();
 /** `version`: the code that worked it out, when a replay thread did; otherwise the version at the time of saving. */
-const pendingWrites = new Map<string, { at: Date; version?: string; result?: Replayed; skipped?: string }>();
+const pendingWrites = new Map<string, { at: Date; session: RecordedSession; version?: string; result?: Replayed; skipped?: string }>();
 let indexed = false;
 
 /** One query for everything a run will need: fills the in-memory caches, so the replays below find their results. */
 async function prefetchResults(sessions: RecordedSession[], settings: Partial<ArStrategyCfg>[]) {
-  const version = await codeVersion();
+  const [version, mac] = await Promise.all([codeVersion(), macFiles()]);
   if (!version) return;
   const byKey = new Map<string, string>();
   for (const session of sessions) {
     if (inProgress(session) || skipCache.has(skipId(session))) continue;
-    byKey.set(persistKey(version, skipId(session)), skipId(session));
+    byKey.set(persistKey(version, session, skipId(session), mac), skipId(session));
     for (const cfg of settings.map((item) => resolveSettings(item, session))) {
       const id = tradeId(session, cfg);
-      if (!tradeCache.has(id)) byKey.set(persistKey(version, id), id);
+      if (!tradeCache.has(id)) byKey.set(persistKey(version, session, id, mac), id);
     }
   }
   if (!byKey.size) return;
@@ -488,7 +505,7 @@ async function prefetchResults(sessions: RecordedSession[], settings: Partial<Ar
 
 async function flushResults() {
   if (!pendingWrites.size) return;
-  const version = await codeVersion();
+  const [version, mac] = await Promise.all([codeVersion(), macFiles()]);
   const rows = [...pendingWrites.entries()];
   pendingWrites.clear();
   if (!version) return;
@@ -501,7 +518,7 @@ async function flushResults() {
     await store.compareCache.bulkWrite(
       rows.map(([id, doc]) => ({
         replaceOne: {
-          filter: { _id: persistKey(doc.version ?? version, id) },
+          filter: { _id: persistKey(doc.version ?? version, doc.session, id, mac) },
           replacement: doc.skipped ? { at: doc.at, skipped: doc.skipped } : { at: doc.at, result: doc.result },
           upsert: true,
         },
@@ -513,7 +530,7 @@ async function flushResults() {
   }
 }
 
-const remember = (id: string, doc: { version?: string; result?: Replayed; skipped?: string }) => {
+const remember = (id: string, doc: { session: RecordedSession; version?: string; result?: Replayed; skipped?: string }) => {
   pendingWrites.set(id, { at: new Date(), ...doc });
   if (pendingWrites.size >= 200) void flushResults();
 };
@@ -559,13 +576,13 @@ export async function compareRecordedSession(
   const skip = (skipped: string, version?: string): RecordedComparison => {
     if (settled && lasting(skipped)) {
       skipCache.set(skipId(session), skipped);
-      remember(skipId(session), { version, skipped });
+      remember(skipId(session), { session, version, skipped });
     }
     return { session, skipped };
   };
   const keep = (id: string, result: Replayed, version?: string) => {
     tradeCache.set(id, result);
-    remember(id, { version, result });
+    remember(id, { session, version, result });
     if (tradeCache.size > TRADE_LIMIT) tradeCache.delete(tradeCache.keys().next().value!);
   };
   const known = (id: string) => (settled && !fresh ? recent(tradeCache, id) : undefined);

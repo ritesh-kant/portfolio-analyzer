@@ -10,15 +10,15 @@ import type { Run } from './presets';
 /**
  * The replay behind each preset on the phone: the same sessions and the same code as the website's AR Strategy page,
  * run here so the phone downloads totals only. Each result is kept in Mongo beside the replay cache (same expiry), so
- * the phone has the last one at once, and only sessions not in it yet are replayed. The deployed site manages about
+ * the phone has the last one at once, and only sessions not in it yet are replayed (or read from the replay cache). The deployed site manages about
  * two sessions a second, so everything over again (191 sessions, 9 presets) takes minutes: that happens only when the
- * strategy's own code changed, not on every deploy as for the website's cache.
+ * strategy's own code changed and no local server has replayed them with it yet.
  */
 
 const deployed = !!process.env.VERCEL;
 /** Kept apart from a local run's: this Mac also reads its own recorder's tick files, which the deployed site has not. */
 const idOf = (cfg: ArStrategyCfg) => `phone:${deployed ? 'site' : 'local'}:${createHash('sha1').update(JSON.stringify(Object.entries(cfg).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex')}`;
-const strategyVersion = async () => (deployed ? process.env.STRATEGY_VERSION : await codeVersion()) ?? '';
+const strategyVersion = async () => (await codeVersion()) ?? '';
 
 export interface Wanted {
   id: string;
