@@ -139,9 +139,9 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, kee
   const { gamma: _old, ...rest } = saved ?? {};
   void _old;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
-  // 'range' and its v2 'range2' are chart-only test rules (2026-12-02 / 12-20): the trader keeps the decision tree
+  // 'range', its v2 'range2' and 'minute' are chart-only test rules (2026-12-02 / 12-20 / 12-23): the trader keeps the decision tree
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
-  const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2') && !keepFlowRule ? 'tree' : rest.flowRule;
+  const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2' || rest.flowRule === 'minute') && !keepFlowRule ? 'tree' : rest.flowRule;
   // a control or preset saved before the nested location model (2026-12-19) keeps its old locations (`migrateLocations`)
   return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
 }
@@ -365,6 +365,12 @@ export interface BookCtx {
    * HDFCBANK setup, fill and stop in the same second).
    */
   settingsFromS?: number;
+  /** This run is only to follow these booked trades (keys): anything else it shows is ignored, not booked or declined. */
+  only?: ReadonlySet<string>;
+  /** Booked trades another run follows (they were taken with other settings): this one leaves them alone. */
+  skip?: ReadonlySet<string>;
+  /** Why nothing new may be booked now, although trading is on. */
+  hold?: string | null;
 }
 
 /** A candle that closed this close to a settings change still counts as decided under the new ones. */
@@ -426,7 +432,7 @@ export class Book {
             ? 'confirmed before the settings changed'
             : !ctx.enabled
               ? 'auto paper trading was off'
-              : null;
+              : (ctx.hold ?? null);
       if (reason) {
         this.declined.set(key, reason);
         declinedNow.push({ key, reason });
@@ -475,6 +481,7 @@ export class Book {
       cancelReason: null,
       updatedAt: ctx.nowMs,
     });
+    const notOurs = (key: string) => (ctx.only ? !ctx.only.has(key) : !!ctx.skip?.has(key));
     const seen = new Set<string>();
     const lastDone = run.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -483,7 +490,7 @@ export class Book {
     if (p) {
       const key = keyAt(p.confirmIndex, p.dir);
       seen.add(key);
-      if (admit(key, p.confirmIndex)) {
+      if (!notOurs(key) && admit(key, p.confirmIndex)) {
         let t = this.trades.get(key);
         if (!t) {
           t = fresh(p.dir, p.confirmIndex, { ...p, until: null });
@@ -507,7 +514,7 @@ export class Book {
     for (const tr of result.trades) {
       const key = keyAt(tr.confirmIndex, tr.dir);
       seen.add(key);
-      if (!admit(key, tr.confirmIndex)) continue;
+      if (notOurs(key) || !admit(key, tr.confirmIndex)) continue;
       let t = this.trades.get(key);
       if (!t) {
         t = fresh(tr.dir, tr.confirmIndex, { limit: tr.entry, stop: tr.stop, target: tr.target, rule: tr.entryRule, warnings: tr.warnings, until: null });
@@ -560,7 +567,7 @@ export class Book {
 
     // booked orders that are gone: cancelled (never filled), or (should not happen) a trade that vanished
     for (const t of this.trades.values()) {
-      if (t.day !== ctx.day || t.account !== ctx.account || t.market !== market || seen.has(t.key)) continue;
+      if (t.day !== ctx.day || t.account !== ctx.account || t.market !== market || seen.has(t.key) || notOurs(t.key)) continue;
       if (t.status === 'working') {
         const ci = bars.findIndex((b) => b.time === t.confirmTime);
         const skip = result.skips.find((k) => k.step === 'entry' && k.dir === t.dir && k.index >= ci);

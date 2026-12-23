@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { type LiveSettings, liveId, livePresets, presetId, presetKeySuffix } from '../lib/tv/ar-presets.ts';
+import { sameCfg } from '../lib/tv/ar-shared.ts';
 import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
 import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { autoStep } from '../lib/tv/footprint.ts';
@@ -10,6 +11,7 @@ import type { Bar } from '../lib/tv/types';
 import {
   Book,
   type BookChange,
+  type BookCtx,
   type BookedTrade,
   CANDLE_SECS,
   type Contract,
@@ -44,6 +46,10 @@ import { type ArStore, type Control, controlCfg, DEFAULT_CONTROL, type Heartbeat
  * Several presets can be live at once: each has a slot (its settings and its own book), and every run prepares the
  * candles and footprints once and then decides per slot. A preset switched off takes no new trade, but its slot runs,
  * under the settings it had, until its open trade has exited.
+ *
+ * A trade is only ever run under the settings it was taken with (`BookedTrade.settings`). When a preset's settings
+ * change while one is open or resting, the new settings decide the new setups and the old ones run beside them until
+ * it is done: its stop and target never move, and its exit is booked, whatever the new settings make of it.
  */
 
 export interface TraderDeps {
@@ -97,7 +103,17 @@ export interface Slot {
   settingsFromS: number;
 }
 
-const busy = (s: Slot) => s.book.list().some((t) => t.status === 'open' || t.status === 'working');
+const active = (t: BookedTrade) => t.status === 'open' || t.status === 'working';
+const busy = (s: Slot) => s.book.list().some(active);
+
+/** Still to be run: active, or exited on a candle that has only just closed (its last prices can revise the exit). */
+const unfinished = (t: BookedTrade, nowS: number) => active(t) || (t.status === 'closed' && t.exitTime != null && nowS <= t.exitTime + CANDLE_SECS + 60);
+
+/** The settings a trade was taken with, complete (one booked by an older release lacks the settings added since). */
+const takenWith = (t: BookedTrade): ArStrategyCfg => ({ ...resolveCfg(t.settings, true), footprint: t.settings.footprint ?? 'ticks' });
+
+/** May a second trade open while one is running? As the strategy itself decides it: only with parallel zones. */
+const overlaps = (cfg: ArStrategyCfg) => cfg.parallelZones && cfg.allowOverlap;
 
 export class Trader {
   readonly deps: TraderDeps;
@@ -243,7 +259,7 @@ export class Trader {
         if (!changed && slot.on) continue;
         slot.settingsFromS = nowS;
         slot.cfg = cfg;
-        this.deps.log(`${w.preset ?? 'the chart’s settings'}: ${slot.on ? 'settings changed' : 'live again'}; setups confirmed before now are not booked`);
+        this.deps.log(`${w.preset ?? 'the chart’s settings'}: ${slot.on ? 'settings changed' : 'live again'}; setups confirmed before now are not booked${busy(slot) ? '; its open trade keeps the settings it was taken with' : ''}`);
         slot.on = true;
       }
       this.dirty = true;
@@ -252,7 +268,7 @@ export class Trader {
     for (const t of booked ?? []) {
       const id = t.preset ? presetId(t.preset) : '';
       if ((t.status !== 'open' && t.status !== 'working') || this.slots.some((s) => s.id === id)) continue;
-      this.slots.push({ id, preset: t.preset ?? null, cfg: t.settings, book: new Book(own(id)), on: false, settingsFromS: 0 });
+      this.slots.push({ id, preset: t.preset ?? null, cfg: takenWith(t), book: new Book(own(id)), on: false, settingsFromS: 0 });
     }
     for (const s of this.slots) {
       if (!s.on || wanted.some((w) => w.id === s.id)) continue;
@@ -408,6 +424,11 @@ export class Trader {
     return out;
   }
 
+  /** The candles and footprints as of now, and the strategy over them for any settings. */
+  private prepare(nowS: number) {
+    return prepareRun(this.data, nowS, { syntheticTicks: this.deps.tickSource === 'synthetic' });
+  }
+
   async evaluate(nowMs: number, finalBucket: number | null): Promise<Run | null> {
     this.data.minutes = [...this.minuteMap.values()].sort((a, b) => a.time - b.time);
     if (!this.data.minutes.length) return null;
@@ -421,14 +442,36 @@ export class Trader {
         if (gaps.length && this.deps.backfillMinutes) this.backfillAt = nowMs + 25_000;
       }
     }
-    const { run: decide, ...inputs } = prepareRun(this.data, nowS, { syntheticTicks: this.deps.tickSource === 'synthetic' });
+    const { run: decide, ...inputs } = this.prepare(nowS);
     this.lastRun = null;
+    let older: Run | null = null;
     for (const slot of this.slots) {
-      if (!slot.on && !busy(slot)) continue;
+      // trades taken with other settings than the slot's now: each under its own, before anything new is decided
+      const others: { cfg: ArStrategyCfg; trades: BookedTrade[] }[] = [];
+      for (const t of slot.book.list()) {
+        if (t.settings === slot.cfg) continue;
+        const cfg = takenWith(t);
+        if (sameCfg(cfg, slot.cfg)) continue;
+        const same = others.find((o) => sameCfg(o.cfg, cfg));
+        if (same) same.trades.push(t);
+        else others.push({ cfg, trades: [t] });
+      }
+      for (const o of others) {
+        const only = new Set(o.trades.filter((t) => unfinished(t, nowS)).map((t) => t.key));
+        if (!only.size) continue;
+        const run: Run = { ...inputs, result: decide(o.cfg) };
+        older ??= run;
+        await this.bookSlot(slot, run, nowMs, { cfg: o.cfg, only });
+      }
+      const theirs = others.flatMap((o) => o.trades);
+      const skip = new Set(theirs.map((t) => t.key));
+      if (!slot.on && !slot.book.list().some((t) => !skip.has(t.key) && unfinished(t, nowS))) continue;
       const run: Run = { ...inputs, result: decide(slot.cfg) };
       this.lastRun ??= run;
-      await this.bookSlot(slot, run, nowMs);
+      const hold = theirs.some(active) && !overlaps(slot.cfg) ? 'a trade taken before the settings changed is still open' : null;
+      await this.bookSlot(slot, run, nowMs, { skip, hold });
     }
+    this.lastRun ??= older;
     this.lastEvalMs = nowMs;
     this.dirty = false;
     this.urgent = false;
@@ -436,7 +479,7 @@ export class Trader {
   }
 
   /** One slot's decisions into its book, each change logged, announced and saved. */
-  private async bookSlot(slot: Slot, run: Run, nowMs: number): Promise<void> {
+  private async bookSlot(slot: Slot, run: Run, nowMs: number, how: Partial<Pick<BookCtx, 'cfg' | 'only' | 'skip' | 'hold'>>): Promise<void> {
     const { changes, declined } = slot.book.apply(run, {
       nowMs,
       account: this.deps.account,
@@ -449,6 +492,7 @@ export class Trader {
       enabled: this.enabled() && slot.on,
       bookFromS: this.bookFromS,
       settingsFromS: slot.settingsFromS,
+      ...how,
     });
     for (const d of declined) {
       this.declined.push(d);

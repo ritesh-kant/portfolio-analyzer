@@ -42,6 +42,7 @@ import {
   isMajor,
   snapAt,
 } from './gamma-history.ts';
+import { type MinuteFlow, minuteFlow, minuteFrom, minuteRead } from './ar-minute.ts';
 import { atr } from './indicators.ts';
 import { type MtfRead, mtfGroupWords, mtfReader, mtfSide } from './mtf-sentiment.ts';
 import { type StackZone, zoneAt } from './stacked-imbalance.ts';
@@ -345,6 +346,8 @@ export interface ArStrategyCfg {
    * price closed at most `range2Move` × ATR 14 lower (effort that got no result; selling on the way down that WAS
    * rewarded is left out). The shift = the buying summed after the low, at least `range2Share` × that selling, on a
    * candle that closes our way and past the low candle's high (the other side "getting result"). Both numbers are OURS.
+   * `flowRule: 'minute'` (2026-12-23, lib/tv/ar-minute.ts) asks the same two things of the 1-minute candles since the
+   * touch, with these two numbers and the 1-minute ATR.
    */
   range2Share: number;
   range2Move: number;
@@ -1480,6 +1483,8 @@ export interface TradeFlow {
   volRatio: number;
   /** Flip candle delta as a share of its volume, on the trade's side. */
   flipShare: number;
+  /** `flowRule: 'minute'`: the 1-minute candle that turned it (its start, unix s) and its close; the trade is decided at the chart candle's close. */
+  minute?: { time: number; close: number };
   /**
    * Set when the continuation entry took the trade (`cfg.continuation`): then `absorbIndex` / `absorbPrice` are the
    * stack candle and its extreme, and `stack` the stacked-imbalance band that was retested.
@@ -1994,6 +1999,8 @@ export interface TapeStep {
   from: number;
   vol: number;
   side: 'buy' | 'sell' | null;
+  /** The part of `vol` seen as a single trade at `p` (`flowRule: 'minute'` splits a step as the footprint does). */
+  q?: number;
 }
 
 export interface BigTrade {
@@ -2242,7 +2249,7 @@ function runArStrategyOne(
     fineBars?: Bar[];
     /**
      * COMPLETE 1-minute candles of the day (oldest first), for `flatExact`: the flat-time exit is read from the minute
-     * ending at `flatAt`. A candle still forming must not be in it.
+     * ending at `flatAt`. A candle still forming must not be in it. `flowRule: 'minute'` confirms on them, with `tape`.
      */
     minutes?: Bar[];
     /**
@@ -2265,6 +2272,8 @@ function runArStrategyOne(
   const shownTz = opts.displayTimeZone ?? tz;
   const avr = opts.avr ?? [];
   const minuteAt = cfg.flatExact && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
+  /** `flowRule: 'minute'`: the 1-minute candles with their recorded buying and selling. */
+  const mins: MinuteFlow | null = cfg.flowRule === 'minute' && opts.minutes?.length && opts.tape?.length ? minuteFlow(opts.minutes, opts.tape) : null;
   const reads: ArRead[] = [];
   const trades: ArTrade[] = [];
   /** The leg each trade was taken on (`swingRearm`). */
@@ -4076,6 +4085,66 @@ function runArStrategyOne(
     };
   }
 
+  /**
+   * `flowRule: 'minute'` (lib/tv/ar-minute.ts): the push that gets nowhere and the turn, read on the 1-minute candles from
+   * the first one at the level. Decided at candle i's close like every rule: the turn must have come inside candle i and
+   * still stand at its close. Every candle since the touch needs recorded ticks (never estimates, whatever `footprint` says).
+   */
+  function minuteConfirm(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
+    const long = side === 'long';
+    const who = long ? 'selling' : 'buying';
+    const other = long ? 'buying' : 'selling';
+    const t0 = leg.touchIndex!;
+    let missing = 0;
+    for (let k = t0; k <= i; k++) if (fps?.[k]?.source !== 'ticks') missing++;
+    const end = bars[i]!.time + chartSecs;
+    const to = mins ? minuteFrom(mins, end) - 1 : -1;
+    const fresh = mins ? minuteFrom(mins, bars[i]!.time) : 0;
+    // the first minute that reached the level; the whole touch candle when the minutes and the candle disagree
+    let from = mins ? minuteFrom(mins, bars[t0]!.time) : 0;
+    const near = nearEdge(leg);
+    for (let k = from; mins && k <= to && mins.bars[k]!.time < bars[t0]!.time + chartSecs; k++) {
+      if (long ? mins.bars[k]!.low <= near : mins.bars[k]!.high >= near) {
+        from = k;
+        break;
+      }
+    }
+    if (!mins || missing || to < fresh) {
+      leg.flowNoData = true;
+      return { flow: null, text: `in the zone; no recorded ticks by the minute for ${missing || 1} of the candles since the touch` };
+    }
+    leg.flowNoData = false;
+    const r = minuteRead(mins, from, to, fresh, side, { move: cfg.range2Move, share: cfg.range2Share });
+    const at = (k: number) => fmtTime(mins.bars[k]!.time, shownTz);
+    const span = r.start === r.ext ? at(r.ext) : `${at(r.start)}–${at(r.ext)}`;
+    const sgn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+    const extPx = long ? mins.bars[r.ext]!.low : mins.bars[r.ext]!.high;
+    const extText = long ? 'low' : 'high';
+    const lvl = r.level.toFixed(2);
+    if (r.state === 'rewarded') return { flow: null, text: `1-minute: the ${who} is still being rewarded (the ${at(r.ext)} candle closed ${r.moved.toFixed(2)} ${long ? 'lower' : 'higher'}): no failure yet` };
+    if (r.state === 'no push' || r.state === 'none') return { flow: null, text: `1-minute: no net ${who} into the ${extText} (${span}: delta ${sgn(long ? -r.push : r.push)})` };
+    const pushText = `1-minute: ${who} ${span} (delta ${sgn(long ? -r.push : r.push)}) moved price only ${r.moved.toFixed(2)} and held the ${extText} ${extPx.toFixed(2)}`;
+    if (r.state === 'pushing') return { flow: null, text: `1-minute: ${who} ${span} still making a new ${extText}` };
+    const shiftText = `delta ${sgn(long ? r.shift : -r.shift)}`;
+    if (r.state === 'no shift') return { flow: null, text: `${pushText}; waiting for the ${other}: ${shiftText} since, needs ${cfg.range2Share}× the ${who}` };
+    if (r.state === 'no result') return { flow: null, text: `${pushText}; ${other} since (${shiftText}) has no fresh result: waiting for a ${long ? 'green' : 'red'} minute to close ${long ? 'above' : 'below'} ${lvl}` };
+    if (r.state === 'undone') return { flow: null, text: `${pushText}; turned at ${at(r.flip)}, but price was back ${long ? 'under' : 'over'} ${lvl} by the candle's close` };
+    let e = t0;
+    while (e < i && bars[e + 1]!.time <= mins.bars[r.ext]!.time) e++;
+    const usual = usualVolume(bars, e);
+    return {
+      flow: {
+        source: 'ticks',
+        absorbIndex: e,
+        absorbPrice: extPx,
+        volRatio: usual > 0 ? bars[e]!.volume / usual : 0,
+        flipShare: r.shiftVol > 0 ? r.shift / r.shiftVol : 0,
+        minute: { time: mins.bars[r.flip]!.time, close: mins.bars[r.flip]!.close },
+      },
+      text: `${pushText}, then ${other} (${shiftText}) closed past ${lvl} at ${at(r.flip)} (recorded ticks)`,
+    };
+  }
+
   /** The reversal read: `flowRule`, else (`oneCandle`) both steps inside candle i. */
   function reversalRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
     const r = flowRead(i, leg, side);
@@ -4480,6 +4549,7 @@ function runArStrategyOne(
     if (cfg.flowRule === 'tree') return treeRead(i, leg, side);
     if (cfg.flowRule === 'range') return rangeRead(i, leg, side);
     if (cfg.flowRule === 'range2') return range2Read(i, leg, side);
+    if (cfg.flowRule === 'minute') return minuteConfirm(i, leg, side);
     const e = absorbIndex(i, leg, side);
     const end = side === 'long' ? 'low' : 'high';
     const at = fmtTime(bars[e]!.time, shownTz);

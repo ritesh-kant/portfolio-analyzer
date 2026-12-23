@@ -534,3 +534,103 @@ test('ar-trader book: two presets taking the same setup book two trades; a trade
   before.apply(run, { ...ctx, preset: 'a', keySuffix: presetKeySuffix('a') });
   assert.deepEqual(before.list().map((t) => t.key), [base], 'not booked twice');
 });
+
+// ── a settings change while a trade is open ──
+
+/** Replace the strategy with one whose answer depends on `minRR`, on a real trader, slot and book. */
+const scripted = (tr, answers) => {
+  const seen = [];
+  tr.prepare = (nowS) => {
+    const n = Math.floor((nowS - OPEN) / 300) + 1;
+    const { result: _r, ...inputs } = fakeRun({ n });
+    return { ...inputs, run: (c) => { seen.push(c.minRR); return fakeRun({ n, ...answers(c.minRR, n) }).result; } };
+  };
+  return seen;
+};
+const minute = (tr) => tr.onMarket({ ltpc: null, quotes: [], ohlc: [{ interval: 'I1', ts: OPEN * 1000, open: 100, high: 101, low: 99, close: 100, vol: 5 }], vtt: null }, 0);
+const at = async (x, k) => {
+  x.wall.now = (OPEN + k) * 1000;
+  minute(x.tr);
+  await x.tr.evaluate((OPEN + k) * 1000, null);
+};
+const changeTo = async (x, control, lives, k) => {
+  control.now = { enabled: true, lives };
+  x.tr.control = await x.store.readControl();
+  x.wall.now = (OPEN + k) * 1000;
+  x.tr.applyControl();
+};
+const exited = { exitIndex: 6, exit: 106, outcome: 'target', points: 6, r: 3 };
+
+test('ar-trader: an open trade keeps the settings it was taken with when its preset’s live version is replaced', async () => {
+  const control = { now: { enabled: true, lives: [live('A', { minRR: 2 })] } };
+  const x = await multi(control);
+  let hit = false;
+  // the old settings show the trade; the new ones show the same setup with other levels, already stopped out
+  scripted(x.tr, (rr) => (rr === 2 ? { trades: [trade(hit ? exited : {})] } : { trades: [trade({ stop: 99, target: 101, exitIndex: 4, exit: 99, outcome: 'stop', points: -1, r: -1 })] }));
+  await at(x, 1300);
+  const [t] = x.tr.trades();
+  assert.equal(t.status, 'open');
+  const { stop, target } = t;
+  await changeTo(x, control, [live('A', { minRR: 5 })], 1400);
+  await at(x, 1500);
+  assert.equal(x.tr.slots[0].cfg.minRR, 5, 'new setups use the new settings');
+  assert.deepEqual([t.status, t.stop, t.target], ['open', stop, target], 'its stop and target do not move');
+  hit = true;
+  await at(x, 1900);
+  assert.deepEqual([x.tr.trades().length, t.status, t.outcome, t.exit], [1, 'closed', 'target', 106], 'and its own target closes it');
+  await at(x, 4000);
+  assert.deepEqual([t.status, t.outcome, t.exit], ['closed', 'target', 106], 'the new settings never rewrite it afterwards');
+});
+
+test('ar-trader: an open trade the new settings would not have taken is still managed to its exit, also after a restart', async () => {
+  const answers = (over) => (rr) => (rr === 2 ? { trades: [trade(over)] } : {});
+  const control = { now: { enabled: true, lives: [live('A', { minRR: 2 })] } };
+  const x = await multi(control);
+  scripted(x.tr, answers({}));
+  await at(x, 1300);
+  await changeTo(x, control, [live('A', { minRR: 5 })], 1400);
+  await at(x, 1500);
+  assert.equal(x.tr.trades()[0].status, 'open');
+  const booked = structuredClone(x.tr.trades());
+  const y = await multi(control, booked);
+  const seen = scripted(y.tr, answers(exited));
+  await at(y, 1900);
+  assert.deepEqual([y.tr.trades()[0].status, y.tr.trades()[0].outcome], ['closed', 'target']);
+  seen.length = 0;
+  await at(y, 4000);
+  assert.deepEqual(seen, [5], 'once it is done only the live settings run');
+});
+
+test('ar-trader: after a settings change no second trade is opened while the earlier one runs, unless overlaps are allowed', async () => {
+  const later = trade({ confirmIndex: 5, entryIndex: 6 });
+  for (const [extra, want] of [[{}, 1], [{ allowOverlap: true }, 1], [{ allowOverlap: true, parallelZones: true }, 2]]) {
+    const control = { now: { enabled: true, lives: [live('A', { minRR: 2 })] } };
+    const x = await multi(control);
+    scripted(x.tr, (rr, n) => (rr === 2 ? { trades: [trade()] } : { trades: n > 6 ? [later] : [] }));
+    await at(x, 1300);
+    await changeTo(x, control, [live('A', { minRR: 5, ...extra })], 1400);
+    await at(x, 1900);
+    assert.equal(x.tr.trades().length, want, JSON.stringify(extra));
+    if (want === 1) assert.match(x.tr.declined.at(-1).reason, /still open/);
+    else assert.deepEqual(x.tr.trades().map((t) => t.settings.minRR), [2, 5]);
+  }
+});
+
+test('ar-trader: a resting order also keeps its settings; a trade booked under the running settings needs no second run', async () => {
+  const pending = { dir: 'long', limit: 100, stop: 98, target: 106, confirmIndex: 2, until: 8, rule: 'mid', warnings: [] };
+  const control = { now: { enabled: true, lives: [live('A', { minRR: 2 })] } };
+  const x = await multi(control);
+  const seen = scripted(x.tr, (rr, n) => (rr !== 2 ? {} : n > 5 ? { trades: [trade()] } : { pending }));
+  await at(x, 1000);
+  assert.deepEqual([seen, x.tr.trades()[0].status], [[2], 'working']);
+  await changeTo(x, control, [live('A', { minRR: 5 })], 1100);
+  await at(x, 1200);
+  assert.equal(x.tr.trades()[0].status, 'working', 'not cancelled by the change');
+  await at(x, 1600);
+  assert.equal(x.tr.trades()[0].status, 'open');
+  // changed back: the running settings are its own again
+  await changeTo(x, control, [live('A', { minRR: 2 })], 1700);
+  seen.length = 0;
+  await at(x, 1750);
+  assert.deepEqual(seen, [2]);
+});

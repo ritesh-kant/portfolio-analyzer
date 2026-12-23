@@ -931,6 +931,7 @@ export function ArStrategyFields({
     tree: 'His decision tree (aggression fails, delta flips)',
     range: `Selling into the low fails, buying after it ≥ ${Math.round((v.rangeShare ?? 0.25) * 100)}% of it${v.rangePast ? ', close above the low candle' : ''} (test)`,
     range2: `Selling that moved price ≤ ${r1(v.range2Move ?? 0.5)} × ATR holds the low, buying after it ≥ ${Math.round((v.range2Share ?? 0.25) * 100)}% of it closes above the low candle (v2, test)`,
+    minute: `On 1-minute candles: selling that moved price ≤ ${r1(v.range2Move ?? 0.5)} × their ATR holds the low, buying ≥ ${Math.round((v.range2Share ?? 0.25) * 100)}% of it closes above that candle (test)`,
     video: 'One absorption candle (POC in the wick)',
     ours: `Absorption ≥ ${r1(v.absorbVol)}× usual, delta flip ≥ ${Math.round(v.flipShare * 100)}%`,
   }[v.flowRule];
@@ -963,6 +964,8 @@ export function ArStrategyFields({
   const [lastBreakeven, setLastBreakeven] = useState(() =>
     v.breakeven > 0 ? { breakeven: v.breakeven, breakevenUnit: v.breakevenUnit } : { breakeven: defaults.breakeven, breakevenUnit: defaults.breakevenUnit },
   );
+  // What is being typed in the distance: "0.6" passes through "0", which would mean off and fold the section away.
+  const [breakevenDraft, setBreakevenDraft] = useState<string | null>(null);
   /**
    * The ↺ for a set of settings: those that differ from his defaults (for this market), and putting them back. A
    * location card's on/off switch is left as it is: the reset is for the settings inside it.
@@ -2082,6 +2085,7 @@ export function ArStrategyFields({
             <option value="tree">His decision tree: aggression fails, delta flips</option>
             <option value="range">Over stretches: selling into the low fails, buying after it wins (test)</option>
             <option value="range2">Over stretches v2: selling gets no result, buying gets one (test)</option>
+            <option value="minute">On 1-minute candles: the push gets no result, the other side gets one (test)</option>
             <option value="video">One absorption candle (POC in the wick)</option>
             <option value="ours">Our thresholds</option>
           </select>
@@ -2158,6 +2162,32 @@ export function ArStrategyFields({
               closed no more than this many ATR lower; selling on the way down that did move price is not counted. The
               shift = the buying summed after the low, on a candle that closes green and above the low candle&apos;s
               high (mirror for shorts). Both numbers are ours, not his.
+            </div>
+          </>
+        )}
+        {v.flowRule === 'minute' && (
+          <>
+            <NumberField
+              label="Absorbed selling moved price at most (× 1-minute ATR 14)"
+              changed={changed('range2Move')}
+              value={v.range2Move ?? 0.5}
+              min={0}
+              step={0.1}
+              onChange={(n) => set({ range2Move: Math.min(5, n) })}
+            />
+            <NumberField
+              label="Buying after the low (% of the absorbed selling)"
+              changed={changed('range2Share')}
+              value={Math.round((v.range2Share ?? 0.25) * 100)}
+              min={0}
+              onChange={(n) => set({ range2Share: Math.min(500, n) / 100 })}
+            />
+            <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+              Test rule, chart only: the AR auto trader keeps his decision tree. The two steps of &ldquo;Over stretches
+              v2&rdquo; read on 1-minute candles, as in his entry video (CG5Lf8MGjt0): selling at the level gets nowhere,
+              then a later minute closes green and above the low minute&apos;s high (mirror for shorts). Both can happen
+              inside one 5-minute candle. The trade is still decided when the chart&apos;s candle closes, and only if the
+              turn still stands then; he enters on the minute. Recorded ticks only. Both numbers are ours, not his.
             </div>
           </>
         )}
@@ -2355,11 +2385,14 @@ export function ArStrategyFields({
               type="number"
               min={0}
               step={v.breakevenUnit === 'R' ? 0.1 : 1}
-              value={v.breakeven}
+              value={breakevenDraft ?? v.breakeven}
               onChange={(e) => {
+                setBreakevenDraft(e.target.value);
                 const n = Number(e.target.value);
-                if (Number.isFinite(n) && n >= 0) set({ breakeven: n });
+                // 0 / empty is never saved from here: the switch turns breakeven off
+                if (Number.isFinite(n) && n > 0) set({ breakeven: n });
               }}
+              onBlur={() => setBreakevenDraft(null)}
               {...controlStyle('breakeven', 'w-20')}
             />
             <select
