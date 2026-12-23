@@ -12,8 +12,8 @@ import { dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
-import { mergeSnapshots, parseSnapshots, snapshotFileName } from './gamma-history';
-import { type MacFiles, cacheKey, readsMacFiles } from './recorded-cache';
+import { parseSnapshots, snapshotFileName } from './gamma-history';
+import { cacheKey, readsMacTicks } from './recorded-cache';
 import type { RecordedComparison, RecordedInventory, RecordedSession } from './recorded-futures';
 import { poolSize, replayPool, type ReplayPool, type ReplayReply } from './recorded-pool.server';
 import { type Prepared, prepareRecorded, type Replayed, replayRecorded } from './recorded-replay';
@@ -188,10 +188,10 @@ type Loaded = { skipped: string } | { data: SessionData };
  *   while you edit the variant, and going back to an earlier value is instant.
  */
 const shared = globalThis as typeof globalThis & {
-  __recordedFuturesData?: Map<string, Promise<Loaded>>;
-  __recordedFuturesFiles?: Map<string, Promise<SettledFile>>;
+  __recordedFuturesData2?: Map<string, Promise<Loaded>>;
+  __recordedFuturesFiles2?: Map<string, Promise<SettledFile>>;
 };
-const loadedSessions = (shared.__recordedFuturesData ??= new Map());
+const loadedSessions = (shared.__recordedFuturesData2 ??= new Map());
 const preparedSessions = new Map<string, Prepared>();
 const tradeCache = new Map<string, Replayed>();
 // Sized above one 60-day window of 12 futures (about 170 sessions): a limit below the run's size makes a first-in
@@ -217,7 +217,7 @@ const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:$
  * request on the same instance, skips the fetch. Raw data only, no code, so nothing here can go stale with a code
  * change. A missing or unreadable file just means a normal load.
  */
-const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures');
+const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures-2'); // 2: the trader's gamma alone
 
 const diskFile = (session: RecordedSession) => path.join(DISK_CACHE, `${sessionId(session).replace(/[^A-Za-z0-9_.-]/g, '_')}.json.gz`);
 
@@ -244,7 +244,7 @@ async function loadSettledSession(session: RecordedSession): Promise<Loaded> {
  * not there. Only the answer is kept here, not the data. At most `FETCHES` are fetched at a time, as without threads.
  */
 type SettledFile = { skipped: string } | { file: string };
-const settledFiles = (shared.__recordedFuturesFiles ??= new Map());
+const settledFiles = (shared.__recordedFuturesFiles2 ??= new Map());
 const FETCHES = 6;
 let fetching = 0;
 const waiting: (() => void)[] = [];
@@ -367,7 +367,7 @@ async function loadStockSession(session: RecordedSession): Promise<Loaded> {
   // the gamma of the stock's options: the AR trader's snapshots of that day, saved with its future's session
   const store = await ArStore.open().catch(() => null);
   const future = await store?.loadSession('live', session.day, session.market).catch(() => null);
-  const gamma = mergeSnapshots(await localGamma(session, contract), future?.data.gamma ?? []);
+  const gamma = future ? (future.data.gamma ?? []) : disk.length ? await localGamma(session, contract) : [];
   return { data: { ...data, gamma } };
 }
 
@@ -391,7 +391,9 @@ async function loadSession(session: RecordedSession): Promise<Loaded> {
   const { contract } = data;
   if (!(contract.lotSize > 0 && contract.tickSize > 0)) return { skipped: 'Contract lot or tick size unavailable' };
   if (!data.bars5.length || !data.minutes.length || !data.daily.length) return { skipped: 'Candle history unavailable' };
-  const gamma = mergeSnapshots(await localGamma(session, contract), data.gamma ?? []);
+  // the trader's own snapshots (every 15 minutes) are what it traded on, and what the deployed site replays with: this
+  // Mac's are only for a session the trader did not record
+  const gamma = stored ? (data.gamma ?? []) : await localGamma(session, contract);
   return { data: { ...data, gamma } };
 }
 
@@ -448,22 +450,22 @@ async function readVersion(): Promise<string | null> {
   }
 }
 
-/** This Mac's own recordings, listed again after a while; null on the deployed site, which has none. */
-let macFilesMemo: { at: number; files: Promise<MacFiles | null> } | null = null;
-function macFiles(): Promise<MacFiles | null> {
-  if (macFilesMemo && Date.now() - macFilesMemo.at < 10_000) return macFilesMemo.files;
+/** This Mac's own tick recordings ('<day>/<file name>'), listed again after a while; null on the deployed site, which has none. */
+let macTicksMemo: { at: number; files: Promise<Set<string> | null> } | null = null;
+function macTicks(): Promise<Set<string> | null> {
+  if (macTicksMemo && Date.now() - macTicksMemo.at < 10_000) return macTicksMemo.files;
   const list = (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
   const files = process.env.VERCEL ? Promise.resolve(null) : (async () => {
     const days = (await list(TICKS_DIR)).filter((day) => DAY_DIR.test(day));
     const ticks = await Promise.all(days.map(async (day) => (await list(path.join(TICKS_DIR, day))).map((file) => `${day}/${file}`)));
-    return { ticks: new Set(ticks.flat()), gamma: await list(GAMMA_SNAPSHOTS) };
+    return new Set(ticks.flat());
   })();
-  macFilesMemo = { at: Date.now(), files };
+  macTicksMemo = { at: Date.now(), files };
   return files;
 }
 /** A skip found here is never shared: it may only mean that this Mac could not read the session. */
-const persistKey = (version: string, session: RecordedSession, id: string, mac: MacFiles | null) =>
-  cacheKey(version, id, !!mac && (id === skipId(session) || readsMacFiles(session, mac)));
+const persistKey = (version: string, session: RecordedSession, id: string, mac: Set<string> | null) =>
+  cacheKey(version, id, !!mac && (id === skipId(session) || readsMacTicks(session, mac)));
 const skipId = (session: RecordedSession) => `${sessionId(session)}|skip`;
 /** Skips that do not change later (a session without ticks); "candle history unavailable" may be a failed fetch. */
 const lasting = (reason: string) => reason === 'No recorded ticks' || reason === 'No full 5-minute candles covered by ticks';
@@ -474,7 +476,7 @@ let indexed = false;
 
 /** One query for everything a run will need: fills the in-memory caches, so the replays below find their results. */
 async function prefetchResults(sessions: RecordedSession[], settings: Partial<ArStrategyCfg>[]) {
-  const [version, mac] = await Promise.all([codeVersion(), macFiles()]);
+  const [version, mac] = await Promise.all([codeVersion(), macTicks()]);
   if (!version) return;
   const byKey = new Map<string, string>();
   for (const session of sessions) {
@@ -505,7 +507,7 @@ async function prefetchResults(sessions: RecordedSession[], settings: Partial<Ar
 
 async function flushResults() {
   if (!pendingWrites.size) return;
-  const [version, mac] = await Promise.all([codeVersion(), macFiles()]);
+  const [version, mac] = await Promise.all([codeVersion(), macTicks()]);
   const rows = [...pendingWrites.entries()];
   pendingWrites.clear();
   if (!version) return;
