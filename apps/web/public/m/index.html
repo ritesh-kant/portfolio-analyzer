@@ -468,7 +468,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   };
 
   function button(sel, text, fn) { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; }
-  function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); }
+  function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); swap(); }
   window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); };
   $('nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
   const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { history.pushState({ sub: 1 }, ''); show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
@@ -570,7 +570,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     }
   }
   const saved = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-  document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) { draw(); load(); } });
+  document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) { draw(); load(); swap(); checkPage(); } });
   window.addEventListener('online', load);
   window.addEventListener('resize', () => paint && paint());
   $('t-day').onclick = () => show('day');
@@ -596,12 +596,44 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   // back from Google with the page restored as it was left
   window.addEventListener('pageshow', () => { $('google').disabled = false; });
 
+  // ---- a new version of this page: looked for at opening and on coming back, then shown by itself. The service worker
+  // alone would show it only after the app is closed and opened twice.
+  const SWAPPED = 'ar-swapped', RESUME = 'ar-resume';
+  let checked = 0, newer = false;
+  // reloads onto the new page, never in the middle of something, and lands on the same tab
+  const swap = () => {
+    if (!newer || document.hidden || working || held || sheet.open || view === 'trade' || view === 'alerts' || !$('login').hidden) return;
+    newer = false;
+    sessionStorage.setItem(SWAPPED, Date.now());
+    sessionStorage.setItem(RESUME, JSON.stringify([view, frame]));
+    location.reload();
+  };
+  const checkPage = async () => {
+    if (Date.now() - checked < 60_000) return;
+    checked = Date.now();
+    try {
+      const r = await fetch('/m', { cache: 'no-cache' }), html = await r.text();
+      if (!r.ok || r.redirected || !html.includes('<title>AR trades</title>')) return;
+      if (['style', 'script'].every((q) => html.includes(`<${q}>` + document.querySelector(q).textContent + `<\/${q}>`))) return;
+      // something between us and the server may rewrite the page: never reload in a loop over it
+      if (Date.now() - Number(sessionStorage.getItem(SWAPPED)) < 300_000) return;
+      // the copy the service worker opens with (CACHE in sw.js)
+      if (window.caches) await (await caches.open('ar-phone-v1')).put('/m', new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+      newer = true;
+      swap();
+    } catch { /* offline: looked for again next time */ }
+  };
+
   // ---- start: the last numbers at once, then the new ones
   data = saved(KEY);
   for (const k of Object.keys(localStorage)) if (k.startsWith('ar:')) got[k.slice(3)] = saved(k);
   if (data) draw();
+  const resume = sessionStorage.getItem(RESUME);
+  sessionStorage.removeItem(RESUME);
+  if (data && resume) { let v; [v, frame] = JSON.parse(resume); show(v); }
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
   load().then(() => data && renewAlerts());
+  checkPage();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m' }).catch(() => {});
 })();
 </script>

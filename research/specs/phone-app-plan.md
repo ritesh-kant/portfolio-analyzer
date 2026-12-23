@@ -17,6 +17,7 @@ Web apps on the Home Screen can receive push alerts without a developer account
 ## Rules
 
 - One light static page, no framework. The service worker keeps it on the phone, so opening it waits for nothing.
+  It looks for a new version of itself at opening and on coming back from the background, and switches to it on its own.
 - Nothing runs when the app is closed. It refreshes only while it is on screen: 5 s with a trade open, 30 s otherwise,
   never after the session.
 - Few options. Strategy settings, presets, replays, footprint and gamma stay on the website.

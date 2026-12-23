@@ -1,6 +1,6 @@
 /*
  * Keeps the phone app's page on the phone. Opening the app answers from here at once and fetches the current page
- * behind it, so a new version shows at the next open. Trade data never passes through: only /m itself is handled.
+ * behind it; the page itself switches to a new version (checkPage). Trade data never passes through: only /m itself is handled.
  */
 const CACHE = 'ar-phone-v1';
 const PAGE = '/m';
