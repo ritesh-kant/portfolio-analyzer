@@ -5,8 +5,8 @@ import { type WatchBeat, watchProblem } from '../../../../lib/phone/watch';
 
 /**
  * POST → alert the phone when the trader should be running and is not (lib/phone/watch.ts). Called by
- * .github/workflows/watch-trader.yml without a sign-in, so it says nothing about what it found, and each alert goes
- * out once a day however often it is called. 503 = the check itself failed (the workflow run then fails too).
+ * infrastructure/ar-trader-watch.yml without a sign-in, so it says nothing about what it found, and each alert goes
+ * out once a day however often it is called. 503 = the check itself failed (the scheduled call then fails and retries).
  */
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;

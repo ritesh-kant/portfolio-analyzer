@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+# "Auto did not start": every ten minutes in the NSE session this asks the website whether the AR trader is alive
+# (POST /api/phone/watch), and the website sends the phone alert (apps/web/lib/phone/watch.ts decides). The trader cannot
+# report that it never started, so this is a stack of its own: nothing here can touch ar-trader-prod.
+#
+# It holds no secret and sends nothing about the account: the route is public, answers the same to everyone and alerts at
+# most once a day. Replaces a GitHub Actions schedule, which never ran in its first full session (2026-12-23).
+#
+# Deploy by hand (no CI job):
+#   aws cloudformation deploy --region ap-south-1 --stack-name ar-trader-watch-prod \
+#     --template-file infrastructure/ar-trader-watch.yml --capabilities CAPABILITY_NAMED_IAM
+Description: Asks the website every ten minutes in the NSE session whether the AR trader is alive.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+  WatchUrl:
+    Type: String
+    Default: https://www.raptguru.in/api/phone/watch
+    AllowedPattern: https://.+
+  ScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/ar-trader-watch-${Stage}
+      RetentionInDays: 30
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ar-trader-watch-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-own-log
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LogGroup.Arn
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: !Sub ar-trader-watch-${Stage}
+      Description: One POST to the website's trader check; fails when the check itself failed.
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt FunctionRole.Arn
+      MemorySize: 128
+      # the route may take 60 s (a cold start, a slow database)
+      Timeout: 75
+      Environment:
+        Variables:
+          WATCH_URL: !Ref WatchUrl
+      Code:
+        ZipFile: |
+          exports.handler = async () => {
+            const from = Date.now();
+            // a redirect would turn the POST into a GET, so it counts as a failure
+            const res = await fetch(process.env.WATCH_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(70000) });
+            console.log(`watch ${res.status} in ${Date.now() - from} ms`);
+            if (res.status !== 200) throw new Error(`the trader check answered ${res.status}`);
+          };
+
+  # a failed check is tried once more; after that the next one is minutes away
+  FunctionRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Function
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 1
+      MaximumEventAgeInSeconds: 300
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ar-trader-watch-scheduler-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-watch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt Function.Arn
+
+  # 09:07 to 15:57; the website ignores calls outside 09:15-15:15 and on NSE holidays, so 09:17 is the first that counts
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ar-trader-watch-${Stage}
+      Description: Every ten minutes in the NSE session, Mon-Fri.
+      ScheduleExpression: cron(7/10 9-15 ? * MON-FRI *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: !Ref ScheduleState
+      Target:
+        Arn: !GetAtt Function.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 300

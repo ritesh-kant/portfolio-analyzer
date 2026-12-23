@@ -4,7 +4,7 @@ import type { Heartbeat } from '../../ar-trader/store.ts';
 import { istDayOf, istMinuteOf } from './home.ts';
 
 /**
- * Is the trader alive? Asked from outside AWS every few minutes (POST /api/phone/watch), because a trader
+ * Is the trader alive? Asked every ten minutes of the session (POST /api/phone/watch), because a trader
  * that never started, or died, cannot say so itself. Pure.
  */
 

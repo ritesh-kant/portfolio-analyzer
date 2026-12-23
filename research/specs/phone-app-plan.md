@@ -47,10 +47,10 @@ service. Telegram is unchanged.
 | Auto could not start, or stopped with an error | no | always |
 | Auto did not start, or went silent | no | always |
 
-- The last one cannot come from the trader. `.github/workflows/watch-trader.yml` calls `/api/phone/watch` about every
-  ten minutes in the session; it reads the heartbeats and sends at most one alert of each kind a day. GitHub may run it
-  late or skip a run, and turns schedules off after 60 days without activity in the repository. If the
-  database is down the call fails, and the workflow run fails with it.
+- The last one cannot come from the trader. An AWS schedule (`infrastructure/ar-trader-watch.yml`, its own stack
+  `ar-trader-watch-prod`) calls `/api/phone/watch` every ten minutes, 09:17 to 15:07; it reads the heartbeats and sends at
+  most one alert of each kind a day. If the website or the database is down the check fails quietly: the failure is only
+  in the log `/aws/lambda/ar-trader-watch-prod`. Until 2026-12-23 this was a GitHub schedule, which never ran.
 - The push keys are made on first use and kept in Mongo (`ar_push`, `_id: 'vapid'`); phones are in `ar_push_devices`.
   Replacing the keys means turning alerts on again on each phone. A phone the push service calls gone is removed.
 - Live account only. The deploy's smoke run after the close does not announce a start, and a day's result is sent once.
