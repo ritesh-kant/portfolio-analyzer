@@ -8,7 +8,7 @@ import { GoLive, offNote } from '../../components/ar/go-live';
 import { Switch, field, link, tone } from '../../components/ar/ui';
 import { type Preset, idOf, useArPresets } from '../../components/ar/use-ar-presets';
 import { SOURCE_NAMES } from '../../components/tv/location-funnel';
-import { LocationTag } from '../../components/tv/location-tag';
+import { LocationTag, TurnTags } from '../../components/tv/location-tag';
 import type { ArTradesResponse } from '../../lib/tv/ar-auto';
 import { tradeLocation } from '../../lib/tv/ar-location';
 import { sumMoney, tradeMoney } from '../../lib/tv/ar-money';
@@ -470,7 +470,7 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
                 </th>
                 <td className={`${td} ${wide} max-w-[180px] truncate text-[#9598a1]`} title={presetName(t)}>{t.preset === undefined ? '–' : presetName(t)}</td>
                 <td className={`${td} ${wide}`}>{t.dir === 'long' ? 'Long' : 'Short'}</td>
-                <td className={`${td} ${wide}`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}</td>
+                <td className={`${td} ${wide}`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}<TurnTags trade={t} /></td>
                 <td className={td}>{outcomeOf(t)}</td>
                 <td className={`${td} text-right ${m ? tone(m.net) : 'text-[#9598a1]'}`}>{m ? cash(m.net, t.currency) : '–'}</td>
               </tr>

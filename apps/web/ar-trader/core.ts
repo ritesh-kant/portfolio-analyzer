@@ -327,6 +327,9 @@ export interface BookedTrade {
    * booked before 2026-12-23 and on an order that has not filled. */
   source?: ArTrade['source'];
   location?: string;
+  /** Warnings that the market had turned, when the preset's settings mark them (`ArTrade.trendUsed`, `wrongVwap`). */
+  trendUsed?: number;
+  wrongVwap?: number;
   /** The full strategy settings it was taken with. */
   settings: ArStrategyCfg;
   /**
@@ -533,6 +536,8 @@ export class Book {
       t.warnings = tr.warnings;
       if (tr.source) t.source = tr.source;
       if (tr.location) t.location = tr.location;
+      if (tr.trendUsed != null) t.trendUsed = tr.trendUsed;
+      if (tr.wrongVwap != null) t.wrongVwap = tr.wrongVwap;
       t.entryTime = timeAt(bars, tr.entryIndex);
       t.entry = tr.entry;
       t.stop = tr.stop;

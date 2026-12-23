@@ -44,6 +44,7 @@ import {
 } from './gamma-history.ts';
 import { type MinuteFlow, minuteFlow, minuteFrom, minuteRead } from './ar-minute.ts';
 import { atr } from './indicators.ts';
+import { givenBack, trendMoves, wrongSideOfVwap } from './market-turn.ts';
 import { type MtfRead, mtfGroupWords, mtfReader, mtfSide } from './mtf-sentiment.ts';
 import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
@@ -760,6 +761,26 @@ export interface ArStrategyCfg {
   valueStackValueBias: ValueBiasMode;
   ibValueBias: ValueBiasMode;
   /**
+   * The trend is mostly given back (2026-12-23, OURS, `market-turn.ts`): the structure timeframe (4h) still points the
+   * trade's way, but price has given back at least `trendUsedShare` of that trend's last confirmed move, so the read is
+   * old news (TCS 2026-12-23 13:15: "4h up" from the swings of 3 and 9 December, 97% of the move gone). Set per
+   * location: gamma levels and previous-session levels, the two it was measured on. A trade taken against the 4h trend
+   * (`gammaCounter`) is never marked: it does not lean on the trend.
+   * 'off' (default): not read, trades exactly as before. 'tag': trades are unchanged and carry `trendUsed`.
+   * 'block': refused (`RefusalKey` 'used').
+   */
+  gammaTrendUsed: ValueBiasMode;
+  sessionTrendUsed: ValueBiasMode;
+  /** `…TrendUsed`: the share of the move given back from which it counts. 0.886 = the far edge of his Fib zone, past which his own range read says "structure may be turning"; using it here is OURS. */
+  trendUsedShare: number;
+  /**
+   * The wrong side of the day's average price (2026-12-23, OURS): the confirming candle closes below the session VWAP
+   * for a long, above it for a short. Per location and off / tag / block, as `gammaTrendUsed`: 'tag' trades carry
+   * `wrongVwap`, 'block' refuses them (`RefusalKey` 'vwap'). Marks nothing without volume.
+   */
+  gammaVwapSide: ValueBiasMode;
+  sessionVwapSide: ValueBiasMode;
+  /**
    * His condition after a break higher (`eFWFD_fpW1Q` 12:44–13:07, the same idea at 6:02–6:47): "if we are going to be
    * successful in searching for value higher … then we would realistically want to hold above prior value. In the
    * event that we actually accept below prior value and we build value down here, we build participation down here,
@@ -1124,6 +1145,11 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   sessionValueBias: 'off',
   valueStackValueBias: 'off',
   ibValueBias: 'off',
+  gammaTrendUsed: 'off',
+  sessionTrendUsed: 'off',
+  trendUsedShare: 0.886,
+  gammaVwapSide: 'off',
+  sessionVwapSide: 'off',
   fibValueFlip: false,
   gammaValueFlip: false,
   sessionValueFlip: false,
@@ -1430,6 +1456,10 @@ export interface ArTrade {
   valueBias?: 'with' | 'against';
   /** `mtfBias` 'tag' / 'block': the lower and higher timeframes both its way, both the other way, or disagreeing (absent: off, or no read). */
   mtfBias?: 'with' | 'against' | 'mixed';
+  /** `…TrendUsed` 'tag': the share of the 4h trend's last move already given back at the confirming close (only when it counts). */
+  trendUsed?: number;
+  /** `…VwapSide` 'tag': the session VWAP the confirming close was on the wrong side of. */
+  wrongVwap?: number;
   /** Taken at a thin fair value gap (`fvg`): the gap, its CE and the thin part, for the chart to draw. */
   fvg?: TradeFvg;
 }
@@ -1534,7 +1564,7 @@ export type MtfBiasMode = 'off' | 'tag' | 'block';
 /** `mtfBias` as a mode: anything but 'tag' / 'block' (absent, an old preset) is 'off'. */
 export const mtfBiasMode = (c: Partial<Pick<ArStrategyCfg, 'mtfBias'>>): MtfBiasMode => (c.mtfBias === 'tag' || c.mtfBias === 'block' ? c.mtfBias : 'off');
 
-export type RefusalKey = EnvKind | 'value' | 'mtf' | 'location' | 'room' | 'reward' | 'stack' | 'time' | 'order' | 'busy';
+export type RefusalKey = EnvKind | 'value' | 'mtf' | 'used' | 'vwap' | 'location' | 'room' | 'reward' | 'stack' | 'time' | 'order' | 'busy';
 
 export interface ArSetupEnd {
   index: number;
@@ -1829,10 +1859,13 @@ export function rangeValueAt(leg: Leg, bars: Bar[], i: number, cfg: Pick<ArStrat
 const VALUE_BIAS_REFUSAL = 'against value migration';
 /** The start of a `mtfBias: 'block'` refusal's reason, read back the same way. */
 const MTF_REFUSAL = 'multi-timeframe bias';
+/** The start of a `…TrendUsed` / `…VwapSide` 'block' refusal's reason, read back the same way. */
+const USED_REFUSAL = 'trend mostly given back';
+const VWAP_REFUSAL = 'wrong side of the day’s VWAP';
 
 /** Which check stopped a setup, from the skip it left. */
 const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
-  k.step === 'environment' && k.reason.startsWith(VALUE_BIAS_REFUSAL) ? 'value' : k.step === 'environment' && k.reason.startsWith(MTF_REFUSAL) ? 'mtf' : k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
+  k.step === 'environment' && k.reason.startsWith(VALUE_BIAS_REFUSAL) ? 'value' : k.step === 'environment' && k.reason.startsWith(MTF_REFUSAL) ? 'mtf' : k.step === 'environment' && k.reason.startsWith(USED_REFUSAL) ? 'used' : k.step === 'environment' && k.reason.startsWith(VWAP_REFUSAL) ? 'vwap' : k.step === 'environment' ? (env.kind ?? 'trend') : k.step === 'location' ? 'location' : k.step === 'path' ? 'room' : k.step === 'confirmation' ? 'time' : /reward ÷ risk/.test(k.reason) ? 'reward' : 'stack';
 
 /** Which location technique a leg comes from. */
 /**
@@ -1842,6 +1875,15 @@ const refusalOf = (k: ArSkip, env: Check): RefusalKey =>
 export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): number {
   const own = leg.fvg ? (cfg.fvgFillRatio ?? 0) : leg.cp ? (cfg.compositeFillRatio ?? 0) : leg.eq ? (cfg.eqhFillRatio ?? 0) : leg.wk ? (cfg.weeklyFillRatio ?? 0) : leg.vs ? cfg.valueStackFillRatio : leg.vm ? cfg.valueMigrationFillRatio : leg.noun === 'gamma level' ? cfg.gammaFillRatio : leg.noun === 'session level' ? cfg.sessionFillRatio : leg.noun === 'ib level' ? cfg.ibFillRatio : cfg.fibFillRatio;
   return own > 0 ? own : cfg.stackRatio;
+}
+
+/** The `…TrendUsed` and `…VwapSide` settings of a leg's location: gamma levels and previous-session levels only. */
+export function turnModesOf(cfg: Partial<ArStrategyCfg>, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): { used: ValueBiasMode; vwap: ValueBiasMode } {
+  const mode = (m: unknown): ValueBiasMode => (m === 'tag' || m === 'block' ? m : 'off');
+  if (leg.fvg || leg.wk || leg.eq || leg.cp || leg.vs || leg.vm) return { used: 'off', vwap: 'off' };
+  if (leg.noun === 'gamma level') return { used: mode(cfg.gammaTrendUsed), vwap: mode(cfg.gammaVwapSide) };
+  if (leg.noun === 'session level') return { used: mode(cfg.sessionTrendUsed), vwap: mode(cfg.sessionVwapSide) };
+  return { used: 'off', vwap: 'off' };
 }
 
 /** The value-migration bias a leg's location uses (`fibValueBias` …); the value-migration location has none. */
@@ -2298,6 +2340,9 @@ function runArStrategyOne(
   const structSecs = cfg.structTf > 0 ? cfg.structTf : 14400;
   const tf = tfName(structSecs);
   const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, structSecs, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
+  // `…TrendUsed`: the structure timeframe's last confirmed move, read only when a location asks for it
+  const usedOn = [cfg.gammaTrendUsed, cfg.sessionTrendUsed].some((m) => m === 'tag' || m === 'block');
+  const moves4h = structural && usedOn ? tfAsOf(bars, chartSecs, timeZone, structSecs, (b) => trendMoves(b, swings(b, cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult).pivots)) : null;
   const struct1h = structural && structSecs !== 3600 ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
   const dayRange =
     structural && cfg.chopRule === 'day'
@@ -2325,6 +2370,8 @@ function runArStrategyOne(
     valueBias?: 'with' | 'against';
     /** `ArTrade.mtfBias`, carried to the fill. */
     mtfBias?: ArTrade['mtfBias'];
+    /** `ArTrade.trendUsed` / `wrongVwap`, carried to the fill. */
+    turn: Pick<ArTrade, 'trendUsed' | 'wrongVwap'>;
     leg: Leg;
     dir: 'long' | 'short';
     limit: number;
@@ -2837,6 +2884,7 @@ function runArStrategyOne(
           if (pending.against) open.against = pending.against;
           if (pending.valueBias) open.valueBias = pending.valueBias;
           if (pending.mtfBias) open.mtfBias = pending.mtfBias;
+          Object.assign(open, pending.turn);
           pending = null;
           // the fill candle can still stop out (conservatively, never reach the target on the same candle); a candle that
           // opened past the stop filled the order at its open, already beyond the stop, so it exits there, not at the stop
@@ -3616,6 +3664,14 @@ function runArStrategyOne(
         const vmFlipped = leg.vm === true && vFlip && vr != null && vr.bias !== (long ? 'up' : 'down');
         // `mtfBias`: this direction against the lower and higher timeframes' sentiment
         const mSide = mtf ? mtfSide(mtf, dir) : null;
+        // `…TrendUsed`: the 4h read points this way, but most of the move it was read from is gone
+        const turnModes = turnModesOf(cfg, leg);
+        const back = turnModes.used !== 'off' && struct4h?.[i]?.dir === (long ? 'bull' : 'bear') ? givenBack(moves4h?.[i], dir, b.close) : null;
+        const used = back != null && back >= cfg.trendUsedShare ? back : null;
+        // `…VwapSide`: this close against the session's volume-weighted average price so far
+        const dayVwap = turnModes.vwap !== 'off' && vwapVol > 0 ? vwapPv / vwapVol : null;
+        const badVwap = wrongSideOfVwap(dir, b.close, dayVwap) ? dayVwap : null;
+        const turn: Pick<ArTrade, 'trendUsed' | 'wrongVwap'> = { ...(used != null ? { trendUsed: used } : {}), ...(badVwap != null ? { wrongVwap: badVwap } : {}) };
         const buffer = (a14[i] ?? Math.abs(ext.high - ext.low)) * cfg.stopBuffer;
         // continuation: the stop goes past the stack candle, the entry is the retest's close or the stack's edge
         const cont = read.cont;
@@ -3735,6 +3791,10 @@ function runArStrategyOne(
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'environment', reason: `${VALUE_BIAS_REFUSAL}: ${flipWords(vr!)}: no ${dir}` });
         } else if (mtf && mtfMode === 'block' && mSide !== 'with') {
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'environment', reason: `${MTF_REFUSAL}: ${mtfGroupWords(mtf, 'lower')}, ${mtfGroupWords(mtf, 'higher')}: no ${dir}` });
+        } else if (turnModes.used === 'block' && used != null) {
+          skips.push({ index: i, price: bars[i]!.close, dir, step: 'environment', reason: `${USED_REFUSAL}: price is back over ${Math.round(used * 100)}% of the last ${tf} ${long ? 'rise' : 'fall'}: no ${dir}` });
+        } else if (turnModes.vwap === 'block' && badVwap != null) {
+          skips.push({ index: i, price: bars[i]!.close, dir, step: 'environment', reason: `${VWAP_REFUSAL}: close ${b.close.toFixed(2)} is ${long ? 'below' : 'above'} ${badVwap.toFixed(2)}: no ${dir}` });
         } else if (!Number.isFinite(target)) {
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'path', reason: `no level ${long ? 'above' : 'below'} the entry ${entryPx.toFixed(2)} to target: no trade` });
         } else if (long ? target <= entryPx : target >= entryPx) {
@@ -3760,13 +3820,14 @@ function runArStrategyOne(
             if (checks.environment.counter) open.against = checks.environment.counter;
             if (vBias) open.valueBias = vBias;
             if (mSide) open.mtfBias = mSide;
+            Object.assign(open, turn);
           }
         } else {
           if (cfg.targetR > 0 && !k41n && !eqHis) target = fixedTarget(dir, entryPx, stop, target);
           // his FVG order has no time limit ("we want to see it come back, we need to be patient", k41n 14:44): it rests
           // until the flat time. His own fill came 4 candles after the flip (17:40 → 18:00), past the usual 3
           const wait = k41n || eqHis ? Math.max(1, Math.ceil(((cfg.flatAt - closesAt) * 60) / chartSecs)) : cfg.entryWait;
-          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + wait, warnings: decision.warnings, rule, flow, gamma, touch, against: checks.environment.counter, ...(vBias ? { valueBias: vBias } : {}), ...(mSide ? { mtfBias: mSide } : {}) };
+          pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + wait, warnings: decision.warnings, rule, flow, gamma, touch, turn, against: checks.environment.counter, ...(vBias ? { valueBias: vBias } : {}), ...(mSide ? { mtfBias: mSide } : {}) };
         }
         // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
         if (skips.length > skipsBefore) ends.push({ index: i, dir, source: sourceOf(leg), where: locName(leg), flipped: true, why: refusalOf(skips[skips.length - 1]!, checks.environment), note: skips[skips.length - 1]!.reason });

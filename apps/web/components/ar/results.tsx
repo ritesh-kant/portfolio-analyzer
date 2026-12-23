@@ -16,7 +16,7 @@ import {
 import { locationFocusOf, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { REFUSALS, SOURCE_NAMES } from '../tv/location-funnel';
-import { CounterTag, MtfBiasTag, OverlapTag, ValueBiasTag } from '../tv/location-tag';
+import { CounterTag, MtfBiasTag, TurnTags, OverlapTag, ValueBiasTag } from '../tv/location-tag';
 import { link, money, plural, tone } from './ui';
 
 export interface Side {
@@ -175,6 +175,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
                         <CounterTag against={trade.against} />
                         <ValueBiasTag bias={trade.valueBias} />
                         <MtfBiasTag bias={trade.mtfBias} />
+                        <TurnTags trade={trade} />
                         {overlap && <span className="ml-1"><OverlapTag kind={overlap} /></span>}
                       </td>
                       <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}</td>

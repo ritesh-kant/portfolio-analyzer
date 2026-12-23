@@ -646,6 +646,9 @@ function DpdFields({ cfg, onChange }: { cfg: IndicatorCfg; onChange: (c: Indicat
 type ValueBiasKey = 'fibValueBias' | 'gammaValueBias' | 'sessionValueBias' | 'valueStackValueBias' | 'ibValueBias';
 type ValueFlipKey = 'fibValueFlip' | 'gammaValueFlip' | 'sessionValueFlip' | 'valueStackValueFlip' | 'ibValueFlip' | 'valueMigrationFlip';
 
+/** Warnings that the market has turned (`market-turn.ts`), per location. */
+type TurnKey = 'gammaTrendUsed' | 'sessionTrendUsed' | 'gammaVwapSide' | 'sessionVwapSide';
+
 type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib' | 'eqhInsideFib' | 'compositeInsideFib';
 type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio' | 'eqhFillRatio' | 'compositeFillRatio';
 
@@ -662,6 +665,7 @@ const GROUP_KEYS = {
     'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'allowOverlap',
     'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib',
     'equalHighs', 'eqhTrade', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib',
+    'gammaTrendUsed', 'sessionTrendUsed', 'trendUsedShare', 'gammaVwapSide', 'sessionVwapSide',
     'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
@@ -900,6 +904,17 @@ export function ArStrategyFields({
           return !on ? null : mode === 'block' ? `no ${name} trade against value migration${f}` : mode === 'tag' ? `${name} trades tagged with / against value${f}` : null;
         },
         ),
+        ...([
+          ['gamma', v.gammaLocations, v.gammaTrendUsed, v.gammaVwapSide],
+          ['session-level', v.sessionLevels === 'on', v.sessionTrendUsed, v.sessionVwapSide],
+        ] as const).flatMap(([name, on, used, vwap]) =>
+          !on
+            ? []
+            : [
+                used === 'block' ? `no ${name} trade once the 4h trend is mostly given back` : used === 'tag' ? `${name} trades labelled when the 4h trend is mostly given back` : null,
+                vwap === 'block' ? `no ${name} trade on the wrong side of VWAP` : vwap === 'tag' ? `${name} trades labelled on the wrong side of VWAP` : null,
+              ],
+        ),
         v.valueStack === true ? `stacked value-area highs${nested(v.valueStackInsideFib)}` : null,
         v.ibLevels ? `first-hour range (${v.ibMinutes} min${v.ibVwap ? ', VWAP at the middle' : ''})${nested(v.ibInsideFib)}` : null,
         fvgOn ? `thin fair value gaps (${fvgMode(v) === 'first' ? 'first after the opening range' : 'every thin gap'})` : null,
@@ -1032,6 +1047,46 @@ export function ArStrategyFields({
     (compositeOn && v.compositeInsideFib !== false);
   /** The location settings as saved before the nested model: Fib zones traded, every level on its own. */
   const legacyLocations = v.fibZones && !v.gammaInsideFib && !v.sessionInsideFib && !v.valueMigrationInsideFib && !v.valueStackInsideFib && !v.ibInsideFib;
+  /** Off / label / no trade for the two signs that the market has turned; each location has its own. */
+  const turnSelect = (key: TurnKey, label: string) => (
+    <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+      {label}
+      <select value={v[key] ?? 'off'} onChange={(e) => set({ [key]: e.target.value as ValueBiasMode })} {...controlStyle(key, 'w-40')}>
+        <option value="off">Off</option>
+        <option value="tag">Label only</option>
+        <option value="block">No trade</option>
+      </select>
+    </label>
+  );
+  const turnFilters = (usedKey: TurnKey, vwapKey: TurnKey) => (
+    <>
+      {turnSelect(usedKey, '4h trend mostly given back')}
+      {(v[usedKey] ?? 'off') !== 'off' && (
+        <>
+          <NumberField
+            label="Counts from (share of the 4h move given back)"
+            changed={changed('trendUsedShare')}
+            value={v.trendUsedShare}
+            min={0.1}
+            step={0.05}
+            onChange={(n) => set({ trendUsedShare: Math.max(0.1, n) })}
+          />
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            The 4h trend still points this way, but price has given back most of the move it was read from: a buy in a
+            falling market, or a short in a rising one. The share is the same for gamma and previous-session levels. Ours,
+            not from his videos.
+          </div>
+        </>
+      )}
+      {turnSelect(vwapKey, 'Wrong side of the day’s VWAP')}
+      {(v[vwapKey] ?? 'off') !== 'off' && (
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          A buy confirmed below the day&apos;s volume-weighted average price, or a short confirmed above it. Ours, not from
+          his videos.
+        </div>
+      )}
+    </>
+  );
   const zoneFilters = (
     outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside' | 'valueMigrationRequireOutside' | 'valueStackRequireOutside' | null,
     stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack' | 'ibRequireStack' | 'valueMigrationRequireStack' | 'valueStackRequireStack',
@@ -1599,7 +1654,7 @@ export function ArStrategyFields({
             : 'Off: Fib zones are not traded. The week range and swings are still followed, so the week range still sets the trend.',
           tips: { on: 'On: a Fib zone is also traded by itself. Click to use it only as the frame for levels inside it', off: 'Off: click to also trade a Fib zone by itself' },
         })}
-        {sub('Gamma levels', ['gammaInsideFib', 'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaPlanHvl', 'gammaDeadShare', 'gammaRequireOutside', 'gammaRequireStack', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip'], <>
+        {sub('Gamma levels', ['gammaInsideFib', 'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaPlanHvl', 'gammaDeadShare', 'gammaRequireOutside', 'gammaRequireStack', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip', 'gammaTrendUsed', 'gammaVwapSide', 'trendUsedShare'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Gamma read from
           <select
@@ -1670,12 +1725,13 @@ export function ArStrategyFields({
         </div>
         {insideFibCheck('gammaInsideFib', 'a gamma level (HVL, C1, P1, stacked strike)')}
         {zoneFilters('gammaRequireOutside', 'gammaRequireStack', 'Zone must sit outside the previous session’s value area', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip')}
+        {turnFilters('gammaTrendUsed', 'gammaVwapSide')}
         </>, {
           on: v.gammaLocations,
           onChange: (on) => set({ gammaLocations: on }),
           offNote: 'Off as locations: the HVL, C1, P1 and stacked strikes are not traded. Gamma still sets the targets and the positive-gamma management, with the settings shown when this is on.',
         })}
-        {sub('Previous-session levels (test)', ['sessionInsideFib', 'sessionLevels', 'sessionProfile', 'sessionLvn', 'sessionRequireOutside', 'sessionRequireStack', 'sessionFillRatio', 'sessionValueBias', 'sessionValueFlip'], <>
+        {sub('Previous-session levels (test)', ['sessionInsideFib', 'sessionLevels', 'sessionProfile', 'sessionLvn', 'sessionRequireOutside', 'sessionRequireStack', 'sessionFillRatio', 'sessionValueBias', 'sessionValueFlip', 'sessionTrendUsed', 'sessionVwapSide', 'trendUsedShare'], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           On: the previous session&apos;s high and low (PDH / PDL) and its VAH / POC / VAL are locations too, each a zone as
           wide as the gamma level band (ours).
@@ -1700,6 +1756,7 @@ export function ArStrategyFields({
         />
         {insideFibCheck('sessionInsideFib', "a previous session's level (PDH / PDL, VAH / POC / VAL)")}
         {zoneFilters('sessionRequireOutside', 'sessionRequireStack', 'Zone must sit outside the previous session’s value area', 'sessionFillRatio', 'sessionValueBias', 'sessionValueFlip')}
+        {turnFilters('sessionTrendUsed', 'sessionVwapSide')}
         </>, {
           on: v.sessionLevels === 'on',
           onChange: (on) => set({ sessionLevels: on ? 'on' : 'off' }),

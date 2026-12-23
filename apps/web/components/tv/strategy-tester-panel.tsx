@@ -32,7 +32,7 @@ import {
 } from '../../lib/tv/strategy-tester';
 import { wallClock } from '../../lib/tv/timeframes';
 import { FooterPopover } from './footer-popover';
-import { CounterTag, LocationTag, MtfBiasTag, ValueBiasTag } from './location-tag';
+import { CounterTag, LocationTag, MtfBiasTag, TurnTags, ValueBiasTag } from './location-tag';
 import { NumberField } from './indicator-dialog';
 import { SETTING } from './setting-names';
 
@@ -642,7 +642,7 @@ function TradesTable({
             <td className={td} style={{ color: t.dir === 'long' ? UP : DOWN }}>
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
-            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /><MtfBiasTag bias={t.mtfBias} /></td>
+            <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /><MtfBiasTag bias={t.mtfBias} /><TurnTags trade={t} /></td>
             <td className={td}>{OUT[t.outcome]}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}

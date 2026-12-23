@@ -76,6 +76,28 @@ export function MtfBiasTag({ bias }: { bias?: keyof typeof MTF_TAG }) {
   );
 }
 
+/**
+ * Amber warnings that the market had turned (`…TrendUsed`, `…VwapSide`): the 4h trend mostly given back, and the wrong
+ * side of the day's VWAP. Nothing when the settings are off or the trade had neither.
+ */
+export function TurnTags({ trade: { trendUsed, wrongVwap } }: { trade: { trendUsed?: number; wrongVwap?: number } }) {
+  const color = '#ff9800';
+  const pills = [
+    trendUsed != null && { text: `4h move ${Math.round(trendUsed * 100)}% gone`, title: `The 4h trend still pointed this way, but price had given back ${Math.round(trendUsed * 100)}% of its last move at entry` },
+    wrongVwap != null && { text: 'Wrong side of VWAP', title: `Bought below, or sold short above, the day's volume-weighted average price (${wrongVwap.toFixed(2)} at entry)` },
+  ].filter((p) => p !== false);
+  return pills.map(({ text, title }) => (
+    <span
+      key={text}
+      title={title}
+      className="ml-1 inline-block whitespace-nowrap rounded-full border px-1.5 text-[10px] leading-4 align-middle"
+      style={{ color, borderColor: `${color}55`, backgroundColor: `${color}1a` }}
+    >
+      {text}
+    </span>
+  ));
+}
+
 const OVERLAPS = {
   overlap: { text: 'Overlap', color: '#f0b429', title: 'Another of these trades was open at the same time' },
   duplicate: { text: 'Duplicate', color: '#f0b429', title: 'The same trade (same side, same candle) was also found by another location: it is counted once for each' },

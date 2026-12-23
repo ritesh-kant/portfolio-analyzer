@@ -66,6 +66,10 @@ function location(c: ArStrategyCfg, on: ReturnType<typeof sources>): string {
     `Waits for price to reach ${on.length === 1 ? 'this place' : 'one of these places'}.`,
     inFib.length ? `${inFib.length === on.length ? 'Only' : `${names(inFib)} only`} inside the Fib zone.` : null,
     stack.length ? `${stack.length === on.length ? 'Needs' : `${names(stack)} also needs`} a stack of one-sided orders there.` : null,
+    c.gammaLocations && c.gammaTrendUsed === 'block' ? 'Skips gamma levels once most of the main trend’s last move is gone.' : null,
+    c.sessionLevels === 'on' && c.sessionTrendUsed === 'block' ? 'Skips yesterday’s levels once most of the main trend’s last move is gone.' : null,
+    c.gammaLocations && c.gammaVwapSide === 'block' ? 'At gamma levels, buys only above the day’s average price and shorts only below it.' : null,
+    c.sessionLevels === 'on' && c.sessionVwapSide === 'block' ? 'At yesterday’s levels, buys only above the day’s average price and shorts only below it.' : null,
     c.levelFailure ? 'When a level breaks, it may trade the break.' : null,
   ].filter(Boolean).join(' ');
 }

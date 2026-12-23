@@ -39,6 +39,9 @@ export interface RecordedTrade {
   valueBias?: 'with' | 'against';
   /** The multi-timeframe bias at entry (`ArTrade.mtfBias`). */
   mtfBias?: 'with' | 'against' | 'mixed';
+  /** Warnings that the market had turned (`ArTrade.trendUsed`, `wrongVwap`; their settings on). */
+  trendUsed?: number;
+  wrongVwap?: number;
   /** A thin fair value gap trade: the gap, so the chart can draw it (`ArTrade.fvg`, with c1 as a time). */
   fvg?: import('./trade-focus').TradeGap;
 }
@@ -64,6 +67,9 @@ export interface FunnelLocation {
   valueBias?: 'with' | 'against';
   /** Traded: the multi-timeframe bias at entry (`ArTrade.mtfBias`, `mtfBias` on). */
   mtfBias?: 'with' | 'against' | 'mixed';
+  /** Traded: warnings that the market had turned (`ArTrade.trendUsed`, `wrongVwap`). */
+  trendUsed?: number;
+  wrongVwap?: number;
   /** The checklist's words for the refusal. */
   note?: string;
 }
@@ -112,7 +118,7 @@ export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: Source
 
 /** His steps after a location is reached, and the refusals that belong to each. */
 export const DROP_STEPS = [
-  { key: 'market', name: 'Market read', checks: ['trend', 'sideways', 'choppy', 'volume', 'data', 'mtf'] },
+  { key: 'market', name: 'Market read', checks: ['trend', 'sideways', 'choppy', 'volume', 'data', 'mtf', 'used', 'vwap'] },
   { key: 'path', name: 'Path', checks: ['location', 'room', 'reward'] },
   { key: 'entry', name: 'Entry', checks: ['stack', 'time', 'order', 'busy'] },
 ] as const satisfies readonly { key: string; name: string; checks: readonly RefusalKey[] }[];
