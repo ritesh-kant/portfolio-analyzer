@@ -1,6 +1,6 @@
 import { SETTING } from '../../components/tv/setting-names.ts';
 import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
-import { type ArStrategyCfg, type LocationSource, fvgMode, mtfBiasMode, weeklyMode } from '../tv/ar-strategy.ts';
+import { type ArStrategyCfg, type LocationSource, fvgMode, LOCATION_SOURCES, mtfBiasMode, turnModesOf, weeklyMode } from '../tv/ar-strategy.ts';
 import type { PhoneTag } from './tag.ts';
 
 /**
@@ -62,14 +62,13 @@ function location(c: ArStrategyCfg, on: ReturnType<typeof sources>): string {
   if (!on.length) return 'Every location is off, so it takes no trades.';
   const names = (xs: typeof on) => and(xs.map((s) => LOCATION_TAGS[s.id].text));
   const inFib = on.filter((s) => s.inFib), stack = on.filter((s) => s.stack);
+  const used = on.filter((s) => turnModesOf(c, s.id).used === 'block'), vwap = on.filter((s) => turnModesOf(c, s.id).vwap === 'block');
   return [
     `Waits for price to reach ${on.length === 1 ? 'this place' : 'one of these places'}.`,
     inFib.length ? `${inFib.length === on.length ? 'Only' : `${names(inFib)} only`} inside the Fib zone.` : null,
     stack.length ? `${stack.length === on.length ? 'Needs' : `${names(stack)} also needs`} a stack of one-sided orders there.` : null,
-    c.gammaLocations && c.gammaTrendUsed === 'block' ? 'Skips gamma levels once most of the main trend’s last move is gone.' : null,
-    c.sessionLevels === 'on' && c.sessionTrendUsed === 'block' ? 'Skips yesterday’s levels once most of the main trend’s last move is gone.' : null,
-    c.gammaLocations && c.gammaVwapSide === 'block' ? 'At gamma levels, buys only above the day’s average price and shorts only below it.' : null,
-    c.sessionLevels === 'on' && c.sessionVwapSide === 'block' ? 'At yesterday’s levels, buys only above the day’s average price and shorts only below it.' : null,
+    used.length ? `${used.length === on.length ? 'Skips' : `At ${names(used)}, skips`} a trade once most of the main trend’s last move is gone.` : null,
+    vwap.length ? `${vwap.length === on.length ? 'Buys' : `At ${names(vwap)}, buys`} only above the day’s average price and shorts only below it.` : null,
     c.levelFailure ? 'When a level breaks, it may trade the break.' : null,
   ].filter(Boolean).join(' ');
 }
@@ -137,7 +136,7 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   sessionRequireStack: 'Previous-day: stacked orders',
 };
 
-const SHARES = new Set<string>(['gammaDeadShare', 'flipShare', 'rangeShare', 'range2Share', 'edgeShare', 'counterRank', 'valueStackSpread', 'gammaBreakeven']);
+const SHARES = new Set<string>(['gammaDeadShare', 'flipShare', 'rangeShare', 'range2Share', 'edgeShare', 'counterRank', 'valueStackSpread', 'gammaBreakeven', ...LOCATION_SOURCES.map((s) => `${s}TrendUsedShare`)]);
 const CLOCKS = new Set<string>(['windowStart', 'windowEnd', 'flatAt']);
 /** Settings the trader never uses: the location model's stamp, fixed ones, and the continuation test. */
 const UNUSED = /^(locVersion|gamma|footprint|continuation|cont[A-Z].*|ibRead)$/;

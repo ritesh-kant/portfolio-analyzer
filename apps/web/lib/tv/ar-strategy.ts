@@ -167,7 +167,35 @@ import { VALUE_AREA, type VolumeProfile, buildProfile, profileOver, valueAreaOf 
  * tighter in positive gamma) need data we don't have. R stays measured against the initial stop.
  */
 
-export interface ArStrategyCfg {
+/**
+ * Every way the strategy finds a location. A new one is added here: its own market-turn settings (`LocationTurnCfg`:
+ * defaults, names, chart-only list) come with it, and the type checker and `ar-market-turn.test.mjs` name what is still
+ * missing (its pill, the settings in its card).
+ */
+export const LOCATION_SOURCES = ['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly', 'eqh', 'composite'] as const;
+type Source = (typeof LOCATION_SOURCES)[number];
+/**
+ * Two signs that the market has turned against the trade (`market-turn.ts`, 2026-12-23, OURS), set for each location by
+ * itself: no location reads another's. Measured on gamma and previous-session levels.
+ * - `<source>TrendUsed`, the trend is mostly given back: the structure timeframe (4h) still points the trade's way, but
+ *   price has given back at least `<source>TrendUsedShare` of that trend's last confirmed move, so the read is old news
+ *   (TCS 2026-12-23 13:15: "4h up" from the swings of 3 and 9 December, 97% of the move gone). A trade taken against the
+ *   4h trend (`gammaCounter`) is never marked: it does not lean on the trend.
+ * - `<source>VwapSide`, the wrong side of the day's average price: the confirming candle closes below the session VWAP for
+ *   a long, above it for a short. Marks nothing without volume.
+ * 'off' (default): not read, trades exactly as before. 'tag': trades are unchanged and carry `trendUsed` / `wrongVwap`.
+ * 'block': refused (`RefusalKey` 'used' / 'vwap').
+ */
+export type LocationTurnCfg = Record<`${Source}TrendUsed` | `${Source}VwapSide`, ValueBiasMode> & Record<`${Source}TrendUsedShare`, number>;
+export type LocationTurnKey = keyof LocationTurnCfg;
+/** 0.886 = the far edge of his Fib zone, past which his own range read says "structure may be turning"; using it here is OURS. */
+const TREND_USED_SHARE = 0.886;
+const LOCATION_TURN_DEFAULTS = Object.fromEntries(
+  LOCATION_SOURCES.flatMap((s) => [[`${s}TrendUsed`, 'off'], [`${s}TrendUsedShare`, TREND_USED_SHARE], [`${s}VwapSide`, 'off']]),
+) as LocationTurnCfg;
+export const LOCATION_TURN_KEYS = Object.keys(LOCATION_TURN_DEFAULTS) as readonly LocationTurnKey[];
+
+export interface ArStrategyCfg extends LocationTurnCfg {
   /** Swing size, × ATR 14 of the chart's candles. */
   swingMult: number;
   /**
@@ -761,26 +789,6 @@ export interface ArStrategyCfg {
   valueStackValueBias: ValueBiasMode;
   ibValueBias: ValueBiasMode;
   /**
-   * The trend is mostly given back (2026-12-23, OURS, `market-turn.ts`): the structure timeframe (4h) still points the
-   * trade's way, but price has given back at least `trendUsedShare` of that trend's last confirmed move, so the read is
-   * old news (TCS 2026-12-23 13:15: "4h up" from the swings of 3 and 9 December, 97% of the move gone). Set per
-   * location: gamma levels and previous-session levels, the two it was measured on. A trade taken against the 4h trend
-   * (`gammaCounter`) is never marked: it does not lean on the trend.
-   * 'off' (default): not read, trades exactly as before. 'tag': trades are unchanged and carry `trendUsed`.
-   * 'block': refused (`RefusalKey` 'used').
-   */
-  gammaTrendUsed: ValueBiasMode;
-  sessionTrendUsed: ValueBiasMode;
-  /** `…TrendUsed`: the share of the move given back from which it counts. 0.886 = the far edge of his Fib zone, past which his own range read says "structure may be turning"; using it here is OURS. */
-  trendUsedShare: number;
-  /**
-   * The wrong side of the day's average price (2026-12-23, OURS): the confirming candle closes below the session VWAP
-   * for a long, above it for a short. Per location and off / tag / block, as `gammaTrendUsed`: 'tag' trades carry
-   * `wrongVwap`, 'block' refuses them (`RefusalKey` 'vwap'). Marks nothing without volume.
-   */
-  gammaVwapSide: ValueBiasMode;
-  sessionVwapSide: ValueBiasMode;
-  /**
    * His condition after a break higher (`eFWFD_fpW1Q` 12:44–13:07, the same idea at 6:02–6:47): "if we are going to be
    * successful in searching for value higher … then we would realistically want to hold above prior value. In the
    * event that we actually accept below prior value and we build value down here, we build participation down here,
@@ -1145,11 +1153,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   sessionValueBias: 'off',
   valueStackValueBias: 'off',
   ibValueBias: 'off',
-  gammaTrendUsed: 'off',
-  sessionTrendUsed: 'off',
-  trendUsedShare: 0.886,
-  gammaVwapSide: 'off',
-  sessionVwapSide: 'off',
+  ...LOCATION_TURN_DEFAULTS,
   fibValueFlip: false,
   gammaValueFlip: false,
   sessionValueFlip: false,
@@ -1474,8 +1478,8 @@ export interface TradeFvg {
   pocket: { lo: number; hi: number };
 }
 
-/** The four ways the strategy finds a location. */
-export type LocationSource = 'fib' | 'gamma' | 'session' | 'ib' | 'value' | 'stack' | 'fvg' | 'weekly' | 'eqh' | 'composite';
+/** The ways the strategy finds a location (`LOCATION_SOURCES`). */
+export type LocationSource = (typeof LOCATION_SOURCES)[number];
 
 /** `weeklyLevels`: off, the developing week (his), or the last finished week. */
 export type WeeklyMode = 'off' | 'developing' | 'last';
@@ -1877,13 +1881,10 @@ export function fillRatioOf(cfg: ArStrategyCfg, leg: Pick<Leg, 'noun' | 'vm' | '
   return own > 0 ? own : cfg.stackRatio;
 }
 
-/** The `…TrendUsed` and `…VwapSide` settings of a leg's location: gamma levels and previous-session levels only. */
-export function turnModesOf(cfg: Partial<ArStrategyCfg>, leg: Pick<Leg, 'noun' | 'vm' | 'vs' | 'fvg' | 'wk' | 'eq' | 'cp'>): { used: ValueBiasMode; vwap: ValueBiasMode } {
+/** A location's own market-turn settings (`LocationTurnCfg`). */
+export function turnModesOf(cfg: Partial<ArStrategyCfg>, source: LocationSource): { used: ValueBiasMode; share: number; vwap: ValueBiasMode } {
   const mode = (m: unknown): ValueBiasMode => (m === 'tag' || m === 'block' ? m : 'off');
-  if (leg.fvg || leg.wk || leg.eq || leg.cp || leg.vs || leg.vm) return { used: 'off', vwap: 'off' };
-  if (leg.noun === 'gamma level') return { used: mode(cfg.gammaTrendUsed), vwap: mode(cfg.gammaVwapSide) };
-  if (leg.noun === 'session level') return { used: mode(cfg.sessionTrendUsed), vwap: mode(cfg.sessionVwapSide) };
-  return { used: 'off', vwap: 'off' };
+  return { used: mode(cfg[`${source}TrendUsed`]), share: cfg[`${source}TrendUsedShare`] ?? TREND_USED_SHARE, vwap: mode(cfg[`${source}VwapSide`]) };
 }
 
 /** The value-migration bias a leg's location uses (`fibValueBias` …); the value-migration location has none. */
@@ -2341,7 +2342,7 @@ function runArStrategyOne(
   const tf = tfName(structSecs);
   const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, structSecs, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
   // `…TrendUsed`: the structure timeframe's last confirmed move, read only when a location asks for it
-  const usedOn = [cfg.gammaTrendUsed, cfg.sessionTrendUsed].some((m) => m === 'tag' || m === 'block');
+  const usedOn = LOCATION_SOURCES.some((s) => turnModesOf(cfg, s).used !== 'off');
   const moves4h = structural && usedOn ? tfAsOf(bars, chartSecs, timeZone, structSecs, (b) => trendMoves(b, swings(b, cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult).pivots)) : null;
   const struct1h = structural && structSecs !== 3600 ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
   const dayRange =
@@ -3665,9 +3666,9 @@ function runArStrategyOne(
         // `mtfBias`: this direction against the lower and higher timeframes' sentiment
         const mSide = mtf ? mtfSide(mtf, dir) : null;
         // `…TrendUsed`: the 4h read points this way, but most of the move it was read from is gone
-        const turnModes = turnModesOf(cfg, leg);
+        const turnModes = turnModesOf(cfg, sourceOf(leg));
         const back = turnModes.used !== 'off' && struct4h?.[i]?.dir === (long ? 'bull' : 'bear') ? givenBack(moves4h?.[i], dir, b.close) : null;
-        const used = back != null && back >= cfg.trendUsedShare ? back : null;
+        const used = back != null && back >= turnModes.share ? back : null;
         // `…VwapSide`: this close against the session's volume-weighted average price so far
         const dayVwap = turnModes.vwap !== 'off' && vwapVol > 0 ? vwapPv / vwapVol : null;
         const badVwap = wrongSideOfVwap(dir, b.close, dayVwap) ? dayVwap : null;

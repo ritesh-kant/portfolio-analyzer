@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, runArStrategy, turnModesOf } from './ar-strategy.ts';
+import { readFileSync } from 'node:fs';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, LOCATION_SOURCES, LOCATION_TURN_KEYS, runArStrategy, turnModesOf } from './ar-strategy.ts';
 import { CHART_ONLY_KEYS, cleanCfg, traderPart, untestedLive } from './ar-shared.ts';
+import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
+import { SETTING } from '../../components/tv/setting-names.ts';
 import { givenBack, trendMoves, wrongSideOfVwap } from './market-turn.ts';
 
-// `…TrendUsed` and `…VwapSide`: a level traded with a 4h trend that is mostly given back, or on the wrong side of VWAP.
+// `<source>TrendUsed` and `<source>VwapSide`: a level traded with a 4h trend that is mostly given back, or on the wrong side of VWAP.
 
 const IST = 'Asia/Kolkata';
-const KEYS = ['gammaTrendUsed', 'sessionTrendUsed', 'gammaVwapSide', 'sessionVwapSide'];
 const P = (index, kind, price, confirmedAt) => ({ index, kind, price, confirmedAt });
 
 test('the TCS case: up move 2497.10 → 2759.30, 97% given back at 2505.40', () => {
@@ -36,19 +38,37 @@ test('VWAP: below it is wrong for a long, above it for a short; no VWAP marks no
   assert.equal(wrongSideOfVwap('long', 99, null), false);
 });
 
-test('off by default everywhere, each location reads its own, other locations have none', () => {
-  for (const c of [AR_STRATEGY_DEFAULTS, arStrategyDefaults(IST)]) for (const k of KEYS) assert.equal(c[k], 'off', k);
-  const cfg = { gammaTrendUsed: 'block', sessionTrendUsed: 'tag', gammaVwapSide: 'tag', sessionVwapSide: 'block' };
-  assert.deepEqual(turnModesOf(cfg, { noun: 'gamma level' }), { used: 'block', vwap: 'tag' });
-  assert.deepEqual(turnModesOf(cfg, { noun: 'session level' }), { used: 'tag', vwap: 'block' });
-  for (const leg of [{ noun: 'week range' }, { noun: 'ib level' }, { noun: 'session level', wk: true }, { noun: 'session level', vm: true }]) assert.deepEqual(turnModesOf(cfg, leg), { used: 'off', vwap: 'off' });
-  assert.deepEqual(turnModesOf({ gammaTrendUsed: true }, { noun: 'gamma level' }), { used: 'off', vwap: 'off' });
+test('off by default at every location', () => {
+  for (const c of [AR_STRATEGY_DEFAULTS, arStrategyDefaults(IST), {}]) for (const source of LOCATION_SOURCES) assert.deepEqual(turnModesOf(c, source), { used: 'off', share: 0.886, vwap: 'off' }, source);
+});
+
+test('each location is independent: setting one changes no other', () => {
+  for (const source of LOCATION_SOURCES) {
+    const c = { ...AR_STRATEGY_DEFAULTS, [`${source}TrendUsed`]: 'block', [`${source}TrendUsedShare`]: 0.5, [`${source}VwapSide`]: 'tag' };
+    for (const other of LOCATION_SOURCES) assert.deepEqual(turnModesOf(c, other), other === source ? { used: 'block', share: 0.5, vwap: 'tag' } : { used: 'off', share: 0.886, vwap: 'off' }, `${source} → ${other}`);
+  }
+  // a preset saved on 2026-12-23 (gamma and previous-session only) keeps its choices; junk is off
+  assert.deepEqual(turnModesOf({ gammaTrendUsed: 'tag' }, 'gamma'), { used: 'tag', share: 0.886, vwap: 'off' });
+  assert.deepEqual(turnModesOf({ gammaTrendUsed: true, gammaVwapSide: 'common' }, 'gamma'), { used: 'off', share: 0.886, vwap: 'off' });
+});
+
+test('every location, a new one included, has its own settings, their names and the controls in its card', () => {
+  assert.deepEqual(Object.keys(LOCATION_TAGS).sort(), [...LOCATION_SOURCES].sort());
+  const page = readFileSync(new URL('../../components/tv/indicator-dialog.tsx', import.meta.url), 'utf8');
+  for (const source of LOCATION_SOURCES) {
+    for (const k of [`${source}TrendUsed`, `${source}TrendUsedShare`, `${source}VwapSide`]) {
+      assert.ok(k in AR_STRATEGY_DEFAULTS, k);
+      assert.ok(SETTING[k], `a name for ${k}`);
+    }
+    assert.ok(page.includes(`{turnFilters('${source}')}`), `the ${source} card shows its settings`);
+    assert.ok(page.includes(`...turnKeys('${source}')`), `the ${source} card counts and resets its settings`);
+  }
 });
 
 test('saved with a preset, listed before one goes live, never sent by the chart’s own edits', () => {
-  for (const k of [...KEYS, 'trendUsedShare']) assert.ok(CHART_ONLY_KEYS.includes(k), k);
-  assert.deepEqual(cleanCfg({ gammaTrendUsed: 'tag', trendUsedShare: 0.9 }), { gammaTrendUsed: 'tag', trendUsedShare: 0.9 });
-  assert.deepEqual(traderPart({ gammaVwapSide: 'block' }), {});
+  for (const k of LOCATION_TURN_KEYS) assert.ok(CHART_ONLY_KEYS.includes(k), k);
+  assert.deepEqual(cleanCfg({ gammaTrendUsed: 'tag', fibTrendUsedShare: 0.9 }), { gammaTrendUsed: 'tag', fibTrendUsedShare: 0.9 });
+  assert.deepEqual(traderPart({ gammaVwapSide: 'block', fibTrendUsed: 'tag' }), {});
   assert.ok(untestedLive({ gammaTrendUsed: 'block' }).includes('gammaTrendUsed'));
 });
 
@@ -76,7 +96,7 @@ const footprints = market.map((b) => {
   const d = (b.close >= b.open ? 1 : -1) * 40;
   return { poc: 0, levels: [{ price: b.close, bid: (100 - d) / 2, ask: (100 + d) / 2 }], delta: d, total: 100, step: 1, source: 'ticks' };
 });
-const CFG = { windowStart: 0, windowEnd: 1440, flatAt: 99999, sideways: 'warn', gammaCounter: 'warn', fibZones: false, sessionLevels: 'on', sessionRequireStack: false, sessionInsideFib: false, entry: 'close', chopRule: 'off', minVolume: 0, minRR: 0.1, locVersion: 2, trendUsedShare: 0.5 };
+const CFG = { windowStart: 0, windowEnd: 1440, flatAt: 99999, sideways: 'warn', gammaCounter: 'warn', fibZones: false, sessionLevels: 'on', sessionRequireStack: false, sessionInsideFib: false, entry: 'close', chopRule: 'off', minVolume: 0, minRR: 0.1, locVersion: 2, sessionTrendUsedShare: 0.5 };
 const go = (cfg) => runArStrategy(market, { timeZone: IST, chartSecs: M5, footprints, cfg: { ...CFG, ...cfg } });
 const plain = ({ trendUsed: _u, wrongVwap: _v, ...t }) => t;
 const off = go({});
@@ -97,8 +117,8 @@ for (const [key, field, why] of [['sessionTrendUsed', 'trendUsed', 'used'], ['se
     assert.ok(refused.length >= 1);
     // the first marked trade is refused on the very candle that confirmed it
     assert.ok(refused.some((e) => e.index === marked[0].confirmIndex));
-    // the gamma switch does not touch previous-session levels
-    assert.deepEqual(go({ [key.replace('session', 'gamma')]: 'block' }), off);
+    // no other location's switch touches previous-session levels
+    for (const other of LOCATION_SOURCES) if (other !== 'session') assert.deepEqual(go({ [key.replace('session', other)]: 'block' }), off, other);
   });
 }
 

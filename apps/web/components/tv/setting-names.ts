@@ -1,4 +1,14 @@
-import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
+import type { ArStrategyCfg, LocationTurnKey } from '../../lib/tv/ar-strategy';
+import { LOCATION_TAGS } from './location-tags.ts';
+
+/** Each location's own market-turn settings, named after its pill. */
+const LOCATION_TURNS = Object.fromEntries(
+  Object.entries(LOCATION_TAGS).flatMap(([source, { text }]) => [
+    [`${source}TrendUsed`, `${text}: 4h trend mostly given back`],
+    [`${source}TrendUsedShare`, `${text}: 4h trend given back, from this share`],
+    [`${source}VwapSide`, `${text}: wrong side of the day’s VWAP`],
+  ]),
+) as Record<LocationTurnKey, string>;
 
 /** Plain-word names of the strategy settings, for "what changed" on the AR Strategy page (/ar) and in the phone app. */
 export const SETTING: Record<keyof ArStrategyCfg, string> = {
@@ -95,11 +105,7 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   sessionValueBias: 'Previous-session: trades against value migration',
   valueStackValueBias: 'Stacked value-area highs: trades against value migration',
   ibValueBias: 'First-hour range: trades against value migration',
-  gammaTrendUsed: 'Gamma: 4h trend mostly given back',
-  sessionTrendUsed: 'Previous-session: 4h trend mostly given back',
-  trendUsedShare: '4h trend mostly given back: from this share',
-  gammaVwapSide: 'Gamma: wrong side of the day’s VWAP',
-  sessionVwapSide: 'Previous-session: wrong side of the day’s VWAP',
+  ...LOCATION_TURNS,
   fibValueFlip: 'Fib zone: value read flips during the session',
   gammaValueFlip: 'Gamma: value read flips during the session',
   sessionValueFlip: 'Previous-session: value read flips during the session',
