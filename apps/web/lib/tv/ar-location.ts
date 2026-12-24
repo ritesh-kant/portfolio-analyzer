@@ -18,6 +18,8 @@ const NOUNS: Record<string, LocationSource> = {
   'weekly level': 'weekly',
   'broken equal highs': 'eqh',
   'composite level': 'composite',
+  'US session level': 'us',
+  'older level': 'old',
 };
 
 /**

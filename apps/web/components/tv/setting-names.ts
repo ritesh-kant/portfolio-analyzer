@@ -137,6 +137,8 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   compositeRequireStack: '30-day composite: fill in a stacked-imbalance zone',
   compositeFillRatio: '30-day composite: stacked imbalance ratio',
   compositeInsideFib: '30-day composite: only inside the Fib zone',
+  usSessionLevels: 'Asia, London, overnight and regular-session levels as locations (US markets)',
+  oldLevels: 'Older highs and lows (weekly, daily, 4-hour) as locations',
   fvg: 'Thin fair value gaps as a location',
   fvgRequireOutside: 'Thin FVGs: zone outside the previous value area',
   fvgRequireStack: 'Thin FVGs: fill in a stacked-imbalance zone',

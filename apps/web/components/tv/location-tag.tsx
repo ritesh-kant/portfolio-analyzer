@@ -126,7 +126,7 @@ export function sourceCounts(trades: { source?: LocationSource }[]): Partial<Rec
 }
 
 export function LocationCounts({ counts }: { counts: Partial<Record<LocationSource, number>> }) {
-  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly', 'eqh', 'composite'] as const).filter((k) => counts[k]);
+  const present = (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'weekly', 'eqh', 'composite', 'us', 'old'] as const).filter((k) => counts[k]);
   if (!present.length) return null;
   return (
     <div className="mt-0.5 flex flex-wrap gap-1">
