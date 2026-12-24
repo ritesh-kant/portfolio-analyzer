@@ -5,13 +5,14 @@
  *
  *   node research/ar-research/tools/research.mjs status
  *   node research/ar-research/tools/research.mjs due          what the video study should do today: judge, idea or nothing
- *   node research/ar-research/tools/research.mjs lock R-001 --set key=value [--near key=value …] [--copy <separate copy>]
+ *   node research/ar-research/tools/research.mjs lock R-001 --set key=value [--near key=value …] [--base <preset>] [--copy <separate copy>]
  *   node research/ar-research/tools/research.mjs screen R-001      the old days, once
  *   node research/ar-research/tools/research.mjs judge             every waiting idea on the days since its lock
  *   node research/ar-research/tools/research.mjs drop  R-001 "<why>"
  *
  * `--near` = the same idea with slightly different numbers: a real effect does not vanish when a number moves a little.
- * Every idea counts, also the rejected ones. All limits below are our numbers, chosen before the first idea.
+ * `--base` = the preset the idea is tested on (`presets.md`): the usual one when left out, else one of BASES, as saved now.
+ * Every idea counts, whatever its base, also the rejected ones. All limits below are our numbers, chosen before the first idea.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -27,6 +28,8 @@ const TEST = !!process.env.AR_RESEARCH_TEST_DIR;
 const COMPARE = TEST ? path.join(HERE, 'fake-compare.mjs') : path.join(REPO, 'research/video-reviews/tools/compare.mjs');
 const LEDGER = path.join(HERE, 'ideas.json');
 const BASE = path.join(REPO, 'apps/signal-engine/data/ticks/ar-sessions/base-preset.json');
+/** The user's saved presets an idea may be tested on besides the usual base (2026-12-24, see presets.md). */
+const BASES = ['fib-his-rules', 'value-migration', 'stacked-value-area', 'weekly-value-area', 'broken-equal-highs', '30-day-composite', 'gamma', 'previous-session-levels'];
 /** New days decide only with this many changed trades, on this many trading days. Given up after MAX_DAYS. */
 const MIN_CHANGED = 30;
 const MIN_DAYS = 20;
@@ -93,8 +96,12 @@ if (cmd === 'lock') {
     if (part.length < 40) die(`"## ${h}" is missing or says too little`);
   }
   const take = (flag) => rest.flatMap((x, k) => (rest[k - 1] === flag ? [x] : []));
-  const [set, near, [copy]] = [take('--set'), take('--near'), take('--copy')];
+  const [set, near, [copy], bases] = [take('--set'), take('--near'), take('--copy'), take('--base')];
   if (!set.length || set.length > 2) die('one idea = one or two settings (--set key=value)');
+  if (bases.length > 1 || (rest.includes('--base') && !bases.length)) die('one idea has one base (--base <preset>)');
+  const [base] = bases;
+  if (base && !BASES.includes(base)) die(`"${base}" is not a preset for ideas: leave --base out for the usual one, or take ${BASES.join(', ')}`);
+  if (base && !body.includes(base)) die(`the idea's text does not name its base "${base}": say which one and why`);
   const pairs = (xs) => xs.map((s) => /^(\w+)=(.+)$/.exec(s)?.slice(1) ?? die(`"${s}" is not key=value`));
   const isNumber = (v) => v.trim() !== '' && Number.isFinite(Number(v));
   for (const [k, v] of pairs(set).filter(([, v]) => isNumber(v))) {
@@ -105,17 +112,23 @@ if (cmd === 'lock') {
   }
   const known = ideas.find((i) => i.set.join() === set.join() && !i.copy === !copy);
   if (known) die(`the same setting was tested as ${known.id} (${known.state})`);
-  if (!fs.existsSync(BASE)) die('no base preset: run compare.mjs --refresh-live');
+  if (!base && !fs.existsSync(BASE)) die('no base preset: run compare.mjs --refresh-live');
   const commit = execFileSync('git', ['-C', copy ? path.resolve(copy) : REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (!TEST) {
     const file = 'apps/web/lib/tv/ar-strategy.ts';
     const code = copy ? fs.readFileSync(path.join(path.resolve(copy), file), 'utf8') : execFileSync('git', ['-C', REPO, 'show', `${commit}:${file}`], { encoding: 'utf8', maxBuffer: 1 << 26 });
     for (const [k] of pairs([...set, ...near])) if (!new RegExp(`^\\s+${k}\\??:`, 'm').test(code)) die(`the strategy${copy ? ' in that copy' : ' as last committed'} has no setting "${k}": this idea needs code`);
   }
-  fs.copyFileSync(BASE, presetOf(id));
-  ideas.push({ id, title: (/^# (.+)$/m.exec(body)?.[1] ?? id).slice(0, 100), set, near, copy: copy ? path.resolve(copy) : null, commit, preset: JSON.parse(fs.readFileSync(BASE, 'utf8')).name, text: sha(body), day: today, state: 'locked' });
+  if (base) {
+    // straight into the idea's own copy: the usual base, which other tools read, is never switched
+    fs.rmSync(presetOf(id), { force: true });
+    const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', COMPARE, '--refresh-live', '--preset', base, '--version', 'saved', '--save-to', presetOf(id)], { cwd: REPO, encoding: 'utf8' });
+    if (!fs.existsSync(presetOf(id))) die(`the preset "${base}" could not be read: ${(r.stderr || r.stdout || '').trim().slice(-400)}`);
+  } else fs.copyFileSync(BASE, presetOf(id));
+  const preset = JSON.parse(fs.readFileSync(presetOf(id), 'utf8')).name;
+  ideas.push({ id, title: (/^# (.+)$/m.exec(body)?.[1] ?? id).slice(0, 100), set, near, copy: copy ? path.resolve(copy) : null, commit, preset, text: sha(body), day: today, state: 'locked' });
   save();
-  console.log(`${id} locked on ${today}: ${set.join(' ')}. Days after it are its real test`);
+  console.log(`${id} locked on ${today}: ${set.join(' ')}, tested on the preset ${preset}. Days after it are its real test`);
 } else if (cmd === 'screen') {
   const i = find(id);
   if (i.state !== 'locked') die(`${id} was screened already (${i.state}): the old days are looked at once`);
@@ -186,7 +199,7 @@ if (cmd === 'lock') {
 } else if (cmd === 'status') {
   const n = (s) => ideas.filter((i) => i.state === s).length;
   console.log(`${ideas.length} ideas tested: ${n('rejected')} rejected on old days, ${n('waiting')} waiting for new days, ${n('proven')} proven, ${n('failed')} failed, ${n('undecided')} undecided, ${n('dropped')} dropped`);
-  for (const i of ideas) console.log(`${i.id} ${i.state} (${i.day}) ${i.title} [${i.set.join(' ')}]${i.screen?.rejectedFor.length ? `: ${i.screen.rejectedFor.join('; ')}` : ''}`);
+  for (const i of ideas) console.log(`${i.id} ${i.state} (${i.day}) ${i.title} [${i.set.join(' ')}, on ${i.preset}]${i.screen?.rejectedFor.length ? `: ${i.screen.rejectedFor.join('; ')}` : ''}`);
   const files = fs.existsSync(path.join(HERE, 'ideas')) ? fs.readdirSync(path.join(HERE, 'ideas')).filter((f) => /^R-\d{3}\.md$/.test(f)) : [];
   for (const f of files) if (!ideas.some((i) => i.id === f.slice(0, 5))) console.log(`${f.slice(0, 5)} written, not tested (needs code, or not locked yet)`);
 } else die(`unknown command ${cmd}`);

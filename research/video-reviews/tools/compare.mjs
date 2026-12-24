@@ -9,6 +9,7 @@
  *   node research/video-reviews/tools/compare.mjs --fetch                copy the trader's recorded days that are missing (database read only)
  *   … --new HEAD   settings that exist already: no separate copy   … --commit <sha>   the last commit = this one
  *   … --wide       show the effect on the engine's defaults too   … --preset-file <json>   a frozen base (research.mjs)
+ *   --refresh-live --preset <name> --version saved --save-to <json>   a preset into a file of its own; the usual base stays (research.mjs)
  *   … --fresh      replay everything again and check the cache against it      … --preset <name>   another base preset
  *
  * The base is one preset, `imb_fixedR_against4h`: the version that is live, or with `--refresh-live --version saved` the one last
@@ -63,6 +64,7 @@ const { values: opt } = parseArgs({
     commit: { type: 'string', default: 'HEAD' },
     wide: { type: 'boolean', default: false },
     'preset-file': { type: 'string' },
+    'save-to': { type: 'string' },
     fresh: { type: 'boolean', default: false },
   },
 });
@@ -106,21 +108,21 @@ if (isMainThread && opt['refresh-live']) {
   const readAt = new Date().toISOString();
   const lives = livePresets(control, 'futures');
   const presets = lives.map((live) => ({ name: live.name, cfg: controlCfg({ ...control, live }) }));
-  fs.writeFileSync(LIVE, JSON.stringify({ readAt, presets }, null, 1));
+  if (!opt['save-to']) fs.writeFileSync(LIVE, JSON.stringify({ readAt, presets }, null, 1));
   const named = lives.find((l) => l.name.toLowerCase() === opt.preset.toLowerCase());
   if (!named && !saved) die(`no futures preset called "${opt.preset}", live or saved`);
   const { resolveCfg } = await import(pathToFileURL(path.join(REPO, 'apps/web/ar-trader/core.ts')).href);
   const asLive = named && controlCfg({ ...control, live: named });
   const asSaved = saved && controlCfg({ ...control, live: { cfg: saved.settings } });
   const version = asLive && (opt.version !== 'saved' || !asSaved) ? 'live' : 'saved';
-  fs.writeFileSync(BASE, JSON.stringify({ readAt, name: opt.preset, version, cfg: version === 'live' ? asLive : asSaved }, null, 1));
+  fs.writeFileSync(opt['save-to'] ? path.resolve(opt['save-to']) : BASE, JSON.stringify({ readAt, name: opt.preset, version, cfg: version === 'live' ? asLive : asSaved }, null, 1));
   console.log(`base preset saved: ${opt.preset}, ${version} version${named ? '' : ' (it is not live)'}`);
   if (asLive && asSaved) {
     const [a, b] = [resolveCfg(asLive, true), resolveCfg(asSaved, true)];
     const keys = Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
     if (keys.length) console.log(`⚠ the live and the saved version differ in ${keys.length} settings (live → saved): ${keys.map((k) => `${k} ${a[k]} → ${b[k]}`).join(', ')}`);
   }
-  console.log(`live futures presets saved: ${presets.map((p) => p.name).join(', ') || 'none'}`);
+  if (!opt['save-to']) console.log(`live futures presets saved: ${presets.map((p) => p.name).join(', ') || 'none'}`);
 }
 if (isMainThread && opt.fetch) {
   const at = (p) => import(pathToFileURL(path.join(REPO, p)).href);

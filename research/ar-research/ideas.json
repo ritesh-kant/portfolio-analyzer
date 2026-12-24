@@ -49,5 +49,40 @@
     "it lost on the standard settings, so it is not a general effect"
    ]
   }
+ },
+ {
+  "id": "R-002",
+  "title": "No stack needed at yesterday's levels: the trade is confirmed already, and the extra check is mostly",
+  "set": [
+   "sessionRequireStack=false"
+  ],
+  "near": [],
+  "copy": null,
+  "commit": "a6bb1c3e079b0fc3b9f4c897815c67c4bd6ef88c",
+  "preset": "imb_fixedR_against4h",
+  "text": "2d7e6dfc9edba46c96f9ed69028bd224f978026f",
+  "day": "2026-12-24",
+  "state": "rejected",
+  "engine": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "screen": {
+   "days": 18,
+   "changed": 24,
+   "total": -9074,
+   "withoutBestDay": -10436,
+   "halves": [
+    -6035,
+    -3039
+   ],
+   "symbols": 7,
+   "wide": {
+    "changed": 0,
+    "total": 0
+   },
+   "near": [],
+   "rejectedFor": [
+    "it lost money (−₹9,074)",
+    "it lost in both halves of the days"
+   ]
+  }
  }
 ]

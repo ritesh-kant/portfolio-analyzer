@@ -11,4 +11,6 @@ Started with `/ar-research`, or by the video study once the whole channel is lea
 
 Limits: 3 new ideas a week, 5 waiting at once, a number is tried once. Every idea stays in the list, also the rejected ones. All numbers here are ours.
 
+**Which presets an idea may be tested on:** `presets.md`, the usual base and eight saved ones (`lock … --base <preset>`). The limits above count over all of them together.
+
 `tools/research.mjs` (status, lock, screen, judge) · `tools/selftest.mjs` (does luck get through? 2026-12-23: 0 of 150 worthless ideas proven, 97 of 150 good ones)

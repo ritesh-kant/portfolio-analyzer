@@ -15,6 +15,7 @@ const N = Number(process.argv[2] ?? 150);
 const FAKE = `
 import fs from 'node:fs';
 const a = process.argv, at = (k) => a[a.indexOf(k) + 1];
+if (a.includes('--save-to')) { fs.writeFileSync(at('--save-to'), JSON.stringify({ name: at('--preset'), version: at('--version'), cfg: {} })); process.exit(0); }
 const [edge, seed] = at('--set').split('=')[1].split('_').map(Number);
 const old = at('--from') < '2026-01-01';
 let s = seed * 7919 + (old ? 1 : 2); const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647);
@@ -57,6 +58,32 @@ async function group(edge, n) {
   for (const d of dirs) fs.rmSync(d, { recursive: true });
   return count;
 }
+/** The base of an idea: only the listed presets, named in the text, kept with the idea, and no second try on another one. */
+async function bases() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-selftest-'));
+  for (const d of ['ideas', 'results']) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, 'fake-compare.mjs'), FAKE);
+  const idea = (id, more) => fs.writeFileSync(path.join(dir, `ideas/${id}.md`), body + more);
+  const expect = async (says, ...args) => {
+    const out = await run(dir, ...args);
+    if (!out.includes(says)) throw new Error(`expected "${says}" from ${args.join(' ')}, got: ${out}`);
+  };
+  idea('R-001', '');
+  await expect('is not a preset for ideas', 'lock', 'R-001', '--set', 'made=0_1', '--base', 'something-else');
+  await expect('one idea has one base', 'lock', 'R-001', '--set', 'made=0_1', '--base');
+  await expect('one idea has one base', 'lock', 'R-001', '--set', 'made=0_1', '--base', 'gamma', '--base', 'value-migration');
+  await expect('does not name its base', 'lock', 'R-001', '--set', 'made=0_1', '--base', 'gamma');
+  idea('R-001', '\nTested on gamma.\n');
+  await expect('tested on the preset gamma', 'lock', 'R-001', '--set', 'made=0_1', '--base', 'gamma');
+  if (JSON.parse(fs.readFileSync(path.join(dir, 'results/R-001-base.json'), 'utf8')).version !== 'saved') throw new Error('the saved version was not kept with the idea');
+  await run(dir, 'screen', 'R-001');
+  await expect('on gamma]', 'status');
+  idea('R-002', '\nTested on value-migration.\n');
+  await expect('the same setting was tested as R-001', 'lock', 'R-002', '--set', 'made=0_1', '--base', 'value-migration');
+  fs.rmSync(dir, { recursive: true });
+  console.log('choosing a base preset: all checks passed');
+}
+await bases();
 for (const [name, edge] of [['worthless', 0], ['good (gain of about half a typical swing per trade)', 0.5]]) {
   const c = await group(edge, N);
   console.log(`${N} ${name} ideas: ${c.screened} got past the old days, ${c.proven} were called proven on new days (${((100 * c.proven) / N).toFixed(1)} %)`);
