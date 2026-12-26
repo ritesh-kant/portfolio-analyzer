@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 3.7 s, 764 taken from the cache
+
+base preset fib-his-rules (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    2 trades    2 won  net +₹11,830  median +₹5,915  without best +₹4,988
+  on     2 trades    2 won  net +₹11,830  median +₹5,915  without best +₹4,988
+  added 0, removed 0 → no trade changed
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-fib-his-rules--rangePast.json

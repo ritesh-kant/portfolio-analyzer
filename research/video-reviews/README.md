@@ -21,3 +21,15 @@ Claude agents that learn the whole channel first, then check the AR strategy aga
 ## When two videos contradict each other
 
 The most recently uploaded one decides (user's rule, 2026-12-23). A rule's text in `playbook.md` is the newest version; `Decided by` names that video and `Replaced` keeps the older versions with links. A video that is only silent about a rule, covers another situation, or shows a trade without explaining it does not replace anything. `tools/videos.mjs order` checks this, and the comparison with our system cannot be finished before it is clean.
+
+## Refining, after the learning and before the comparison
+
+`tools/videos.mjs refine` names what is left; `playbook-before-refine.md` keeps the version before it.
+
+1. **Gaps** (`gaps/`): what he leaves open is looked up in all his videos first, then in outside sources. Each answer is marked `video`, `outside`, `not said` or `not needed`. Only `video` answers enter the playbook; an outside answer is never presented as his teaching.
+2. **Fact-check** (`checks/`): another agent checks every rule against the notes and the video. The tool itself refuses a link that is not in the note it cites, a number that no cited note contains and nobody explained, and a rule that was changed after its check.
+
+## Asking questions
+
+`/ar-ask <question>` in a Claude chat opened in this folder answers from the playbook and the notes, with video links. It changes nothing.
+The search behind it: `node research/video-reviews/tools/ask.mjs` (`find`, `rule`, `note`, `videos`).

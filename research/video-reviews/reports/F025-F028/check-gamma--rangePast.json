@@ -1,0 +1,191 @@
+{
+ "at": "2026-12-24T09:18:20.740Z",
+ "change": {
+  "rangePast": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "gamma",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:08.818Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": true,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset gamma (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 6,
+    "winners": 6,
+    "net": 13981.35498727967,
+    "median": 2006.4643513650203,
+    "netWithoutBest": 9874.688367417131
+   },
+   "on": {
+    "trades": 4,
+    "winners": 3,
+    "net": 7555.266990322498,
+    "median": 1160.1749413524794,
+    "netWithoutBest": 2211.7473032849593
+   },
+   "added": [
+    {
+     "day": "2026-12-07",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796622600,
+     "source": "gamma",
+     "location": "gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)",
+     "entry": 1346.6,
+     "exit": 1342.6,
+     "stop": 1358.702848140721,
+     "target": 1319.9737340904135,
+     "outcome": "time",
+     "net": 1472.1020796,
+     "cost": 527.8979204
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796800500,
+     "source": "gamma",
+     "location": "gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)",
+     "entry": 2722.7,
+     "exit": 2748.4120132762396,
+     "stop": 2711.0127212380726,
+     "target": 2748.4120132762396,
+     "outcome": "target",
+     "net": 5343.5196870375385,
+     "cost": 441.6833001164065
+    },
+    {
+     "day": "2026-12-21",
+     "symbol": "HDFCBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797828900,
+     "source": "gamma",
+     "location": "gamma level C3·Ab2·PV·nPV 871.95 (stacked strike)",
+     "entry": 873.85,
+     "exit": 874.35,
+     "stop": 872.3496524279441,
+     "target": 877.1507646585231,
+     "outcome": "time",
+     "net": -108.60257941999998,
+     "cost": 433.60257942
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-07",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796622300,
+     "source": "gamma",
+     "location": "gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)",
+     "entry": 1348.6,
+     "exit": 1342.6,
+     "stop": 1358.7092210746225,
+     "target": 1326.35971363583,
+     "outcome": "time",
+     "net": 2471.5793055999998,
+     "cost": 528.4206944000001
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796799600,
+     "source": "gamma",
+     "location": "gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)",
+     "entry": 2714.5,
+     "exit": 2723.3,
+     "stop": 2711.0004765941153,
+     "target": 2722.1989514929464,
+     "outcome": "target",
+     "net": 1541.3493971300409,
+     "cost": 438.65060287000006
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796800500,
+     "source": "gamma",
+     "location": "gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)",
+     "entry": 2722.7,
+     "exit": 2742.9120132762396,
+     "stop": 2713.5127212380726,
+     "target": 2742.9120132762396,
+     "outcome": "target",
+     "net": 4106.666619862539,
+     "cost": 441.0363672914064
+    },
+    {
+     "day": "2026-12-18",
+     "symbol": "BHARTIARTL26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797575100,
+     "source": "gamma",
+     "location": "gamma level Ab3·POI·D+·PV 2003.25 (stacked strike)",
+     "entry": 2009.3,
+     "exit": 2019.2,
+     "stop": 1980.337279155597,
+     "target": 2073.0179858576867,
+     "outcome": "time",
+     "net": 4018.0727469750436,
+     "cost": 684.4272530249999
+    },
+    {
+     "day": "2026-12-21",
+     "symbol": "HDFCBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797828600,
+     "source": "gamma",
+     "location": "gamma level C3·Ab2·D+·PV 871.95 (stacked strike)",
+     "entry": 873.35,
+     "exit": 875.5491311707173,
+     "stop": 872.3503949224013,
+     "target": 875.5491311707173,
+     "outcome": "target",
+     "net": 995.4391146070878,
+     "cost": 433.9961463591163
+    }
+   ],
+   "chance": 0.123,
+   "verdict": "not enough trades to tell (8 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

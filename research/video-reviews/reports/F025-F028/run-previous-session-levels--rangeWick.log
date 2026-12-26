@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 4.3 s, 764 taken from the cache
+
+base preset previous-session-levels (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    5 trades    5 won  net +₹11,639  median +₹1,738  without best +₹6,729
+  on     4 trades    3 won  net +₹7,653  median +₹1,861  without best +₹2,744
+  added 1, removed 2 → not enough trades to tell (3 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-previous-session-levels--rangeWick.json

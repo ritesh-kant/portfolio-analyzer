@@ -1,0 +1,85 @@
+{
+ "at": "2026-12-24T09:13:47.257Z",
+ "change": {
+  "rangeEffort": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "weekly-value-area",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:05.413Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset weekly-value-area (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 1,
+    "winners": 1,
+    "net": 3535.3182744818787,
+    "median": 3535.3182744818787,
+    "netWithoutBest": 0
+   },
+   "on": {
+    "trades": 0,
+    "winners": 0,
+    "net": 0,
+    "median": 0,
+    "netWithoutBest": 0
+   },
+   "added": [],
+   "removed": [
+    {
+     "day": "2026-12-04",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796363700,
+     "source": "weekly",
+     "location": "weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)",
+     "entry": 1353.4,
+     "exit": 1345.269898544796,
+     "stop": 1357.0955006614565,
+     "target": 1345.269898544796,
+     "outcome": "target",
+     "net": 3535.3182744818787,
+     "cost": 529.7324531201776
+    }
+   ],
+   "chance": 1,
+   "verdict": "not enough trades to tell (1 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

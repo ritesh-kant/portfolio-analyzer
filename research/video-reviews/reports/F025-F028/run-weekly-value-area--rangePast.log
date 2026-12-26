@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 4.9 s, 764 taken from the cache
+
+base preset weekly-value-area (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    1 trades    1 won  net +₹3,535  median +₹3,535  without best +₹0
+  on     2 trades    2 won  net +₹6,002  median +₹3,001  without best +₹2,467
+  added 1, removed 0 → not enough trades to tell (1 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-weekly-value-area--rangePast.json

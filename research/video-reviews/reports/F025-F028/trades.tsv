@@ -1,0 +1,225 @@
+removed	30-day-composite--all	2026-12-09	NIFTY26DECFUT.NFO	long	composite level cVAH 26077.39 (30-day composite, 20 sessions)	2026-12-09T09:20:00Z	26089	26078.34475006015	26078.34475006015	stop	-1711
+removed	30-day-composite--all	2026-12-10	TCS26DECFUT.NFO	long	composite level cVAH 2674.69 (30-day composite, 20 sessions)	2026-12-10T04:25:00Z	2671.3	2682.5794254553475	2666.1729884293877	target	2104
+removed	30-day-composite--all	2026-12-11	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1678.10 (30-day composite, 21 sessions)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	30-day-composite--all	2026-12-18	TCS26DECFUT.NFO	long	composite level cVAL 2492.45 (30-day composite, 21 sessions)	2026-12-18T04:20:00Z	2499	2523.4127973171426	2487.9032739467534	target	5080
+removed	30-day-composite--all	2026-12-18	BHARTIARTL26DECFUT.NFO	short	composite level cVAL 2000.65 (30-day composite, 21 sessions)	2026-12-18T07:25:00Z	1992.8	1998.4633692337932	1998.4633692337932	stop	-3368
+removed	30-day-composite--all	2026-12-18	HDFCBANK26DECFUT.NFO	long	composite level cVAH 879.51 (30-day composite, 21 sessions)	2026-12-18T07:50:00Z	879.8	878.8466542586291	878.8466542586291	stop	-1055
+removed	30-day-composite--rangeEffort	2026-12-09	NIFTY26DECFUT.NFO	long	composite level cVAH 26077.39 (30-day composite, 20 sessions)	2026-12-09T09:20:00Z	26089	26078.34475006015	26078.34475006015	stop	-1711
+removed	30-day-composite--rangeEffort	2026-12-10	TCS26DECFUT.NFO	long	composite level cVAH 2674.69 (30-day composite, 20 sessions)	2026-12-10T04:25:00Z	2671.3	2682.5794254553475	2666.1729884293877	target	2104
+removed	30-day-composite--rangeEffort	2026-12-11	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1678.10 (30-day composite, 21 sessions)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	30-day-composite--rangeEffort	2026-12-18	TCS26DECFUT.NFO	long	composite level cVAL 2492.45 (30-day composite, 21 sessions)	2026-12-18T04:20:00Z	2499	2523.4127973171426	2487.9032739467534	target	5080
+removed	30-day-composite--rangeEffort	2026-12-18	BHARTIARTL26DECFUT.NFO	short	composite level cVAL 2000.65 (30-day composite, 21 sessions)	2026-12-18T07:25:00Z	1992.8	1998.4633692337932	1998.4633692337932	stop	-3368
+removed	30-day-composite--rangeEffort	2026-12-18	HDFCBANK26DECFUT.NFO	long	composite level cVAH 879.51 (30-day composite, 21 sessions)	2026-12-18T07:50:00Z	879.8	878.8466542586291	878.8466542586291	stop	-1055
+added	30-day-composite--rangeLastPush	2026-11-30	TCS26DECFUT.NFO	long	composite level cVAH 2577.22 (30-day composite, 18 sessions)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+added	30-day-composite--rangeLastPush	2026-12-08	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1673.02 (30-day composite, 19 sessions)	2026-12-08T07:50:00Z	1677.3	1673.4210782758164	1673.4210782758164	stop	-3565
+added	30-day-composite--rangeLastPush	2026-12-08	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1673.02 (30-day composite, 19 sessions)	2026-12-08T09:20:00Z	1674.7	1676.1	1672.6806338378794	time	129
+added	30-day-composite--rangeLastPush	2026-12-16	BANKNIFTY26DECFUT.NFO	long	composite level cVAL 63677.21 (30-day composite, 21 sessions)	2026-12-16T04:55:00Z	63710.8	63491.41149515449	63491.41149515449	stop	-7718
+removed	30-day-composite--rangeLastPush	2026-12-10	TCS26DECFUT.NFO	long	composite level cVAH 2674.69 (30-day composite, 20 sessions)	2026-12-10T04:25:00Z	2671.3	2682.5794254553475	2666.1729884293877	target	2104
+removed	30-day-composite--rangeLeaves	2026-12-09	NIFTY26DECFUT.NFO	long	composite level cVAH 26077.39 (30-day composite, 20 sessions)	2026-12-09T09:20:00Z	26089	26078.34475006015	26078.34475006015	stop	-1711
+removed	30-day-composite--rangeLeaves	2026-12-10	TCS26DECFUT.NFO	long	composite level cVAH 2674.69 (30-day composite, 20 sessions)	2026-12-10T04:25:00Z	2671.3	2682.5794254553475	2666.1729884293877	target	2104
+removed	30-day-composite--rangeLeaves	2026-12-11	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1678.10 (30-day composite, 21 sessions)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	30-day-composite--rangeLeaves	2026-12-18	BHARTIARTL26DECFUT.NFO	short	composite level cVAL 2000.65 (30-day composite, 21 sessions)	2026-12-18T07:25:00Z	1992.8	1998.4633692337932	1998.4633692337932	stop	-3368
+removed	30-day-composite--rangeLeaves	2026-12-18	HDFCBANK26DECFUT.NFO	long	composite level cVAH 879.51 (30-day composite, 21 sessions)	2026-12-18T07:50:00Z	879.8	878.8466542586291	878.8466542586291	stop	-1055
+removed	30-day-composite--rangePast	2026-12-09	NIFTY26DECFUT.NFO	long	composite level cVAH 26077.39 (30-day composite, 20 sessions)	2026-12-09T09:20:00Z	26089	26078.34475006015	26078.34475006015	stop	-1711
+removed	30-day-composite--rangePast	2026-12-10	TCS26DECFUT.NFO	long	composite level cVAH 2674.69 (30-day composite, 20 sessions)	2026-12-10T04:25:00Z	2671.3	2682.5794254553475	2666.1729884293877	target	2104
+removed	30-day-composite--rangePast	2026-12-11	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1678.10 (30-day composite, 21 sessions)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	30-day-composite--rangePast	2026-12-18	TCS26DECFUT.NFO	long	composite level cVAL 2492.45 (30-day composite, 21 sessions)	2026-12-18T04:20:00Z	2499	2523.4127973171426	2487.9032739467534	target	5080
+removed	30-day-composite--rangePast	2026-12-18	BHARTIARTL26DECFUT.NFO	short	composite level cVAL 2000.65 (30-day composite, 21 sessions)	2026-12-18T07:25:00Z	1992.8	1998.4633692337932	1998.4633692337932	stop	-3368
+removed	30-day-composite--rangePast	2026-12-18	HDFCBANK26DECFUT.NFO	long	composite level cVAH 879.51 (30-day composite, 21 sessions)	2026-12-18T07:50:00Z	879.8	878.8466542586291	878.8466542586291	stop	-1055
+added	30-day-composite--rangeWick	2026-11-30	TCS26DECFUT.NFO	long	composite level cVAH 2577.22 (30-day composite, 18 sessions)	2026-11-30T05:00:00Z	2585.8	2580.8357449427735	2580.8357449427735	stop	-1538
+added	30-day-composite--rangeWick	2026-11-30	HDFCBANK26DECFUT.NFO	long	composite level cVAH 873.02 (30-day composite, 18 sessions)	2026-11-30T08:10:00Z	872.85	872.0152675674747	872.0152675674747	stop	-975
+added	30-day-composite--rangeWick	2026-12-07	RELIANCE26DECFUT.NFO	short	composite level cVAL 1356.46 (30-day composite, 18 sessions)	2026-12-07T05:35:00Z	1356.5	1351.6851590096019	1358.6885640865446	target	1877
+added	30-day-composite--rangeWick	2026-12-08	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1673.02 (30-day composite, 19 sessions)	2026-12-08T09:25:00Z	1676.6	1676.1	1671.9770171351738	time	-1201
+added	30-day-composite--rangeWick	2026-12-16	BANKNIFTY26DECFUT.NFO	long	composite level cVAL 63677.21 (30-day composite, 21 sessions)	2026-12-16T04:55:00Z	63710.8	63596.41149515449	63596.41149515449	stop	-4570
+added	30-day-composite--rangeWick	2026-12-18	BHARTIARTL26DECFUT.NFO	long	composite level cVAL 2000.65 (30-day composite, 21 sessions)	2026-12-18T07:50:00Z	2006	2017.0333080718412	2000.9848599673448	target	4557
+removed	30-day-composite--rangeWick	2026-12-09	NIFTY26DECFUT.NFO	long	composite level cVAH 26077.39 (30-day composite, 20 sessions)	2026-12-09T09:20:00Z	26089	26078.34475006015	26078.34475006015	stop	-1711
+removed	30-day-composite--rangeWick	2026-12-11	ICICIBANK26DECFUT.NFO	long	composite level cVAH 1678.10 (30-day composite, 21 sessions)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	broken-equal-highs--rangePast	2026-11-30	BANKNIFTY26DECFUT.NFO	long	broken equal highs EQH 64147.20 (2 equal highs 64154.40 · 64140.00, broken 11-30 12:45)	2026-11-30T09:15:00Z	64211	64349.8	64092.59099152076	time	3013
+removed	broken-equal-highs--rangePast	2026-12-09	INFY26DECFUT.NFO	long	broken equal highs EQH 1253.80 (2 equal highs 1254.60 · 1253.00, broken 12-09 12:30)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	fib-his-rules--all	2026-12-02	BANKNIFTY26DECFUT.NFO	long	week range 63222.00 (11-27 15:10) → 64845.00 (12-01 09:30)	2026-12-02T06:40:00Z	63620	63886.1602668484	63499.01806052346	target	6842
+removed	fib-his-rules--all	2026-12-15	ICICIBANK26DECFUT.NFO	long	week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)	2026-12-15T05:15:00Z	1665.6	1673.9394630534146	1661.8093349757205	target	4988
+removed	fib-his-rules--rangeEffort	2026-12-15	ICICIBANK26DECFUT.NFO	long	week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)	2026-12-15T05:15:00Z	1665.6	1673.9394630534146	1661.8093349757205	target	4988
+added	fib-his-rules--rangeLastPush	2026-12-15	ICICIBANK26DECFUT.NFO	long	week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)	2026-12-15T06:30:00Z	1667.6	1674.5707824741453	1664.431462511752	target	4030
+removed	fib-his-rules--rangeLastPush	2026-12-15	ICICIBANK26DECFUT.NFO	long	week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)	2026-12-15T05:15:00Z	1665.6	1673.9394630534146	1661.8093349757205	target	4988
+removed	fib-his-rules--rangeLeaves	2026-12-02	BANKNIFTY26DECFUT.NFO	long	week range 63222.00 (11-27 15:10) → 64845.00 (12-01 09:30)	2026-12-02T06:40:00Z	63620	63886.1602668484	63499.01806052346	target	6842
+added	gamma--all	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:35:00Z	1356.5	1351.6851590096019	1358.6885640865446	target	1877
+removed	gamma--all	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	gamma--all	2026-12-08	TCS26DECFUT.NFO	short	gamma level C1 2709.73 (call wall, also Ab1·COI·nCOI·AbOI)	2026-12-08T06:35:00Z	2688.5	2682.8	2706.9777207746265	time	848
+removed	gamma--all	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	gamma--all	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	gamma--all	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+removed	gamma--rangeEffort	2026-12-08	TCS26DECFUT.NFO	short	gamma level C1 2709.73 (call wall, also Ab1·COI·nCOI·AbOI)	2026-12-08T06:35:00Z	2688.5	2682.8	2706.9777207746265	time	848
+removed	gamma--rangeEffort	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	gamma--rangeEffort	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	gamma--rangeEffort	2026-12-18	BHARTIARTL26DECFUT.NFO	long	gamma level Ab3·POI·D+·PV 2003.25 (stacked strike)	2026-12-18T06:25:00Z	2009.3	2019.2	1980.337279155597	time	4018
+removed	gamma--rangeEffort	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+added	gamma--rangeLastPush	2026-12-15	ICICIBANK26DECFUT.NFO	long	gamma level C1 1664.30 (call wall, also Ab1·COI·AbOI·D+·PV)	2026-12-15T06:30:00Z	1667.6	1674.5707824741453	1664.431462511752	target	4030
+added	gamma--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:20:00Z	2723.1	2749.7065837565083	2711.006098292496	target	5545
+added	gamma--rangeLeaves	2026-12-15	ICICIBANK26DECFUT.NFO	long	gamma level C1 1664.30 (call wall, also Ab1·COI·AbOI·D+·PV)	2026-12-15T06:30:00Z	1667.6	1674.5707824741453	1664.431462511752	target	4030
+added	gamma--rangeLeaves	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.80 (stacked strike)	2026-12-21T04:55:00Z	873.85	874.35	872.3496524279441	time	-109
+removed	gamma--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	gamma--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	gamma--rangeLeaves	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+added	gamma--rangePast	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:50:00Z	1346.6	1342.6	1358.702848140721	time	1472
+added	gamma--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2748.4120132762396	2711.0127212380726	target	5344
+added	gamma--rangePast	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·PV·nPV 871.95 (stacked strike)	2026-12-21T04:55:00Z	873.85	874.35	872.3496524279441	time	-109
+removed	gamma--rangePast	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	gamma--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	gamma--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	gamma--rangePast	2026-12-18	BHARTIARTL26DECFUT.NFO	long	gamma level Ab3·POI·D+·PV 2003.25 (stacked strike)	2026-12-18T06:25:00Z	2009.3	2019.2	1980.337279155597	time	4018
+removed	gamma--rangePast	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+added	gamma--rangeWick	2026-11-30	NIFTY26DECFUT.NFO	long	gamma level C4·Ab1·POI·AbOI·CV·PV 25876.29 (stacked strike)	2026-11-30T04:55:00Z	25927.7	26028.576504666784	25881.84704333328	target	5540
+added	gamma--rangeWick	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:35:00Z	1356.5	1351.6851590096019	1358.6885640865446	target	1877
+added	gamma--rangeWick	2026-12-08	ICICIBANK26DECFUT.NFO	long	gamma level C2·Ab1·COI·AbOI·D+ 1671.49 (stacked strike)	2026-12-08T09:20:00Z	1674.7	1676.1	1671.9806338378794	time	129
+added	gamma--rangeWick	2026-12-21	AXISBANK26DECFUT.NFO	short	gamma level Ab1·POI·D−·PV 1403.30 (stacked strike)	2026-12-21T04:05:00Z	1398	1401.7058082310398	1401.7058082310398	stop	-2983
+removed	gamma--rangeWick	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	gamma--rangeWick	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+added	imb_fixedR_against4h--all	2026-11-30	TCS26DECFUT.NFO	long	value migration pVAH 2603.17 (previous session)	2026-11-30T06:50:00Z	2618.6	2602.0844199432045	2602.0844199432045	stop	-4139
+added	imb_fixedR_against4h--all	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:35:00Z	1356.5	1351.6851590096019	1358.6885640865446	target	1877
+added	imb_fixedR_against4h--all	2026-12-08	AXISBANK26DECFUT.NFO	long	session level pVAL 1440.21 (previous session)	2026-12-08T08:55:00Z	1442	1440.1816124447619	1440.1816124447619	stop	-1818
+added	imb_fixedR_against4h--all	2026-12-11	HDFCBANK26DECFUT.NFO	short	session level PDH 872.00 (previous session)	2026-12-11T08:10:00Z	870.7	872.7641022958428	872.7641022958428	stop	-1774
+added	imb_fixedR_against4h--all	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:50:00Z	2510.9	2510.9	2506.002942153586	time	-412
+removed	imb_fixedR_against4h--all	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	imb_fixedR_against4h--all	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	imb_fixedR_against4h--all	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+removed	imb_fixedR_against4h--all	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	imb_fixedR_against4h--all	2026-12-08	TCS26DECFUT.NFO	short	gamma level C1 2709.73 (call wall, also Ab1·COI·nCOI·AbOI)	2026-12-08T06:35:00Z	2688.5	2682.8	2706.9777207746265	time	848
+removed	imb_fixedR_against4h--all	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	imb_fixedR_against4h--all	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	imb_fixedR_against4h--all	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	imb_fixedR_against4h--all	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	imb_fixedR_against4h--all	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	imb_fixedR_against4h--all	2026-12-14	NIFTY26DECFUT.NFO	long	session level pLVN 2 25883.07 (previous session)	2026-12-14T06:50:00Z	25885	25946.45354091797	25857.066572310014	target	2981
+removed	imb_fixedR_against4h--all	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	imb_fixedR_against4h--all	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+removed	imb_fixedR_against4h--all	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:55:00Z	2509.5	2510.9	2506.0148748569013	time	-97
+removed	imb_fixedR_against4h--all	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:45:00Z	2509.2	2514.800656780467	2506.6542469179694	target	848
+removed	imb_fixedR_against4h--all	2026-12-22	SBIN26DECFUT.NFO	short	session level PDL 1078.20 (previous session)	2026-12-22T08:25:00Z	1075.1	1079.252711201847	1079.252711201847	stop	-3768
+removed	imb_fixedR_against4h--all	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2500.20 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T05:35:00Z	2504	2509.885140792856	2501.3249360032473	target	913
+removed	imb_fixedR_against4h--all	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2503.19 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T07:45:00Z	2505.4	2499.04507129149	2499.04507129149	stop	-1840
+removed	imb_fixedR_against4h--rangeEffort	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	imb_fixedR_against4h--rangeEffort	2026-11-30	BANKNIFTY26DECFUT.NFO	long	session level PDH 64099.00 (previous session)	2026-11-30T09:15:00Z	64211	64349.8	64092.59099152076	time	3013
+removed	imb_fixedR_against4h--rangeEffort	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	imb_fixedR_against4h--rangeEffort	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+removed	imb_fixedR_against4h--rangeEffort	2026-12-08	TCS26DECFUT.NFO	short	gamma level C1 2709.73 (call wall, also Ab1·COI·nCOI·AbOI)	2026-12-08T06:35:00Z	2688.5	2682.8	2706.9777207746265	time	848
+removed	imb_fixedR_against4h--rangeEffort	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	imb_fixedR_against4h--rangeEffort	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	imb_fixedR_against4h--rangeEffort	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	imb_fixedR_against4h--rangeEffort	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	imb_fixedR_against4h--rangeEffort	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	imb_fixedR_against4h--rangeEffort	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	imb_fixedR_against4h--rangeEffort	2026-12-18	BHARTIARTL26DECFUT.NFO	long	gamma level Ab3·POI·D+·PV 2003.25 (stacked strike)	2026-12-18T06:25:00Z	2009.3	2019.2	1980.337279155597	time	4018
+removed	imb_fixedR_against4h--rangeEffort	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+removed	imb_fixedR_against4h--rangeEffort	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:55:00Z	2509.5	2510.9	2506.0148748569013	time	-97
+removed	imb_fixedR_against4h--rangeEffort	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:45:00Z	2509.2	2514.800656780467	2506.6542469179694	target	848
+removed	imb_fixedR_against4h--rangeEffort	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2503.19 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T07:45:00Z	2505.4	2499.04507129149	2499.04507129149	stop	-1840
+added	imb_fixedR_against4h--rangeLastPush	2026-12-08	AXISBANK26DECFUT.NFO	long	session level pVAL 1440.21 (previous session)	2026-12-08T08:55:00Z	1442	1440.1816124447619	1440.1816124447619	stop	-1818
+added	imb_fixedR_against4h--rangeLastPush	2026-12-15	ICICIBANK26DECFUT.NFO	long	gamma level C1 1664.30 (call wall, also Ab1·COI·AbOI·D+·PV)	2026-12-15T06:30:00Z	1667.6	1674.5707824741453	1664.431462511752	target	4030
+added	imb_fixedR_against4h--rangeLastPush	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2502.09 (call wall, also Ab1·D+·PV)	2026-12-22T04:40:00Z	2510	2502.3396847561357	2502.3396847561357	stop	-2134
+removed	imb_fixedR_against4h--rangeLastPush	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+added	imb_fixedR_against4h--rangeLeaves	2026-12-08	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1346.73 (weekly value area, developing week of 12-07, 1 session)	2026-12-08T06:45:00Z	1345	1339.01083959815	1347.7223456372046	target	2467
+added	imb_fixedR_against4h--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:20:00Z	2723.1	2749.7065837565083	2711.006098292496	target	5545
+added	imb_fixedR_against4h--rangeLeaves	2026-12-15	ICICIBANK26DECFUT.NFO	long	gamma level C1 1664.30 (call wall, also Ab1·COI·AbOI·D+·PV)	2026-12-15T06:30:00Z	1667.6	1674.5707824741453	1664.431462511752	target	4030
+added	imb_fixedR_against4h--rangeLeaves	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.80 (stacked strike)	2026-12-21T04:55:00Z	873.85	874.35	872.3496524279441	time	-109
+added	imb_fixedR_against4h--rangeLeaves	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T09:00:00Z	2514.3	2510.9	2506.000240938551	time	-1177
+added	imb_fixedR_against4h--rangeLeaves	2026-12-21	SBIN26DECFUT.NFO	long	session level PDL 1079.10 (previous session)	2026-12-21T09:15:00Z	1082.6	1080	1077.9846820141688	time	-2605
+added	imb_fixedR_against4h--rangeLeaves	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:50:00Z	2518.7	2506.6239435666857	2506.6239435666857	stop	-3128
+added	imb_fixedR_against4h--rangeLeaves	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2500.20 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T05:40:00Z	2512.8	2501.3102977173007	2501.3102977173007	stop	-2996
+removed	imb_fixedR_against4h--rangeLeaves	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-14	NIFTY26DECFUT.NFO	long	session level pLVN 2 25883.07 (previous session)	2026-12-14T06:50:00Z	25885	25946.45354091797	25857.066572310014	target	2981
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:55:00Z	2509.5	2510.9	2506.0148748569013	time	-97
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:45:00Z	2509.2	2514.800656780467	2506.6542469179694	target	848
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2500.20 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T05:35:00Z	2504	2509.885140792856	2501.3249360032473	target	913
+removed	imb_fixedR_against4h--rangeLeaves	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2503.19 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T07:45:00Z	2505.4	2499.04507129149	2499.04507129149	stop	-1840
+added	imb_fixedR_against4h--rangePast	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:50:00Z	1346.6	1342.6	1358.702848140721	time	1472
+added	imb_fixedR_against4h--rangePast	2026-12-08	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1346.73 (weekly value area, developing week of 12-07, 1 session)	2026-12-08T06:45:00Z	1345	1339.01083959815	1347.7223456372046	target	2467
+added	imb_fixedR_against4h--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2748.4120132762396	2711.0127212380726	target	5344
+added	imb_fixedR_against4h--rangePast	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·PV·nPV 871.95 (stacked strike)	2026-12-21T04:55:00Z	873.85	874.35	872.3496524279441	time	-109
+added	imb_fixedR_against4h--rangePast	2026-12-21	SBIN26DECFUT.NFO	long	session level PDL 1079.10 (previous session)	2026-12-21T09:15:00Z	1082.6	1080	1077.9846820141688	time	-2605
+added	imb_fixedR_against4h--rangePast	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:50:00Z	2518.7	2506.6239435666857	2506.6239435666857	stop	-3128
+added	imb_fixedR_against4h--rangePast	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2500.20 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T05:40:00Z	2512.8	2501.3102977173007	2501.3102977173007	stop	-2996
+removed	imb_fixedR_against4h--rangePast	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	imb_fixedR_against4h--rangePast	2026-11-30	BANKNIFTY26DECFUT.NFO	long	session level PDH 64099.00 (previous session)	2026-11-30T09:15:00Z	64211	64349.8	64092.59099152076	time	3013
+removed	imb_fixedR_against4h--rangePast	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	imb_fixedR_against4h--rangePast	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	imb_fixedR_against4h--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.77 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	imb_fixedR_against4h--rangePast	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	imb_fixedR_against4h--rangePast	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	imb_fixedR_against4h--rangePast	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	imb_fixedR_against4h--rangePast	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	imb_fixedR_against4h--rangePast	2026-12-14	NIFTY26DECFUT.NFO	long	session level pLVN 2 25883.07 (previous session)	2026-12-14T06:50:00Z	25885	25946.45354091797	25857.066572310014	target	2981
+removed	imb_fixedR_against4h--rangePast	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	imb_fixedR_against4h--rangePast	2026-12-18	BHARTIARTL26DECFUT.NFO	long	gamma level Ab3·POI·D+·PV 2003.25 (stacked strike)	2026-12-18T06:25:00Z	2009.3	2019.2	1980.337279155597	time	4018
+removed	imb_fixedR_against4h--rangePast	2026-12-21	HDFCBANK26DECFUT.NFO	long	gamma level C3·Ab2·D+·PV 871.95 (stacked strike)	2026-12-21T04:50:00Z	873.35	875.5491311707173	872.3503949224013	target	995
+removed	imb_fixedR_against4h--rangePast	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:55:00Z	2509.5	2510.9	2506.0148748569013	time	-97
+removed	imb_fixedR_against4h--rangePast	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.99 (call wall, also Ab1·D+·PV)	2026-12-22T05:45:00Z	2509.2	2514.800656780467	2506.6542469179694	target	848
+removed	imb_fixedR_against4h--rangePast	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2500.20 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T05:35:00Z	2504	2509.885140792856	2501.3249360032473	target	913
+removed	imb_fixedR_against4h--rangePast	2026-12-23	TCS26DECFUT.NFO	long	gamma level C1 2503.19 (call wall, also Ab1·POI·D+·PV·nPV)	2026-12-23T07:45:00Z	2505.4	2499.04507129149	2499.04507129149	stop	-1840
+added	imb_fixedR_against4h--rangeWick	2026-11-30	NIFTY26DECFUT.NFO	long	gamma level C4·Ab1·POI·AbOI·CV·PV 25876.29 (stacked strike)	2026-11-30T04:55:00Z	25927.7	26028.576504666784	25881.84704333328	target	5540
+added	imb_fixedR_against4h--rangeWick	2026-11-30	TCS26DECFUT.NFO	long	value migration pVAH 2603.17 (previous session)	2026-11-30T06:50:00Z	2618.6	2602.0844199432045	2602.0844199432045	stop	-4139
+added	imb_fixedR_against4h--rangeWick	2026-12-04	HDFCBANK26DECFUT.NFO	long	session level pLVN 2 869.25 (previous session)	2026-12-04T05:25:00Z	869.4	868.5604758616225	868.5604758616225	stop	-977
+added	imb_fixedR_against4h--rangeWick	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:35:00Z	1356.5	1351.6851590096019	1358.6885640865446	target	1877
+added	imb_fixedR_against4h--rangeWick	2026-12-07	DIVISLAB26DECFUT.NFO	long	session level pVAL 12847.13 (previous session)	2026-12-07T08:15:00Z	12861	12847.470735618066	12847.470735618066	stop	-2327
+added	imb_fixedR_against4h--rangeWick	2026-12-08	AXISBANK26DECFUT.NFO	long	session level pVAL 1440.21 (previous session)	2026-12-08T08:55:00Z	1442	1440.1816124447619	1440.1816124447619	stop	-1818
+added	imb_fixedR_against4h--rangeWick	2026-12-08	ICICIBANK26DECFUT.NFO	long	gamma level C2·Ab1·COI·AbOI·D+ 1671.49 (stacked strike)	2026-12-08T09:20:00Z	1674.7	1676.1	1671.9806338378794	time	129
+added	imb_fixedR_against4h--rangeWick	2026-12-18	BHARTIARTL26DECFUT.NFO	long	session level PDL 2002.30 (previous session)	2026-12-18T08:00:00Z	2008.8	2019.2	2002.4004659922516	time	4256
+added	imb_fixedR_against4h--rangeWick	2026-12-21	AXISBANK26DECFUT.NFO	short	gamma level Ab1·POI·D−·PV 1403.30 (stacked strike)	2026-12-21T04:05:00Z	1398	1401.7058082310398	1401.7058082310398	stop	-2983
+added	imb_fixedR_against4h--rangeWick	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:50:00Z	2510.9	2510.9	2506.002942153586	time	-412
+added	imb_fixedR_against4h--rangeWick	2026-12-22	TCS26DECFUT.NFO	long	gamma level C1 2504.40 (call wall, also Ab1·D+·PV)	2026-12-22T04:40:00Z	2510	2504.8396847561357	2504.8396847561357	stop	-1572
+removed	imb_fixedR_against4h--rangeWick	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	imb_fixedR_against4h--rangeWick	2026-12-07	RELIANCE26DECFUT.NFO	short	gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)	2026-12-07T05:45:00Z	1348.6	1342.6	1358.7092210746225	time	2472
+removed	imb_fixedR_against4h--rangeWick	2026-12-09	TCS26DECFUT.NFO	long	gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)	2026-12-09T07:15:00Z	2722.7	2742.9120132762396	2713.5127212380726	target	4107
+removed	imb_fixedR_against4h--rangeWick	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	imb_fixedR_against4h--rangeWick	2026-12-21	TCS26DECFUT.NFO	long	gamma level C1 2505.07 (call wall, also Ab1·D+·PV)	2026-12-21T08:55:00Z	2509.5	2510.9	2506.0148748569013	time	-97
+removed	previous-session-levels--all	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	previous-session-levels--all	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	previous-session-levels--all	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	previous-session-levels--all	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	previous-session-levels--rangeEffort	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	previous-session-levels--rangeEffort	2026-11-30	BANKNIFTY26DECFUT.NFO	long	session level PDH 64099.00 (previous session)	2026-11-30T09:15:00Z	64211	64349.8	64092.59099152076	time	3013
+removed	previous-session-levels--rangeEffort	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	previous-session-levels--rangeEffort	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	previous-session-levels--rangeEffort	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	previous-session-levels--rangeLeaves	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	previous-session-levels--rangeLeaves	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	previous-session-levels--rangeLeaves	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	previous-session-levels--rangeLeaves	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+removed	previous-session-levels--rangePast	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	previous-session-levels--rangePast	2026-11-30	BANKNIFTY26DECFUT.NFO	long	session level PDH 64099.00 (previous session)	2026-11-30T09:15:00Z	64211	64349.8	64092.59099152076	time	3013
+removed	previous-session-levels--rangePast	2026-12-09	INFY26DECFUT.NFO	long	session level pPOC 1254.62 (previous session)	2026-12-09T09:30:00Z	1256.2	1259	1253.4809724130296	time	708
+removed	previous-session-levels--rangePast	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+removed	previous-session-levels--rangePast	2026-12-18	TCS26DECFUT.NFO	long	session level pPOC 2497.95 (previous session)	2026-12-18T04:25:00Z	2498.7	2522.3543117944887	2487.948040093414	target	4909
+added	previous-session-levels--rangeWick	2026-12-04	HDFCBANK26DECFUT.NFO	long	session level pLVN 2 869.25 (previous session)	2026-12-04T05:25:00Z	869.4	868.5604758616225	868.5604758616225	stop	-977
+removed	previous-session-levels--rangeWick	2026-11-30	TCS26DECFUT.NFO	long	session level pVAL 2580.63 (previous session)	2026-11-30T05:10:00Z	2582.3	2589.818938929984	2578.882300486371	target	1270
+removed	previous-session-levels--rangeWick	2026-12-11	ICICIBANK26DECFUT.NFO	long	session level pVAH 1678.10 (previous session)	2026-12-11T09:05:00Z	1678.6	1682.3018137920235	1676.917357367262	target	1738
+added	stacked-value-area--rangeWick	2026-12-23	TCS26DECFUT.NFO	long	stacked value stacked VAH 2520.22–2522.30 (3 sessions' value-area highs 2522.30 · 2520.63 · 2520.22)	2026-12-23T04:10:00Z	2527.6	2516.224709883164	2516.224709883164	stop	-2972
+added	value-migration--all	2026-11-30	TCS26DECFUT.NFO	long	value migration pVAH 2603.17 (previous session)	2026-11-30T06:50:00Z	2618.6	2602.0844199432045	2602.0844199432045	stop	-4139
+removed	value-migration--all	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	value-migration--all	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	value-migration--rangeEffort	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	value-migration--rangeEffort	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+added	value-migration--rangeLastPush	2026-12-01	BANKNIFTY26DECFUT.NFO	long	value migration pVAH 64361.53 (previous session)	2026-12-01T04:40:00Z	64480	64338.45775734064	64338.45775734064	stop	-5397
+added	value-migration--rangeLastPush	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:15:00Z	1348.2	1346.5	1351.528808758335	time	322
+added	value-migration--rangeLastPush	2026-12-09	TCS26DECFUT.NFO	long	value migration pVAH 2710.88 (previous session)	2026-12-09T07:00:00Z	2714.5	2723.3	2711.0004765941153	target	1541
+removed	value-migration--rangeLastPush	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	value-migration--rangeLeaves	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+removed	value-migration--rangePast	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	value-migration--rangePast	2026-12-10	RELIANCE26DECFUT.NFO	short	value migration pVAL 1316.63 (previous session)	2026-12-10T06:35:00Z	1315.6	1309.1719526448292	1318.5218397068957	target	2695
+added	value-migration--rangeWick	2026-11-30	TCS26DECFUT.NFO	long	value migration pVAH 2603.17 (previous session)	2026-11-30T06:50:00Z	2618.6	2602.0844199432045	2602.0844199432045	stop	-4139
+added	value-migration--rangeWick	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:15:00Z	1348.2	1346.5	1351.528808758335	time	322
+removed	value-migration--rangeWick	2026-12-03	RELIANCE26DECFUT.NFO	short	value migration pVAL 1351.15 (previous session)	2026-12-03T08:40:00Z	1348.6	1344.618796675718	1350.4096378746735	target	1462
+removed	weekly-value-area--all	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+removed	weekly-value-area--rangeEffort	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+removed	weekly-value-area--rangeLastPush	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+added	weekly-value-area--rangeLeaves	2026-12-08	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1346.73 (weekly value area, developing week of 12-07, 1 session)	2026-12-08T06:45:00Z	1345	1339.01083959815	1347.7223456372046	target	2467
+removed	weekly-value-area--rangeLeaves	2026-12-04	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1353.26 (weekly value area, developing week of 11-30, 4 sessions)	2026-12-04T05:55:00Z	1353.4	1345.269898544796	1357.0955006614565	target	3535
+added	weekly-value-area--rangePast	2026-12-08	RELIANCE26DECFUT.NFO	short	weekly level wPOC 1346.73 (weekly value area, developing week of 12-07, 1 session)	2026-12-08T06:45:00Z	1345	1339.01083959815	1347.7223456372046	target	2467
