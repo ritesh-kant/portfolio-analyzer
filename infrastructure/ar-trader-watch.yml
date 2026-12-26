@@ -4,6 +4,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 # (POST /api/phone/watch), and the website sends the phone alert (apps/web/lib/phone/watch.ts decides). The trader cannot
 # report that it never started, so this is a stack of its own: nothing here can touch ar-trader-prod.
 #
+# Also asked at 08:45: the website then reminds the phone that nobody has logged in to Zerodha today, if that switch is on
+# (apps/web/lib/phone/zerodha.ts).
+#
 # It holds no secret and sends nothing about the account: the route is public, answers the same to everyone and alerts at
 # most once a day. Replaces a GitHub Actions schedule, which never ran in its first full session (2026-12-23).
 #
@@ -112,6 +115,24 @@ Resources:
       Name: !Sub ar-trader-watch-${Stage}
       Description: Every ten minutes in the NSE session, Mon-Fri.
       ScheduleExpression: cron(7/10 9-15 ? * MON-FRI *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: !Ref ScheduleState
+      Target:
+        Arn: !GetAtt Function.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 300
+
+  # before the open: the website sends the Zerodha login reminder, and only between 08:40 and 09:15
+  LoginSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ar-trader-watch-login-${Stage}
+      Description: Zerodha login reminder at 08:45, Mon-Fri.
+      ScheduleExpression: cron(45 8 ? * MON-FRI *)
       ScheduleExpressionTimezone: Asia/Kolkata
       FlexibleTimeWindow:
         Mode: 'OFF'

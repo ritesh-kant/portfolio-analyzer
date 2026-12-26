@@ -88,6 +88,9 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 .change { min-height: 40px; font-size: 15px; line-height: 20px; }
 .link { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 54px; margin-top: 20px; text-align: left; }
 .card.link { margin: 0 0 12px; }
+.link.next { margin-top: 0; border-top: 1px solid var(--line); }
+.list { margin-top: 26px; }
+.fact { padding: 11px 0; border-bottom: 1px solid var(--line); }
 .main { width: 100%; min-height: 54px; margin-top: 24px; border-radius: 27px; background: var(--text); color: #101614; font-weight: 600; }
 .main:disabled, .link:disabled { opacity: .6; }
 .quiet { min-height: 44px; margin-top: 8px; color: var(--muted); }
@@ -645,7 +648,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
 
   function button(sel, text, fn) { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; }
   function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); swap(); }
-  window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); else if (view === 'rules') show('preset'); else if (view === 'preset') show(presetFrom); };
+  window.onpopstate = () => { if (view === 'alerts' || view === 'zerodha') show('day'); else if (view === 'trade') show(cameFrom); else if (view === 'rules') show('preset'); else if (view === 'preset') show(presetFrom); };
   $('nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
   const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { history.pushState({ sub: 1 }, ''); show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
 
@@ -665,8 +668,39 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
 
+  // ---- Zerodha: the login for the day, on their own page (/api/phone/zerodha)
+  const kite = async (method, body) => {
+    const r = await fetch('/api/phone/zerodha', { method, cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sign in again first.' : v.error || 'That did not work. Try again.');
+    got.zerodha = v;
+    localStorage.setItem('ar:zerodha', JSON.stringify(v));
+  };
+  // a kept answer from before 6:00 says nothing about today
+  const zerodha = () => { const z = got.zerodha; return z && z.state === 'in' && Date.now() >= z.until ? { ...z, state: 'out', text: 'Not logged in today', account: null } : z; };
+  const openZerodha = () => { if (view !== 'zerodha') { history.pushState({ sub: 1 }, ''); show('zerodha'); } };
+  const zerodhaLink = () => { const z = zerodha(), b = button('button.link.next', '', openZerodha); b.replaceChildren(el('span.name', 'Zerodha'), el('span.small', !z ? '' : z.state === 'in' ? 'Logged in' : z.state === 'out' ? 'Not logged in' : 'Not set up')); return b; };
+  const askLogOut = () => openSheet('Log out of Zerodha?', el('p.sub', 'You can log in again at any time.'), button('button.main', 'Log out', () => { sheet.close(); act(() => kite('DELETE'))(); }), button('button.quiet.tap', 'Cancel', () => sheet.close()));
+  const drawZerodha = () => {
+    const z = zerodha(), out = [button('button.back', '‹ Back', () => history.back()), el('h1.title', 'Zerodha')];
+    if (!z) return [...out, failed ? el('p.sub', failed + ' Trying again.') : loading('the login')];
+    const status = el('p.sub' + (z.state === 'in' ? '.up' : z.state === 'out' ? '.warned' : ''), z.text + (z.account ? ', account ' + z.account : ''));
+    status.setAttribute('role', 'status');
+    out.push(status);
+    if (note || failed) out.push(el('p.sub', note || failed + ' Last checked ' + clock(z.at)));
+    if (z.state === 'setup') return [...out, el('p.sub', 'The website needs the keys of your Kite Connect app first.')];
+    if (z.state === 'out') out.push(button('button.main', working ? 'Opening Zerodha…' : 'Log in to Zerodha', () => { working = true; note = ''; draw(); location.href = '/api/phone/zerodha/login'; setTimeout(() => { if (working && view === 'zerodha') { working = false; draw(); } }, 15_000); }));
+    const fact = (name, text) => el('div.fact', el('div.name', name), el('div.small', text));
+    out.push(el('div.list', fact('Your password stays with Zerodha', 'You log in on their own page. The app never sees it.'), fact('Once each trading day', 'Zerodha ends every login at about 6 in the morning.'), z.real ? fact('Real orders are on', 'Auto needs this login to send and close them.') : fact('Still paper money', 'Logging in here does not place real orders.')));
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: z.remind, disabled: working, onchange: () => act(() => kite('POST', { remind: !z.remind }))() });
+    box.setAttribute('role', 'switch');
+    out.push(el('label.switch', el('span', el('div.name', 'Remind me at 8:45'), el('div.small', prefs ? 'Trading days, if not logged in' : 'Needs alerts, which are off on this phone')), box));
+    if (z.state === 'in' && !z.real) out.push(button('button.quiet', 'Log out of Zerodha', askLogOut));
+    return out;
+  };
+
   // opened from another screen, with a way back instead of the menu
-  const SUBS = ['alerts', 'trade', 'preset', 'rules'];
+  const SUBS = ['alerts', 'zerodha', 'trade', 'preset', 'rules'];
   const draw = () => {
     if (!data) return;
     paint = null;
@@ -675,7 +709,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     $('nav').hidden = sub;
     for (const b of $('nav').children) { if (b.dataset.tab === (view === 'month' ? 'day' : view === 'presets' ? 'strategy' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
     if (!home) {
-      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : view === 'presets' ? drawPresets() : view === 'preset' ? drawPreset() : view === 'rules' ? drawRules() : drawStrategy()));
+      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'zerodha' ? drawZerodha() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : view === 'presets' ? drawPresets() : view === 'preset' ? drawPreset() : view === 'rules' ? drawRules() : drawStrategy()));
       if (paint) paint();
       return;
     }
@@ -693,20 +727,21 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const out = view === 'day' ? drawDay() : drawMonth();
     // offered once under the headline, then only as a line at the end
     if (view === 'day' && !prefs && !localStorage.getItem(SEEN) && navigator.standalone !== false && canPush) out.splice(1, 0, alertsLink('button.card.link', 'Get trade alerts', 'Set up'));
-    out.push(alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off'));
+    out.push(alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off'), zerodhaLink());
     $('view').replaceChildren(...out);
   };
 
   // ---- loading: the screen on show, only while it is visible, as often as its answer asks (never after the session)
   const later = (ms) => { clearTimeout(timer); if (ms && !document.hidden) timer = setTimeout(load, ms); };
   const source = () => view === 'alerts' ? null
+    : view === 'zerodha' ? ['zerodha', '/api/phone/zerodha']
     : view === 'trade' ? ['trade:' + trade, '/api/phone/trade?key=' + encodeURIComponent(trade)]
     : view === 'charts' ? [chartKey(), '/api/phone/chart?market=' + encodeURIComponent(market) + '&tf=' + frame]
     : view === 'strategy' ? ['strategy', '/api/phone/strategy']
     // the kept replays at once, then the server works on the ones that are missing or old
     : ['presets', 'preset', 'rules'].includes(view) ? ['presets', '/api/phone/presets' + (got.presets && got.presets.pending ? '?run=1' : '')]
     : ['home', '/api/phone/home'];
-  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'presets' || k.startsWith('chart:');
+  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'presets' || k === 'zerodha' || k.startsWith('chart:');
   const signedOut = () => {
     data = null;
     for (const k of Object.keys(got)) delete got[k];
@@ -795,8 +830,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       $('google').disabled = false;
     }
   };
-  // back from Google with the page restored as it was left
-  window.addEventListener('pageshow', () => { $('google').disabled = false; });
+  // back from Google or Zerodha with the page restored as it was left
+  window.addEventListener('pageshow', (e) => { $('google').disabled = false; if (e.persisted && view === 'zerodha') { working = false; draw(); load(); } });
 
   // ---- a new version of this page: looked for at opening and on coming back, then shown by itself. The service worker
   // alone would show it only after the app is closed and opened twice.
@@ -833,8 +868,19 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   const resume = sessionStorage.getItem(RESUME);
   sessionStorage.removeItem(RESUME);
   if (data && resume) { let v; [v, frame] = JSON.parse(resume); show(v); }
+  // back from Zerodha's page (?zerodha=ok or failed), or opened from its reminder (?open=zerodha)
+  const asked = new URLSearchParams(location.search), how = asked.get('zerodha');
+  if (location.search) history.replaceState(null, '', '/m');
+  const arrive = () => {
+    openZerodha();
+    if (how === 'failed') { note = 'The login was not completed. Try again.'; draw(); }
+  };
+  const coming = !!how || asked.get('open') === 'zerodha';
+  if (coming && data) arrive();
+  // the reminder was tapped while the app was open
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open === 'zerodha' && data && !working && !sheet.open) openZerodha(); });
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
-  load().then(() => data && renewAlerts());
+  load().then(async () => { if (!data && coming) { view = 'day'; await load(); } if (data && coming && view !== 'zerodha') arrive(); if (data) renewAlerts(); });
   checkPage();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m' }).catch(() => {});
 })();

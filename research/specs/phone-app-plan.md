@@ -13,7 +13,7 @@ Web apps on the Home Screen can receive push alerts without a developer account
 | Charts, Strategy, one-trade screen (`/api/phone/chart`, `/strategy`, `/trade`) | built 2026-12-22 |
 | Auto on/off from the phone (asks first; `/api/chart/ar-auto/control`) | built 2026-12-22 |
 | Presets under Strategy: results, rules, start, stop, trade the saved version (`/api/phone/presets`) | built 2026-12-23 |
-| Zerodha login | not built, last |
+| Zerodha login and its 8:45 reminder (`/api/phone/zerodha`) | built 2026-12-26; waits for the operator's Kite keys |
 
 ## Rules
 
@@ -73,4 +73,15 @@ service. Telegram is unchanged.
 
 ## Zerodha
 
-As in `ios-app-plan.md`: a login every trading day, and logging in does not turn on real orders.
+A login every trading day (Zerodha ends it at about 06:00), and logging in does not turn on real orders: mode and arming
+stay with `pnpm ar:live`, and orders need a machine with a static IP (`apps/web/ar-trader/broker/README.md`).
+
+- `/api/phone/zerodha/login` leaves for Zerodha's own page with a one-use state (a cookie and `redirect_params`);
+  `/callback` takes the answer only if both match, swaps the code for the token, asks Zerodha whose it is and only then
+  saves it, encrypted, where the executor looks (`MongoLiveStore.saveToken`). The phone never holds the token.
+- The website needs `KITE_API_KEY`, `KITE_API_SECRET` and `AR_BROKER_KEY`; without them the screen says "Not set up yet".
+  The Kite app's redirect address is `https://www.raptguru.in/api/phone/zerodha/callback`.
+- These keys also make "Zerodha Kite" look set up in the chart's trade dialog on the website. It cannot log in there (its
+  callback is another address) and orders from it stay refused without `BROKER_LIVE_ORDERS`.
+- Opening the screen asks Zerodha whether the login still works. Logging out is refused while the real-order mode is on.
+- The reminder is off until switched on. `ar-trader-watch-prod` asks at 08:45; it goes to every phone with alerts on.

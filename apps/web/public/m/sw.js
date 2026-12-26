@@ -34,10 +34,14 @@ self.addEventListener('push', (e) => {
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  // the title of the 8:45 reminder (LOGIN_TITLE in lib/phone/zerodha.ts) opens its own screen
+  const login = e.notification.title === 'Log in to Zerodha';
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
       const c = cs.find((x) => new URL(x.url).pathname === PAGE);
-      return c ? c.focus() : self.clients.openWindow(PAGE);
+      if (!c) return self.clients.openWindow(login ? PAGE + '?open=zerodha' : PAGE);
+      if (login) c.postMessage({ open: 'zerodha' });
+      return c.focus();
     }),
   );
 });
