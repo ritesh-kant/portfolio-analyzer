@@ -668,6 +668,7 @@ const GROUP_KEYS = {
     'equalHighs', 'eqhTrade', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib',
     ...LOCATION_TURN_KEYS,
     'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
+    'usSessionLevels', 'oldLevels',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
@@ -680,7 +681,7 @@ const GROUP_IDS = Object.keys(GROUP_KEYS) as GroupId[];
 
 /** One collapsible section of the AR strategy settings; the header counts the settings that differ. */
 /** The location cards' on/off switches: a reset ↺ never changes them. */
-const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels', 'equalHighs', 'compositeLevels']);
+const LOCATION_SWITCHES = new Set<keyof ArStrategyCfg>(['fibZones', 'gammaLocations', 'sessionLevels', 'valueMigration', 'valueStack', 'ibLevels', 'fvg', 'weeklyLevels', 'equalHighs', 'compositeLevels', 'usSessionLevels', 'oldLevels']);
 
 /** What a reset-to-defaults icon needs: how many settings differ from his defaults, and how to put them back. */
 interface ResetDefaults {
@@ -883,12 +884,14 @@ export function ArStrategyFields({
   const weeklyOn = weeklyMode(v) !== 'off';
   const eqhOn = v.equalHighs === true;
   const compositeOn = v.compositeLevels === true;
-  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn && !compositeOn;
+  const usOn = v.usSessionLevels === true;
+  const oldOn = v.oldLevels === true;
+  const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn && !compositeOn && !usOn && !oldOn;
   /** Location sources switched on: side by side only matters with two or more. */
-  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn, eqhOn, compositeOn].filter(Boolean).length;
+  const sourceCount = [v.fibZones, v.gammaLocations, v.sessionLevels === 'on' || v.valueMigration === true || v.valueStack === true || weeklyOn, v.ibLevels, fvgOn, eqhOn, compositeOn, usOn, oldOn].filter(Boolean).length;
   const locationOn: Record<LocationSource, boolean> = {
     fib: v.fibZones, gamma: v.gammaLocations, session: v.sessionLevels === 'on', ib: v.ibLevels, value: v.valueMigration === true,
-    stack: v.valueStack === true, fvg: fvgOn, weekly: weeklyOn, eqh: eqhOn, composite: compositeOn,
+    stack: v.valueStack === true, fvg: fvgOn, weekly: weeklyOn, eqh: eqhOn, composite: compositeOn, us: usOn, old: oldOn,
   };
   // the locations in use that label or refuse a trade once the market has turned, one line per check and mode
   const turnPlan = (['used', 'vwap'] as const).flatMap((check) =>
@@ -934,6 +937,8 @@ export function ArStrategyFields({
         compositeOn ? `30-day composite value-area high and low${v.compositePoc === true ? ' and POC' : ''}${nested(v.compositeInsideFib !== false)}` : null,
         compositeOn && v.compositeRequireOutside ? 'composite zone outside the previous value area' : null,
         compositeOn && v.compositeRequireStack ? `composite fill in a ${fillRatio('compositeFillRatio')}× stacked imbalance` : null,
+        usOn ? 'Asia, London, overnight and regular-session levels (US markets only)' : null,
+        oldOn ? 'older weekly, daily and 4-hour highs and lows' : null,
         v.parallelZones && sourceCount > 1 ? 'side by side' : null,
         (v.fibZones || nestedAny) && v.requireOutsideValue ? 'Fib zone outside the value area' : null,
         v.fibZones && v.requireStack ? `Fib fill in a ${fillRatio('fibFillRatio')}× stacked imbalance` : null,
@@ -2033,6 +2038,42 @@ export function ArStrategyFields({
           on: compositeOn,
           onChange: (on) => set({ compositeLevels: on }),
           offNote: 'Off (default): the composite is not a location (value migration still shows it as context when that is on).',
+        })}
+        {sub('Asia, London and overnight levels (US, test)', ['usSessionLevels', ...turnKeys('us')], <>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          For markets that trade around the clock, such as NQ. His list of levels (video gsRDKji_1yU 12:44): the highs and lows of
+          the Asia, London and overnight sessions, and the value area (where 70% of the volume traded) of the overnight
+          session and of the regular session before. Marked at 09:30 New York. On NSE this does nothing: it has no
+          overnight session. On a US stock there is no Asia or London, and the overnight part is its pre-market, if the chart shows extended hours.
+        </div>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Ours: the hours (read off his charts: Asia 20:00–00:00, London 02:00–05:00 New York), the band (the gamma level band
+          × ATR), a close through the band cancelling the idea, and the target (the next of these or of the previous
+          day&apos;s levels). The AR auto trader reads this only from a preset you make live with it on.
+        </div>
+        {turnFilters('us')}
+        </>, {
+          on: usOn,
+          onChange: (on) => set({ usSessionLevels: on }),
+          offNote: 'Off (default): these levels are not read and add no location.',
+        })}
+        {sub('Older highs and lows (test)', ['oldLevels', ...turnKeys('old')], <>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Before every week he marks the nearest highs and lows of the weekly, daily and 4-hour chart, as areas and targets (video 5BVfxjVlwvc 4:21).
+          Here: the nearest one above and below the open on each of the three, if price has not traded through it since.
+          Yesterday&apos;s own high and low are the previous-session levels.
+        </div>
+        <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+          Ours: taking trades at them, marking them every day, one per side and chart, and what counts as a high, because he never says how large it must be. Weekly and daily: above the high of the
+          candle before it. 4-hour: a swing of the strategy&apos;s own 4-hour structure. Also ours: the band, the cancel rule and
+          the target, as for the levels above. A chart that loads only a few days (1- or 3-minute) has no weekly level. The
+          AR auto trader reads this only from a preset you make live with it on.
+        </div>
+        {turnFilters('old')}
+        </>, {
+          on: oldOn,
+          onChange: (on) => set({ oldLevels: on }),
+          offNote: 'Off (default): no level older than the previous session is read.',
         })}
         {sub('Thin fair value gaps (test)', ['fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', ...turnKeys('fvg')], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">

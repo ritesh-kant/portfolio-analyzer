@@ -36,6 +36,8 @@ function sources(c: ArStrategyCfg): { id: LocationSource; inFib: boolean; stack:
     ['fvg', fvgMode(c) !== 'off', false, c.fvgRequireStack],
     ['eqh', c.equalHighs === true, c.eqhInsideFib, c.eqhRequireStack],
     ['composite', c.compositeLevels === true, c.compositeInsideFib, c.compositeRequireStack],
+    ['us', c.usSessionLevels === true, false, false],
+    ['old', c.oldLevels === true, false, false],
   ];
   return all.filter(([, on]) => on).map(([id, , inFib, stack]) => ({ id, inFib: inFib === true, stack: stack === true }));
 }
@@ -127,6 +129,8 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   valueStack: 'Stacked value areas',
   equalHighs: 'Broken equal highs',
   compositeLevels: '30-day value levels',
+  usSessionLevels: 'US session levels',
+  oldLevels: 'Older highs and lows',
   fvg: 'Fair value gaps',
   gammaCounter: 'Against the trend',
   targetR: 'Target (times the risk)',
