@@ -6360,14 +6360,6 @@ export function TvChart({
               </div>
             ) : null}
           </div>
-          {brokerOpen ? (
-            <BrokerPanel
-              selected={brokerSel}
-              symbol={symbol}
-              lastPrice={lastPrice}
-              onClose={() => setBrokerOpen(false)}
-            />
-          ) : null}
           {chrome(
             embed?.bottomSlot,
             <>
@@ -6477,6 +6469,14 @@ export function TvChart({
             </>,
           )}
         </div>
+        {brokerOpen ? (
+          <BrokerPanel
+            selected={brokerSel}
+            symbol={symbol}
+            lastPrice={lastPrice}
+            onClose={() => setBrokerOpen(false)}
+          />
+        ) : null}
         {chrome(
           embed?.railSlot,
           <>

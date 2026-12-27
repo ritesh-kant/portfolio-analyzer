@@ -1,0 +1,19 @@
+[Unit]
+Description=Saves the recorded ticks to S3
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ticks
+# AR_ARCHIVE_BUCKET and the uploader's own AWS key; readable by root only
+EnvironmentFile=/etc/delta-recorder.env
+ExecStart=/opt/delta-recorder/venv/bin/python /opt/delta-recorder/upload_delta_ticks.py --out /var/lib/delta-ticks --keep-days 7
+TimeoutStartSec=280
+Nice=10
+CPUWeight=50
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/delta-ticks

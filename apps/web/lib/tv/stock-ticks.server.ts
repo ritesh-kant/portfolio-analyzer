@@ -25,7 +25,8 @@ export function archivedStockDays(): Promise<{ day: string; key: string }[]> {
   const files = (async () => {
     const s3 = await archive();
     if (!s3?.list) return [];
-    return (await s3.list('ticks/')).flatMap((name) => {
+    // 'ticks/2': the day folders only, not Delta's files beside them (delta-ticks.ts)
+    return (await s3.list('ticks/2')).flatMap((name) => {
       const m = OBJECT.exec(name);
       return m ? [{ day: m[1]!, key: `NSE_EQ|${m[2]}` }] : [];
     });

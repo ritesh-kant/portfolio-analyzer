@@ -18,7 +18,7 @@ import { sameCfg } from '../../../../../lib/tv/ar-shared';
  */
 export const dynamic = 'force-dynamic';
 
-/** The markets the trader can trade: cash stocks are recorded, not traded yet. */
+/** The markets the trader can trade: cash stocks and Delta's crypto and gold are recorded, not traded yet. */
 const TRADED: readonly PresetMarket[] = ['futures'];
 
 async function state(store: ArStore) {
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'name, market and on are needed' }, { status: 400 });
   }
   const market = body.market;
-  if (body.on && !TRADED.includes(market)) return NextResponse.json({ error: 'the trader records stocks but does not trade them yet' }, { status: 409 });
+  if (body.on && !TRADED.includes(market)) return NextResponse.json({ error: 'the trader only trades futures: stocks, crypto and gold are recorded for testing' }, { status: 409 });
   try {
     const store = await ArStore.open();
     if (body.on) {

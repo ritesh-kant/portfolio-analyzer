@@ -420,7 +420,7 @@ function PresetTable({ rows, market, total, picked, currency, live, canTrade, bu
               <th scope="row" className={`${td} max-w-[150px] truncate sm:max-w-[320px] text-left font-semibold ${live && r.since == null ? 'text-[#9598a1]' : 'text-[#d1d4dc]'}`}>
                 <button type="button" aria-current={picked === r.id ? 'true' : undefined} className={focus} title={r.name}>{r.name}</button>
               </th>
-              <td className={`${td} ${wide} text-[#9598a1]`}>{r.market === 'stocks' ? 'Stocks' : 'Futures'}</td>
+              <td className={`${td} ${wide} text-[#9598a1]`}>{MARKETS.find(([id]) => id === r.market)?.[1] ?? 'Crypto & gold'}</td>
               {live && <td className={`${td} ${wide} text-[#9598a1]`}>{r.since != null ? shortDay(r.since) : `Off, last trade ${shortDay(r.totals.last)}`}</td>}
               {cells(r.totals)}
               {live && (

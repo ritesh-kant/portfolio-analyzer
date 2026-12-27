@@ -1,0 +1,234 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+# The Delta recorder's server: a $5/month Lightsail machine that records Delta Exchange's Bitcoin, Ether, gold and US
+# stock tokens, and the real US stocks from Yahoo, day and night (apps/signal-engine/scripts/capture_delta_ticks.py), and
+# saves the files to the AR archive bucket every five minutes (upload_delta_ticks.py). Public market data: no Delta account.
+#
+# A stack of its own: nothing here can touch ar-trader-prod. The check that alerts on Telegram runs outside the server,
+# so it also notices when the whole server is gone; the server itself holds no Telegram token.
+#
+# Lightsail machines cannot have an IAM role, so the server has the access key of a user that may only write Delta's own
+# files. `infrastructure/scripts/deploy-delta-recorder.py` deploys this stack, creates that key and installs the programs.
+Description: Records Delta Exchange trades day and night on a small Lightsail server, with a Telegram alert when it stops.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+  ArchiveBucket:
+    Type: String
+    Description: The AR archive bucket (output ArchiveBucketName of ar-trader-<stage>)
+  Zone:
+    Type: String
+    Default: ap-south-1a
+  WatchState:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+
+Resources:
+  # Changing the zone, size or system makes a new, empty server: run the deploy script again. What the old one had not
+  # saved yet (at most five minutes; an hour for the stocks) is lost.
+  Server:
+    Type: AWS::Lightsail::Instance
+    Properties:
+      InstanceName: !Sub delta-recorder-${Stage}
+      AvailabilityZone: !Ref Zone
+      BlueprintId: ubuntu_24_04
+      # $5: 512 MB, 2 shared CPUs, a public IPv4 address (Yahoo's feed has no IPv6)
+      BundleId: nano_3_1
+      # only AWS's own browser terminal may knock; the deploy script opens the port for itself and closes it again
+      Networking:
+        Ports:
+          - Protocol: tcp
+            FromPort: 22
+            ToPort: 22
+            CidrListAliases: [lightsail-connect]
+      Tags:
+        - { Key: project, Value: portfolio-analyzer }
+
+  Uploader:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub delta-recorder-${Stage}
+      Policies:
+        - PolicyName: save-delta-ticks
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta/*
+                  - !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-live/*
+                  - !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-status.json
+              # the pieces of a day that is saved whole; the bucket keeps deleted versions for 30 days
+              - Effect: Allow
+                Action: s3:DeleteObject
+                Resource: !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-live/*
+
+  WatchLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/delta-recorder-watch-${Stage}
+      RetentionInDays: 30
+
+  WatchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub delta-recorder-watch-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: watch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt WatchLog.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-status.json
+                  - !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-watch.json
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:aws:s3:::${ArchiveBucket}/ticks/delta-watch.json
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_BOT_TOKEN
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/portfolio-analyzer/${Stage}/TELEGRAM_CHAT_ID
+
+  Watch:
+    Type: AWS::Lambda::Function
+    DependsOn: WatchLog
+    Properties:
+      FunctionName: !Sub delta-recorder-watch-${Stage}
+      Description: Tells Telegram when the Delta recorder stops, and when it is back.
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt WatchRole.Arn
+      MemorySize: 192
+      Timeout: 30
+      Environment:
+        Variables:
+          BUCKET: !Ref ArchiveBucket
+          SSM_PATH: !Sub /portfolio-analyzer/${Stage}
+      Code:
+        # tested by apps/signal-engine/tests/test_delta_recorder_watch.py
+        ZipFile: |
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+
+          def problem(s, now):
+              """What is wrong, in a sentence; None when it is recording and saving. Times in ms."""
+              age = (now - s.get("savedAt", 0)) / 60000
+              if age > 12:
+                  return "Nothing has come from the recording server for a while."
+              if s["savedAt"] - s.get("at", 0) > 60000:
+                  return "The server is up, but the recorder on it has stopped."
+              if not s.get("connected"):
+                  return "The server cannot connect to Delta."
+              btc = s.get("markets", {}).get("BTCUSD", {})
+              if s["savedAt"] - (btc.get("lastTrade") or s.get("startedAt", 0)) > 600000:
+                  return "No Bitcoin trade has arrived for 10 minutes."
+              if (btc.get("delay") or 0) > 30:
+                  return "Trades arrive late: the server cannot keep up."
+              if s.get("errors"):
+                  return "Some files could not be saved. They are still on the server."
+              if s.get("diskFree", 1) < 0.1:
+                  return "The server's disk is almost full."
+              if not s.get("tokensConnected"):
+                  return "The US stock tokens are not being recorded. Bitcoin, Ether and gold are."
+              if not s.get("yahooConnected"):
+                  return "Yahoo's US share prices are not being recorded. Delta's markets are."
+              return None
+
+          def step(state, found, now):
+              """(new state, message or None). Said once it is seen twice in a row, again after a day, and when it is over."""
+              if not found:
+                  return {}, "✅ Delta recorder is recording again." if state.get("told") else None
+              state = {**state, "seen": state.get("seen", 0) + 1}
+              if state["seen"] >= 2 and (found != state.get("text") or now - state.get("told", 0) > 86400000):
+                  return {**state, "told": now, "text": found}, "⚠️ Delta recorder: " + found
+              return state, None
+
+          def send(ssm, text):
+              path = os.environ["SSM_PATH"]
+              got = ssm.get_parameters(Names=[path + "/TELEGRAM_BOT_TOKEN", path + "/TELEGRAM_CHAT_ID"], WithDecryption=True)
+              v = {p["Name"].rsplit("/", 1)[1]: p["Value"] for p in got["Parameters"]}
+              body = urllib.parse.urlencode({"chat_id": v["TELEGRAM_CHAT_ID"], "text": text}).encode()
+              try:
+                  urllib.request.urlopen("https://api.telegram.org/bot" + v["TELEGRAM_BOT_TOKEN"] + "/sendMessage", body, timeout=10).close()
+              except urllib.error.URLError as e:  # never print the address: it holds the token
+                  raise RuntimeError("Telegram: " + str(getattr(e, "code", "no answer"))) from None
+
+          def handler(event, context):
+              import boto3
+              from botocore.exceptions import ClientError
+              s3, bucket = boto3.client("s3"), os.environ["BUCKET"]
+              def read(key):
+                  try:
+                      return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+                  except ClientError as e:
+                      if e.response["Error"]["Code"] in ("NoSuchKey", "AccessDenied"):  # not there yet
+                          return {}
+                      raise
+              now = int(time.time() * 1000)
+              old = read("ticks/delta-watch.json")
+              found = problem(read("ticks/delta-status.json"), now)
+              new, text = step(old, found, now)
+              print(found or "recording")
+              if text:
+                  send(boto3.client("ssm"), text)
+              if new != old:
+                  s3.put_object(Bucket=bucket, Key="ticks/delta-watch.json", Body=json.dumps(new).encode())
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub delta-recorder-watch-scheduler-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-watch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt Watch.Arn
+
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub delta-recorder-watch-${Stage}
+      Description: Every five minutes, day and night.
+      ScheduleExpression: rate(5 minutes)
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: !Ref WatchState
+      Target:
+        Arn: !GetAtt Watch.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 1
+          MaximumEventAgeInSeconds: 240
+
+Outputs:
+  ServerName:
+    Value: !Ref Server
+  UploaderName:
+    Value: !Ref Uploader
+  WatchName:
+    Value: !Ref Watch

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { futureBySymbol, instrumentKey } from '../broker/upstox-instruments';
+import { deltaBySymbol } from './delta-market';
 import { YAHOO_TICK_ROOTS } from './tick-recorder';
 
 /**
@@ -21,6 +22,9 @@ export async function resolveTickKey(symbol: string, explicit?: string | null): 
   const s = symbol.toUpperCase();
   // CME futures recorded from Yahoo (capture_yahoo_futures_ticks.py): the front month under its root
   if (YAHOO_TICK_ROOTS[s]) return `CME_FUT|${YAHOO_TICK_ROOTS[s]}`;
+  // Delta's contracts (capture_delta_ticks.py)
+  const delta = deltaBySymbol(s);
+  if (delta) return delta.key;
   if (s.endsWith('.NS')) return instrumentKey(s.slice(0, -3));
   if (s.endsWith('.NFO') || s.endsWith('.MCX') || s.endsWith('1!')) return (await futureBySymbol(s))?.key;
   return undefined;

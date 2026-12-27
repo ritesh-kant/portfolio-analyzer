@@ -36,7 +36,9 @@
     "ar:archive": "node --experimental-strip-types --no-warnings apps/web/ar-trader/archive-cli.ts",
     "ar:live": "node --experimental-strip-types --no-warnings apps/web/ar-trader/broker/cli.ts",
     "ar:nq": "node --experimental-strip-types --no-warnings apps/web/ar-trader/nq.ts",
-    "ticks:nq": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_yahoo_futures_ticks.py"
+    "ticks:nq": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_yahoo_futures_ticks.py",
+    "ticks:delta": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_delta_ticks.py",
+    "ticks:delta:deploy": "python3 infrastructure/scripts/deploy-delta-recorder.py"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

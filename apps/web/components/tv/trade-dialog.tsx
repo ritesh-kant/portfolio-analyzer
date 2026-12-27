@@ -7,6 +7,8 @@ interface BrokerInfo {
   name: string;
   configured: boolean;
   connected: boolean;
+  /** No daily sign-in: the key is there, and opening the panel tries it. */
+  keyOnly?: boolean;
 }
 
 interface Card {
@@ -18,6 +20,8 @@ interface Card {
   bg: string;
   fg: string;
   mark: string;
+  /** The settings to fill in, named in the "not set up" note. */
+  keys?: string;
   /** No integration yet: shown, but not clickable. */
   soon?: boolean;
 }
@@ -27,6 +31,7 @@ const CARDS: Card[] = [
   { id: 'paper', name: 'Paper Trading', blurb: 'Simulated account on this chart', bg: '#ffffff', fg: '#131722', mark: 'TV' },
   { id: 'upstox', name: 'Upstox', blurb: 'NSE equity, real orders (static IP)', bg: '#5b2d9f', fg: '#ffffff', mark: 'up' },
   { id: 'kite', name: 'Zerodha Kite', blurb: 'NSE equity, real orders (static IP)', bg: '#387ed1', fg: '#ffffff', mark: 'Z' },
+  { id: 'delta', name: 'Delta Exchange', blurb: 'Bitcoin, Ether and gold futures', bg: '#fd7d02', fg: '#ffffff', mark: 'Δ', keys: 'DELTA_API_KEY and DELTA_API_SECRET' },
   { id: 'dhan', name: 'Dhan', blurb: 'NSE equity, real orders (static IP)', bg: '#1e1f24', fg: '#ffffff', mark: 'D' },
   { id: 'ibkr', name: 'Interactive Brokers', blurb: 'US stocks', bg: '#d81222', fg: '#ffffff', mark: 'IB', soon: true },
   { id: 'groww', name: 'Groww', blurb: 'Paid API plan', bg: '#00b386', fg: '#ffffff', mark: 'G', soon: true },
@@ -73,8 +78,9 @@ export function TradeDialog({
     if (c.id === 'paper') return null;
     if (c.soon) return { label: 'Coming soon', tone: '#787b86' };
     const b = brokers?.find((x) => x.id === c.id);
-    if (!b) return failed ? { label: 'Unavailable', tone: '#f23645' } : null;
+    if (!b) return failed ? { label: 'Unavailable', tone: '#f23645' } : { label: 'Checking…', tone: '#787b86' };
     if (!b.configured) return { label: 'Not set up', tone: '#ffb74d' };
+    if (b.keyOnly) return { label: 'Key added', tone: '#089981' };
     return b.connected ? { label: 'Connected', tone: '#089981' } : { label: 'Connect', tone: '#2962ff' };
   };
 
@@ -88,7 +94,7 @@ export function TradeDialog({
     const b = brokers?.find((x) => x.id === c.id);
     if (!b) return;
     if (!b.configured) {
-      setNote({ id: c.id, text: `${c.name} API key and secret are not set on the server. See .env.example.` });
+      setNote({ id: c.id, text: c.keys ? `Add ${c.keys} to apps/web/.env.local, then open this again.` : `${c.name} API key and secret are not set on the server. See .env.example.` });
       return;
     }
     if (b.connected) {

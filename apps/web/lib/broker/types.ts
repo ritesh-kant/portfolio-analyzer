@@ -1,5 +1,5 @@
 /** One broker-neutral order model, the way TradingView's Broker API hides each broker behind the same calls. */
-export type BrokerId = 'upstox' | 'kite' | 'dhan';
+export type BrokerId = 'upstox' | 'kite' | 'dhan' | 'delta';
 export type Side = 'buy' | 'sell';
 /** `stop` is a stop-loss-market order: nothing rests on the book until the trigger trades. */
 export type OrderKind = 'market' | 'limit' | 'stop';
@@ -21,6 +21,10 @@ export interface PlaceOrder {
   product: Product;
   /** Last chart price, used only to size a market order against the notional cap. */
   refPrice?: number;
+  /** Futures brokers only: where the loss is cut, held by the broker itself. Required to open a position there. */
+  stopLoss?: number;
+  /** Futures brokers only: may shrink or close a position, never open or grow one. */
+  closeOnly?: boolean;
 }
 
 /** A change to a still-open order: the whole new shape, so every broker gets every field it requires. */
@@ -72,6 +76,16 @@ export interface TradingBroker {
   place(order: PlaceOrder): Promise<{ orderId: string }>;
   modify(order: ModifyOrder): Promise<void>;
   cancel(orderId: string): Promise<void>;
+  /** Money in the account, in rupees. */
+  balance?(): Promise<number>;
+}
+
+/** A broker of leveraged futures: quantities are contracts, and every opening order carries a stop loss. */
+export interface FuturesRules {
+  /** Rupees one contract is worth per unit of price; refuses a symbol it does not trade. */
+  inrPerPoint(symbol: string): number;
+  /** A practice account: no real money, so BROKER_LIVE_ORDERS does not have to be on. */
+  demo(): boolean;
 }
 
 /** Signals from a broker's order-update push feed; the payload is not parsed, the chart re-reads the order book. */
@@ -85,6 +99,9 @@ export interface BrokerDefinition {
   name: string;
   /** API key and secret are present in the environment. */
   configured(): boolean;
+  /** Brokers with no daily login (Delta signs every request with its key): the session while the key is set, else null. */
+  session?(): string | null;
+  futures?: FuturesRules;
   /** Where to send the browser to log in; may first ask the broker for a login session (Dhan). */
   loginUrl(state: string): string | Promise<string>;
   /**

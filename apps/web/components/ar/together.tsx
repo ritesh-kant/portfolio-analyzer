@@ -9,7 +9,7 @@ import { replaySessions, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run
 import { type TogetherTrade, sharedSetups, togetherTrades } from '../../lib/tv/recorded-together';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { SOURCE_NAMES } from '../tv/location-funnel';
-import { FIRST_TRADES, LocationChips, OUTCOME, SMALL_SAMPLE, type Side, td, th, wide } from './results';
+import { DepositLine, FIRST_TRADES, LocationChips, LotLines, NetHead, OUTCOME, PhoneCharges, ROOM, SMALL_SAMPLE, type Side, SizeCells, SizeHeads, placeCell, tableBox, td, th, wide } from './results';
 import { link, money, plural, tone } from './ui';
 import type { Replay } from './use-replay';
 
@@ -124,7 +124,7 @@ function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: Re
           <tbody>
             {rows.map(({ side, stats }) => (
               <tr key={side.id} className="border-b border-[#1f2430]">
-                <th scope="row" className="max-w-0 px-2 py-2.5 text-left font-semibold sm:w-2/5 sm:px-2.5">
+                <th scope="row" className="max-w-0 px-2 py-2.5 text-left font-semibold sm:w-2/5">
                   <button type="button" onClick={() => onPreset(side.id)} title={side.name} className={`${link} max-w-full text-left [overflow-wrap:anywhere]`}>{side.name}</button>
                   {side.version && <span className="block text-[12px] font-normal text-[#9598a1]" title="Saved with other settings since; these are the results of the version that is live">{side.version} version</span>}
                 </th>
@@ -174,36 +174,41 @@ function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: Re
             Trades <span className="ml-1.5 text-[12px] font-normal text-[#9598a1]">Click one to open it on the chart</span>
           </h3>
           <LocationChips trades={trades.map((t) => t.trade)} picked={at} onPick={setPlace} />
-          <table className="w-full text-[13px] tabular-nums">
-            <thead>
-              <tr className="border-b border-[#363a45]">
-                {['Time', 'Symbol', 'Preset', 'Side', 'Location', 'Exit'].map((h) => (
-                  <th key={h} scope="col" className={['Preset', 'Side', 'Location'].includes(h) ? `${th} ${wide}` : th}>{h}</th>
-                ))}
-                <th scope="col" className={`${th} text-right`}>Net</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((t, i) => (
-                <tr key={i} onClick={() => open(t)} className="cursor-pointer border-b border-[#1f2430] hover:bg-[#1e222d]">
-                  <td className={td}>
-                    <button type="button" onClick={(e) => { e.stopPropagation(); open(t); }} aria-label={`Open ${t.session.market} ${whenIst(t.trade.entry)} on the chart`} className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
-                      {whenIst(t.trade.entry)}
-                    </button>
-                  </td>
-                  <td className={`${td} font-semibold`}>
-                    {t.session.market}
-                    <span className="block max-w-20 truncate text-[12px] font-normal text-[#9598a1] sm:hidden">{sides[t.preset]!.name}</span>
-                  </td>
-                  <td className={`${td} ${wide} max-w-48 truncate text-[#9598a1]`} title={sides[t.preset]!.name}>{sides[t.preset]!.name}</td>
-                  <td className={`${td} ${wide}`}>{t.trade.side === 'long' ? 'Long' : 'Short'}</td>
-                  <td className={`${td} ${wide}`} title={t.trade.location}>{t.trade.source ? SOURCE_NAMES[t.trade.source] : '–'}</td>
-                  <td className={td}>{OUTCOME[t.trade.outcome] ?? t.trade.outcome}</td>
-                  <td className={`${num} ${tone(t.trade.net)}`}>{money(t.trade.net)}</td>
+          <div className={tableBox}>
+            <table className="w-full text-[13px] tabular-nums">
+              <thead>
+                <tr className="border-b border-[#363a45]">
+                  {['Time', 'Symbol', 'Preset', 'Side', 'Location', 'Exit'].map((h) => (
+                    <th key={h} scope="col" className={['Preset', 'Side', 'Location'].includes(h) ? `${th} ${wide}` : th}>{h}</th>
+                  ))}
+                  <SizeHeads room={ROOM.extra} />
+                  <NetHead />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {shown.map((t, i) => (
+                  <tr key={i} onClick={() => open(t)} className="cursor-pointer border-b border-[#1f2430] hover:bg-[#1e222d]">
+                    <td className={td}>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); open(t); }} aria-label={`Open ${t.session.market} ${whenIst(t.trade.entry)} on the chart`} className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]">
+                        {whenIst(t.trade.entry)}
+                      </button>
+                    </td>
+                    <td className={`${td} font-semibold`}>
+                      {t.session.market}
+                      <span className="block max-w-20 truncate text-[12px] font-normal text-[#9598a1] sm:hidden">{sides[t.preset]!.name}</span>
+                      <LotLines trade={t.trade} room={ROOM.extra} />
+                    </td>
+                    <td className={`${td} ${wide} max-w-48 truncate text-[#9598a1]`} title={sides[t.preset]!.name}>{sides[t.preset]!.name}</td>
+                    <td className={`${td} ${wide}`}>{t.trade.side === 'long' ? 'Long' : 'Short'}</td>
+                    <td className={placeCell} title={t.trade.location}>{t.trade.source ? SOURCE_NAMES[t.trade.source] : '–'}</td>
+                    <td className={td}>{OUTCOME[t.trade.outcome] ?? t.trade.outcome}<DepositLine session={t.session} trade={t.trade} room={ROOM.extra} /></td>
+                    <SizeCells session={t.session} trade={t.trade} room={ROOM.extra} />
+                    <td className={`${num} ${tone(t.trade.net)}`}>{money(t.trade.net)}<PhoneCharges trade={t.trade} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {listed.length > shown.length && (
             <button type="button" onClick={() => setAll(true)} className={`${link} mt-2 text-[13px]`}>Show all {listed.length}</button>
           )}

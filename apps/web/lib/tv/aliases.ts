@@ -1,3 +1,4 @@
+import { DELTA_MARKETS, deltaChartSymbol } from './delta-market.ts';
 import type { SearchHit } from './types';
 
 /**
@@ -102,6 +103,11 @@ export function aliasHits(query: string): SearchHit[] {
   }
   const metal = METALS[q];
   if (metal) hits.push(metal);
+  // Delta Exchange's Bitcoin, Ether and gold: the ones recorded for the AR strategy
+  for (const m of DELTA_MARKETS) {
+    if (![m.symbol, m.symbol.slice(0, -3), m.name.toUpperCase(), 'DELTA', ...(m.name === 'Gold' ? ['XAUUSD'] : [])].includes(q)) continue;
+    hits.push({ symbol: deltaChartSymbol(m), display: `${m.symbol} · Delta`, name: `${m.name} perpetual future`, exchange: 'Delta', type: 'futures' });
+  }
   // BTCUSD / BTCUSDT → BTC-USD
   const crypto = CRYPTO.find((c) => q === `${c}USD` || q === `${c}USDT`);
   if (crypto)

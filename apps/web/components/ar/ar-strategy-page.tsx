@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
-import { dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
-import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
+import { arDefaults, arTimeZone, cfgFor, dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
+import { type ArStrategyCfg, migrateLocations } from '../../lib/tv/ar-strategy';
 import { makeIndicator } from '../../lib/tv/indicator-defs';
 import { openOnChart } from '../../lib/tv/open-chart';
 import { sumTallies } from '../../lib/tv/recorded-together';
@@ -13,6 +13,8 @@ import { load, save as store } from '../../lib/tv/storage';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { ArStrategyFields } from '../tv/indicator-dialog';
 import { changes } from '../tv/strategy-tester-panel';
+import { Brokers } from './brokers';
+import { DeltaRecorder } from './delta-recorder';
 import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { type LiveSide, Together } from './together';
@@ -23,15 +25,14 @@ import { useReturn } from './use-return';
 
 /**
  * The AR Strategy page: the presets of one market on the left, the open one replayed over the recorded sessions on the
- * right, compared with another. Futures and stocks each have their own presets; any number can paper trade live.
+ * right, compared with another. Futures, stocks, and crypto and gold (Delta Exchange) each have their own presets; any
+ * number of futures presets can paper trade live.
  */
 
 type Settings = Partial<ArStrategyCfg>;
 
-const TZ = 'Asia/Kolkata';
-const DEFAULTS = arStrategyDefaults(TZ);
-/** Every setting written out, as a replay (recorded ticks only) runs it. */
-const full = (cfg: Settings): Settings => ({ ...dropGamma({ ...DEFAULTS, ...migrateLocations(cfg) }), footprint: 'ticks' });
+/** Every setting written out, as a replay (recorded ticks only) of that market runs it. */
+const fullOf = (market: PresetMarket, cfg: Settings): Settings => ({ ...dropGamma({ ...arDefaults(market), ...migrateLocations(cfg) }), footprint: 'ticks' });
 
 /** What the page remembers in this browser. */
 interface View {
@@ -51,10 +52,26 @@ interface View {
 const VIEW = 'ar:view';
 const NEW_VIEW: View = { market: 'futures', open: {}, compare: {}, range: DEFAULT_RANGE, settings: false, explain: false, drafts: {} };
 
-const MARKETS: { id: PresetMarket; label: string; one: string }[] = [
-  { id: 'futures', label: 'Futures', one: 'future' },
-  { id: 'stocks', label: 'Stocks', one: 'stock' },
+/** `one` counts them ("7 futures"), `presets` names their presets, `copy` a preset taken there. */
+const MARKETS: { id: PresetMarket; label: string; one: string; presets: string; copy: string }[] = [
+  { id: 'futures', label: 'Futures', one: 'future', presets: 'Futures', copy: 'futures' },
+  { id: 'stocks', label: 'Stocks', one: 'stock', presets: 'Stock', copy: 'stocks' },
+  { id: 'crypto', label: 'Crypto & gold', one: 'market', presets: 'Crypto & gold', copy: 'crypto & gold' },
 ];
+const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> = {
+  stocks: {
+    switch: 'Stocks are recorded, but the trader cannot trade them yet',
+    note: 'Stock presets can’t go live yet: the trader records stocks but doesn’t trade them.',
+  },
+  crypto: {
+    switch: 'Bitcoin, Ether and gold are recorded, but the trader cannot trade them yet',
+    note: 'For testing only: the trader can’t trade these yet. The hours are New York time, and each trade is worth about ₹1 lakh.',
+  },
+};
+
+/** The name offered for a copy: its own for crypto and gold, as a site without that tab lists them all under Futures. */
+const copyName = (name: string, to: PresetMarket) => (to === 'crypto' && !name.startsWith('crypto-') ? `crypto-${name}` : name);
+const COPY = Object.fromEntries(MARKETS.map((m) => [m.id, m.copy])) as Record<PresetMarket, string>;
 
 type Ask =
   | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset }
@@ -82,6 +99,7 @@ export function ArStrategyPage() {
   const [view, setViewState] = useState<View | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
+  const [brokers, setBrokers] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [chartCfg, setChartCfg] = useState<Settings | null>(null);
   /** What an unsaved preset is compared with, when that was picked while editing it: else its own saved version. */
@@ -114,7 +132,8 @@ export function ArStrategyPage() {
   });
 
   const market = view?.market ?? 'futures';
-  const one = MARKETS.find((m) => m.id === market)!.one;
+  const { one, presets: presetsOf } = MARKETS.find((m) => m.id === market)!;
+  const full = (cfg: Settings) => fullOf(market, cfg);
   const mine = useMemo(() => (presets ?? []).filter((p) => p.market === market), [presets, market]);
   const liveOf = (p: Pick<Preset, 'name' | 'market'>) => live?.lives.find((l) => presetId(l.name, l.market) === idOf(p));
   const canTrade = live?.traded.includes(market) ?? false;
@@ -137,7 +156,12 @@ export function ArStrategyPage() {
       : compareId === 'chart' ? { name: 'The chart’s settings', cfg: full(chartCfg!) } : comparePreset ? { name: comparePreset.name, cfg: full(comparePreset.settings) } : null;
   const side: Side | null = selected && settings ? { name: selected.name, cfg: full(settings) } : null;
 
-  const range = view?.range ?? DEFAULT_RANGE;
+  // Delta's day ends at 03:30 IST: the one running now is always part of it
+  const range = useMemo<DayRange>(() => {
+    const r = view?.range ?? DEFAULT_RANGE;
+    return market === 'crypto' ? { ...r, mode: r.mode === 'today' ? 'recent' : r.mode, live: true } : r;
+  }, [view?.range, market]);
+  const setRange = (patch: Partial<DayRange>) => setView((v) => ({ range: { ...v.range, ...patch } }));
   // the live presets as the trader runs them: a preset saved again since is still live with its older version
   const liveSides: LiveSide[] = mine.flatMap((p) => {
     const l = liveOf(p);
@@ -207,7 +231,7 @@ export function ArStrategyPage() {
   const submitName = (name: string) => {
     if (ask?.kind !== 'name') return;
     const { rename, from } = ask;
-    const next = { name, market: ask.market, settings: rename ? rename.settings : full(ask.settings) };
+    const next = { name, market: ask.market, settings: rename ? rename.settings : fullOf(ask.market, ask.settings) };
     void act(async () => {
       await store$.save(next, rename?.name);
       setView((v) => {
@@ -229,23 +253,23 @@ export function ArStrategyPage() {
   const liveCount = live?.lives.length ?? 0;
   const liveHere = selected && liveOf(selected);
   const outdated = !!liveHere && liveHere.outdated;
-  const diff = side && compared ? changes(DEFAULTS, compared.cfg, side.cfg) : [];
+  const diff = side && compared ? changes(arDefaults(market), compared.cfg, side.cfg) : [];
   const symbols = replay.items ? new Set(replay.items.map((i) => i.session.market)).size : 0;
   const livesFutures = live?.lives.filter((l) => l.market === 'futures') ?? [];
 
   /** The days to replay, and how far that is. */
   const days = (
     <>
-      <select id="ar-days" value={range.mode} onChange={(e) => setView({ range: { ...range, mode: e.target.value as DayRange['mode'] } })} className={field}>
+      <select id="ar-days" value={range.mode} onChange={(e) => setRange({ mode: e.target.value as DayRange['mode'] })} className={field}>
         <option value="recent">Last {DEFAULT_DAYS} days</option>
-        <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>
+        {market !== 'crypto' && <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>}
         <option value="all">All recorded days</option>
         <option value="dates">Choose dates</option>
       </select>
       {range.mode === 'dates' && (
         <>
-          <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setView({ range: { ...range, from: e.target.value } })} className={field} />
-          <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
+          <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ from: e.target.value })} className={field} />
+          <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ to: e.target.value })} className={field} />
         </>
       )}
       {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
@@ -259,7 +283,7 @@ export function ArStrategyPage() {
   return (
     <div className="ar-page flex min-h-[calc(100vh-4rem)] flex-col">
       <h1 className="sr-only">AR Strategy</h1>
-      <div className="flex items-center justify-between border-b border-[#2a2e39] px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-[#2a2e39] px-4">
         <nav aria-label="Market" className="flex">
           {MARKETS.map((m) => (
             <button
@@ -270,13 +294,14 @@ export function ArStrategyPage() {
                 setMessage(null);
                 setView({ market: m.id });
               }}
-              className={`min-h-11 border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
+              className={`min-h-11 whitespace-nowrap border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
             >
               {m.label}
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={() => setBrokers(true)} className={`${link} min-h-9 px-1 text-[13px]`}>Brokers</button>
           {live && (
             <Link href="/ar-auto" className="rounded text-[13px] text-[#42bda8] hover:underline">
               {liveCount ? `${liveCount} live · see ${liveCount === 1 ? 'its' : 'their'} trades` : 'Nothing live · see past trades'}
@@ -288,8 +313,9 @@ export function ArStrategyPage() {
 
       <div className="flex flex-1 flex-col lg:flex-row">
         <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[264px] lg:border-b-0 lg:border-r">
+          {market === 'crypto' && <DeltaRecorder />}
           <div className="flex items-center justify-between px-3.5">
-            <h2 className="text-[14px] font-semibold text-white">{market === 'stocks' ? 'Stock' : 'Futures'} presets</h2>
+            <h2 className="text-[14px] font-semibold text-white">{presetsOf} presets</h2>
             <button type="button" onClick={() => askName('New preset', 'Create', '', {})} className={`${link} min-h-8 px-1 text-[13px]`}>+ New</button>
           </div>
           {mine.length > 0 && (
@@ -318,7 +344,7 @@ export function ArStrategyPage() {
                     on={on}
                     label={`${p.name} live`}
                     disabled={busy || (!canTrade && !on)}
-                    title={canTrade || on ? undefined : 'Stocks are recorded, but the trader cannot trade them yet'}
+                    title={canTrade || on ? undefined : NOT_LIVE[market]?.switch}
                     onChange={(next) => toggleLive(p, next)}
                   />
                 </li>
@@ -328,7 +354,7 @@ export function ArStrategyPage() {
           <p className="mt-3 px-3.5 text-[12px] leading-snug text-[#9598a1]">
             {canTrade
               ? `Live presets paper trade every ${one} at the same time, each in its own account.`
-              : 'Stock presets can’t go live yet: the trader records stocks but doesn’t trade them.'}
+              : NOT_LIVE[market]?.note}
           </p>
           {market === 'futures' && live?.trader === 'one' && livesFutures.length > 1 && (
             <p role="status" className="mt-2 px-3.5 text-[12px] leading-snug text-[#f5a623]">
@@ -359,10 +385,10 @@ export function ArStrategyPage() {
             </>
           ) : !selected || !settings || !side ? (
             <Empty
-              stocks={market === 'stocks'}
+              market={market}
               futures={presets.filter((p) => p.market === 'futures')}
               onNew={() => askName('New preset', 'Create', '', {})}
-              onCopy={(p) => askName(`Copy “${p.name}” to stocks`, 'Copy', p.name, p.settings, 'stocks')}
+              onCopy={(p) => askName(`Copy “${p.name}” to ${COPY[market]}`, 'Copy', copyName(p.name, market), cfgFor(p.settings, 'futures', market), market)}
             />
           ) : (
             <>
@@ -395,7 +421,7 @@ export function ArStrategyPage() {
                       ...(unsaved && outdated ? [['Make saved version live…', () => setAsk({ kind: 'update', preset: selected })] as const] : []),
                       ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
                       ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
-                      [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
+                      ...MARKETS.filter((m) => m.id !== market).map((m) => [`Copy to ${m.copy}`, () => askName(`Copy to ${m.copy}`, 'Copy', copyName(selected.name, m.id), cfgFor(settings, market, m.id), m.id)] as const),
                       ['Use on the chart', () => {
                         writeShared(full(settings));
                         setChartCfg(readShared());
@@ -460,7 +486,7 @@ export function ArStrategyPage() {
               <ArStrategyFields
                 key={idOf(selected)}
                 cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
-                timeZone={TZ}
+                timeZone={arTimeZone(market)}
                 baseline={compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
                 onChange={(c) => edit({ ...(c.arStrat ?? {}) })}
               />
@@ -469,6 +495,7 @@ export function ArStrategyPage() {
         )}
       </div>
 
+      {brokers && <Brokers onClose={() => setBrokers(false)} />}
       {ask?.kind === 'name' && (
         <NameDialog
           title={ask.title}
@@ -498,7 +525,7 @@ export function ArStrategyPage() {
         <UpdateLive
           preset={ask.preset}
           running={liveOf(ask.preset)}
-          changed={changes(DEFAULTS, full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
+          changed={changes(arDefaults(market), full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
           unsaved={!!view.drafts[idOf(ask.preset)] && !sameCfg(full(view.drafts[idOf(ask.preset)]!), full(ask.preset.settings))}
           live={live}
           busy={busy}
@@ -546,16 +573,17 @@ function Different({ items, label }: { items: string[]; label: string }) {
   );
 }
 
-function Empty({ stocks, futures, onNew, onCopy }: { stocks: boolean; futures: Preset[]; onNew: () => void; onCopy: (p: Preset) => void }) {
+function Empty({ market, futures, onNew, onCopy }: { market: PresetMarket; futures: Preset[]; onNew: () => void; onCopy: (p: Preset) => void }) {
+  const copies = market !== 'futures' && futures.length > 0;
   return (
     <div className="max-w-[520px] py-6 text-[14px]">
-      <h2 className="text-[18px] font-bold text-white">No {stocks ? 'stock' : 'futures'} presets yet</h2>
+      <h2 className="text-[18px] font-bold text-white">No {market === 'stocks' ? 'stock' : COPY[market]} presets yet</h2>
       <p className="mt-2 text-[#b2b5be]">
-        {stocks && futures.length ? 'Start from the standard settings, or copy a futures preset and change it for stocks.' : 'Start from the standard settings and change what you want to test.'}
+        {copies ? `Start from the standard settings, or copy a futures preset and change it for ${COPY[market]}.` : 'Start from the standard settings and change what you want to test.'}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" onClick={onNew} className={primary}>New preset</button>
-        {stocks && futures.length > 0 && (
+        {copies && (
           <select
             aria-label="Copy a futures preset"
             value=""

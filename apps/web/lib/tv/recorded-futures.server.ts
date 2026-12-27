@@ -3,13 +3,16 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { NSE_TZ, type Contract, type SessionData, isMcxKey, istDay, priorSteps, sessionClose, sessionOpen } from '../../ar-trader/core';
+import { type Contract, type SessionData, isMcxKey, istDay, priorSteps, sessionClose, sessionOpen } from '../../ar-trader/core';
 import { candles } from '../../ar-trader/history';
 import { ArStore, type StoredSession } from '../../ar-trader/store';
 import { equityByKey, futureContracts, type FutureContract } from '../broker/upstox-instruments';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, type ArStrategyCfg, migrateLocations } from './ar-strategy';
-import { dropGamma } from './ar-shared';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, migrateLocations } from './ar-strategy';
+import { arDefaults, dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
+import { deltaDailyCandles, deltaSessionCandles } from './delta-candles';
+import { deltaServer, deltaTicks } from './delta-ticks.server';
+import { DELTA_INR, DELTA_MARKETS, type DeltaMarket, deltaByKey, deltaChartSymbol, deltaTradeSize, deltaTrades, deltaWindow, isDeltaKey } from './delta-market';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { parseSnapshots, snapshotFileName } from './gamma-history';
@@ -26,6 +29,8 @@ const recording = /^(NSE_FO|MCX_FO)_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const stockRecording = /^NSE_EQ_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const nseKey = /^NSE_FO\|[A-Za-z0-9-]{1,32}$/;
 const mcxKey = /^MCX_FO\|[A-Za-z0-9-]{1,32}$/;
+/** Delta's Bitcoin, Ether and gold, recorded on this Mac by capture_delta_ticks.py (the server's are in S3). */
+const deltaRecording = /^DELTA_([A-Z]{3,10})\.jsonl$/;
 const stockKey = /^NSE_EQ\|[A-Za-z0-9-]{1,32}$/;
 const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as const;
 const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
@@ -43,7 +48,7 @@ export function validRecordedSession(value: unknown): value is RecordedSession {
   if (!value || typeof value !== 'object') return false;
   const { day, key, market } = value as Partial<RecordedSession>;
   return typeof day === 'string' && DAY_DIR.test(day) &&
-    typeof key === 'string' && started(day, Date.now() / 1000, key) && (nseKey.test(key) || mcxKey.test(key) || stockKey.test(key)) && typeof market === 'string' && market.length > 0 && market.length <= 40;
+    typeof key === 'string' && started(day, Date.now() / 1000, key) && (nseKey.test(key) || mcxKey.test(key) || stockKey.test(key) || deltaByKey(key) != null) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
 
 /**
@@ -99,6 +104,31 @@ export async function listRecordedStocks(): Promise<RecordedInventory> {
     unidentified,
     traderUnavailable: archived.status === 'rejected',
     recorderUnavailable: disk.status === 'rejected',
+  };
+}
+
+/** Delta's recorded days, from the recording server (S3) and this Mac; gold's weekends are left out (`delta-market.ts`). */
+export async function listRecordedDelta(): Promise<RecordedInventory> {
+  const onMac = async () => {
+    const days = (await fs.readdir(TICKS_DIR)).filter((day) => DAY_DIR.test(day));
+    const files = await Promise.all(days.map(async (day) => (await fs.readdir(path.join(TICKS_DIR, day)).catch(() => [])).map((file) => `${day} DELTA|${deltaRecording.exec(file)?.[1]}`)));
+    return files.flat();
+  };
+  const onServer = async () => {
+    const server = await deltaServer();
+    if (!server) return null;
+    return (await server.days()).map((d) => `${d.day} ${d.key}`);
+  };
+  const [mac, server] = await Promise.allSettled([onMac(), onServer()]);
+  const saved = server.status === 'fulfilled' ? server.value : null;
+  const have = new Set([...(mac.status === 'fulfilled' ? mac.value : []), ...(saved ?? [])]);
+  const days = [...new Set([...have].map((id) => id.slice(0, 10)))].sort();
+  return {
+    sessions: days.flatMap((day) => DELTA_MARKETS.flatMap(({ key, name, ...market }) =>
+      have.has(`${day} ${key}`) && deltaTrades(market, day) && started(day, undefined, key) ? [{ day, key, market: name }] : [])),
+    unidentified: 0,
+    traderUnavailable: server.status === 'rejected',
+    recorderUnavailable: mac.status === 'rejected' && !saved,
   };
 }
 
@@ -371,7 +401,32 @@ async function loadStockSession(session: RecordedSession): Promise<Loaded> {
   return { data: { ...data, gamma } };
 }
 
+/** Everything a replay of one Delta session reads: the recorded ticks and Delta's own candles. No options, so no gamma. */
+async function loadDeltaSession({ day, key }: RecordedSession, market: DeltaMarket): Promise<Loaded> {
+  const ticks = await deltaTicks(day, key);
+  if (!ticks.length) return { skipped: 'No recorded ticks' };
+  const { open, close } = deltaWindow(day);
+  const [bars5, minutes, daily] = await Promise.all([
+    deltaSessionCandles(market, '5m', open - 60 * DAY, open - 1),
+    deltaSessionCandles(market, '1m', open, Math.min(close - 1, Math.floor(Date.now() / 1000))),
+    deltaDailyCandles(market, open - 365 * DAY, open - 1),
+  ]);
+  if (!bars5.length || !minutes.length || !daily.length) return { skipped: 'Candle history unavailable' };
+  const contract: Contract = {
+    symbol: deltaChartSymbol(market),
+    key,
+    expiry: '',
+    lotSize: deltaTradeSize(market, ticks[0]!.p),
+    tickSize: market.tick,
+    pointValue: DELTA_INR,
+    currency: '₹',
+  };
+  return { data: { day, contract, step: autoStep(bars5), bars5, bars1: [], daily, minutes, ticks } };
+}
+
 async function loadSession(session: RecordedSession): Promise<Loaded> {
+  const delta = deltaByKey(session.key);
+  if (delta) return loadDeltaSession(session, delta);
   if (isStock(session)) return loadStockSession(session);
   const store = await ArStore.open().catch(() => null);
   const [saved, disk] = await Promise.all([
@@ -407,7 +462,7 @@ function mcxClock(day: string, key: string): Pick<ArStrategyCfg, 'windowStart' |
   return { windowStart: minute(open), windowEnd: minute(close) - 15, flatAt: minute(close) - 15 };
 }
 const resolveSettings = (settings: Partial<ArStrategyCfg>, session?: Pick<RecordedSession, 'day' | 'key'>): ArStrategyCfg => ({
-  ...arStrategyDefaults(NSE_TZ),
+  ...arDefaults(isDeltaKey(session?.key) ? 'crypto' : 'futures'),
   ...migrateLocations(dropGamma(settings)),
   ...(session && isMcxKey(session.key) ? mcxClock(session.day, session.key) : {}),
   footprint: 'ticks',

@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { fail } from '../../../lib/broker/http';
 import { limits, requireUser } from '../../../lib/broker/guards';
-import { allBrokers } from '../../../lib/broker/registry';
-import { getToken } from '../../../lib/broker/session-store';
+import { allBrokers, sessionOf } from '../../../lib/broker/registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +18,11 @@ export async function GET() {
         id: b.id,
         name: b.name,
         configured: b.configured(),
-        connected: getToken(b.id) != null,
+        connected: sessionOf(b) != null,
+        /** No daily sign-in: `connected` then only means the key is there; the first snapshot proves it. */
+        keyOnly: b.session != null,
+        futures: b.futures != null,
+        demo: b.futures?.demo() ?? false,
       })),
     });
   } catch (e) {

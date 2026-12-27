@@ -1,4 +1,6 @@
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS } from './ar-strategy.ts';
+import type { PresetMarket } from './ar-presets.ts';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS, arStrategyDefaults } from './ar-strategy.ts';
+import { NEW_YORK } from './delta-market.ts';
 
 /**
  * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
@@ -26,6 +28,27 @@ export function sharedPart(cfg: Cfg | undefined): Cfg {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && k !== 'gamma' && v !== undefined) out[k] = v;
   return out as Cfg;
+}
+
+/** The clock a market's trade window and flat time are on: New York for Bitcoin, Ether and gold, as the course trades. */
+export const arTimeZone = (market: PresetMarket) => (market === 'crypto' ? NEW_YORK : 'Asia/Kolkata');
+
+/**
+ * A market's default settings. Bitcoin, Ether and gold take his New York hours, but breakeven in R as on NSE: his "25
+ * points" on NQ is a tenth of a percent, on gold it would be seven times that.
+ */
+export const arDefaults = (market: PresetMarket): ArStrategyCfg =>
+  market === 'crypto' ? { ...arStrategyDefaults(NEW_YORK), breakeven: 0.6, breakevenUnit: 'R' } : arStrategyDefaults(arTimeZone(market));
+
+/**
+ * Settings taken to another market: between two clocks the hours start from its defaults. Breakeven goes along when it
+ * is off or in R; a distance in points means nothing at another price.
+ */
+export function cfgFor(cfg: Cfg, from: PresetMarket, to: PresetMarket): Cfg {
+  if (arTimeZone(from) === arTimeZone(to)) return cfg;
+  const { breakeven, breakevenUnit } = { ...arDefaults(from), ...cfg };
+  const own = Object.fromEntries(AR_PER_MARKET.map((k) => [k, arDefaults(to)[k]])) as Cfg;
+  return { ...own, ...sharedPart(cfg), ...(breakeven === 0 || breakevenUnit === 'R' ? { breakeven, breakevenUnit } : {}) };
 }
 
 /** Order-flow rules the AR auto trader confirms with; others (e.g. 'range', 2026-12-02) are chart-only tests. */

@@ -28,6 +28,10 @@ export interface RecordedTrade {
   /** Prices, so the chart can draw the trade (absent in results from before they were sent). */
   entryPrice?: number;
   exitPrice?: number | null;
+  /** Units traded: one lot (absent in results from before it was sent). Rupees per point for a market priced in dollars. */
+  qty?: number;
+  /** Units traded where they are not `qty`: the coins or ounces of a Delta trade. */
+  size?: number;
   stop?: number;
   target?: number | null;
   /** Which location technique found the trade, and its words (absent in results from before they were sent). */
