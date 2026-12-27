@@ -1,5 +1,5 @@
 import type { PresetMarket } from './ar-presets.ts';
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS, arStrategyDefaults } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS, arStrategyDefaults, migrateLocations } from './ar-strategy.ts';
 import { DELTA_HOURS, NEW_YORK } from './delta-market.ts';
 
 /**
@@ -40,6 +40,9 @@ export const arTimeZone = (market: PresetMarket) => (market === 'crypto' ? NEW_Y
  */
 export const arDefaults = (market: PresetMarket): ArStrategyCfg =>
   market === 'crypto' ? { ...arStrategyDefaults(NEW_YORK), ...DELTA_HOURS, breakeven: 0.6, breakevenUnit: 'R' } : arStrategyDefaults(arTimeZone(market));
+
+/** A saved preset's settings in full, as it is replayed. */
+export const savedCfg = (market: PresetMarket, saved: Cfg): ArStrategyCfg => ({ ...arDefaults(market), ...migrateLocations(dropGamma(saved)), footprint: 'ticks' });
 
 /**
  * Settings taken to another market: between two clocks the hours start from its defaults. Breakeven goes along when it

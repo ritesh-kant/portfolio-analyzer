@@ -2,8 +2,8 @@ import { resolveCfg } from '../../ar-trader/core.ts';
 import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
 import { type LiveSettings, type PresetMarket, liveId, livePresets, presetId } from '../tv/ar-presets.ts';
 import { type MoneyTrade, tradeMoney } from '../tv/ar-money.ts';
-import { arDefaults, dropGamma, untestedLive } from '../tv/ar-shared.ts';
-import { type ArStrategyCfg, type LocationSource, migrateLocations } from '../tv/ar-strategy.ts';
+import { savedCfg, untestedLive } from '../tv/ar-shared.ts';
+import type { ArStrategyCfg, LocationSource } from '../tv/ar-strategy.ts';
 import { DELTA_MARKETS, deltaDay } from '../tv/delta-market.ts';
 import type { RecordedTrade } from '../tv/recorded-futures.ts';
 import { istAhead } from './crypto.ts';
@@ -86,7 +86,7 @@ const total = (nets: number[]): Total => ({ net: nets.reduce((s, n) => s + n, 0)
 /** The settings a preset is replayed with: what is trading for a live one, else as the website's AR Strategy page does. */
 export function replayCfg(saved: Partial<ArStrategyCfg>, live?: Pick<LiveSettings, 'cfg'>, market: PresetMarket = 'futures'): ArStrategyCfg {
   if (live) return resolveCfg(live.cfg, true);
-  return { ...arDefaults(market), ...migrateLocations(dropGamma(saved)), footprint: 'ticks' };
+  return savedCfg(market, saved);
 }
 
 /** Every preset of a market to show: a live one stays even after its saved copy was deleted. */

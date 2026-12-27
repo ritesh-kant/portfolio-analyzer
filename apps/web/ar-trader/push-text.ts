@@ -1,4 +1,5 @@
 import { tradeMoney } from '../lib/tv/ar-money.ts';
+import type { RecordedTrade } from '../lib/tv/recorded-futures.ts';
 import type { BookEvent, BookedTrade } from './core.ts';
 
 /** What the phone's push alerts say, and which switch each belongs to. Pure; `push.ts` sends them. */
@@ -10,8 +11,10 @@ export interface AlertPrefs {
   day: boolean;
   /** A trade opened, and its stop moved to breakeven. */
   opened: boolean;
+  /** A test trade in Bitcoin, Ether or gold closed (crypto-alerts.ts). */
+  crypto: boolean;
 }
-export const DEFAULT_PREFS: AlertPrefs = { started: true, closed: true, day: true, opened: false };
+export const DEFAULT_PREFS: AlertPrefs = { started: true, closed: true, day: true, opened: false, crypto: true };
 
 export interface Alert {
   /** The switch it needs; 'always' = no switch (a problem, a real order). */
@@ -20,6 +23,8 @@ export interface Alert {
   body: string;
   /** How long the push service keeps it for a phone that is off (seconds). */
   ttl: number;
+  /** The part of the app a tap opens; the futures otherwise. */
+  open?: 'crypto';
 }
 
 const HOUR = 3600;
@@ -62,6 +67,18 @@ export function tradeAlert(t: BookedTrade, e: BookEvent): Alert | null {
     return { kind: 'opened', title: `${t.market} ${t.dir}: stop at breakeven`, body: `Stop moved to ${px(e.price ?? t.stopNow)}.`, ttl: HOUR };
   }
   return null;
+}
+
+/** A test trade that closed, in Bitcoin, Ether or gold. */
+export function testTradeAlert(market: string, t: RecordedTrade): Alert {
+  const how = ENDED[t.outcome] ?? 'closed';
+  return {
+    kind: 'crypto',
+    title: `${market} ${t.side} ${t.net > 0 ? 'won' : 'lost'} ${inr(t.net)}`,
+    body: `${how[0]!.toUpperCase()}${how.slice(1)}, ${hhmm(t.entry)} to ${hhmm(t.exit)}. Test trade, after charges.`,
+    ttl: 12 * HOUR,
+    open: 'crypto',
+  };
 }
 
 export function startedAlert(futures: number, on: boolean): Alert {

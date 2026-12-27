@@ -99,6 +99,10 @@ also in the chart's market list, with prices in dollars. Results are in rupees, 
 - **Day and night** since 2026-12-27 (the operator's choice; before, his 9:30 to 16:00 New York hours). Open trades are closed
   when the day ends, 3:30 am Indian time (2:30 in summer), and the next one starts an hour later. Gold rests at the weekend.
 - **A day** runs 18:00 to 17:00 New York time, so a trade at 1:00 in the night belongs to the evening before.
+- **Alerts** come when a test trade closes, with the app closed too: a Lambda (`infrastructure/crypto-alerts.yml`) replays
+  the running day every ten minutes with the preset the phone shows (`ar-trader/crypto-alerts.ts`). The recordings are
+  saved every five minutes, so an alert can be about 15 minutes late. It runs on AWS because the replays would use up the
+  website plan's computing time. One switch, "Crypto & gold", on by default.
 - **"Not recording"** (amber) shows only when the recorders are known to be silent for 15 minutes. The newest of the AWS
   server's status and this Mac's counts (`recorder.server.ts`).
 - **One trade** is simpler for futures too: result, chart, entry and exit. The four reasons open from "Why it traded".

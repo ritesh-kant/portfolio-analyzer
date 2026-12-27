@@ -55,10 +55,14 @@ export function parseSubscription(v: unknown): PushSubscriptionData | null {
   return { endpoint: s.endpoint, keys: { p256dh, auth } };
 }
 
+/** A phone's switches, with the default for one added after it saved them. */
+const prefsOf = (saved: Partial<AlertPrefs> | undefined): AlertPrefs => ({ ...DEFAULT_PREFS, ...saved });
+
 export function parsePrefs(v: unknown): AlertPrefs | null {
   if (!v || typeof v !== 'object') return null;
   const keys = Object.keys(DEFAULT_PREFS) as (keyof AlertPrefs)[];
-  const o = v as Record<string, unknown>;
+  // `crypto` came later (2026-12-27): a phone still on the page before it does not send it
+  const o: Record<string, unknown> = { crypto: DEFAULT_PREFS.crypto, ...v };
   return keys.every((k) => typeof o[k] === 'boolean') ? (Object.fromEntries(keys.map((k) => [k, o[k]])) as unknown as AlertPrefs) : null;
 }
 
@@ -103,7 +107,7 @@ export class PushStore {
       { $set: { ...s, email, site, ...(prefs ? { prefs } : {}) }, $setOnInsert: { createdAt: Date.now(), ...(prefs ? {} : { prefs: DEFAULT_PREFS }) } },
       { upsert: true, returnDocument: 'after' },
     );
-    return d?.prefs ?? prefs ?? DEFAULT_PREFS;
+    return prefsOf(d?.prefs ?? prefs ?? undefined);
   }
   async remove(endpoint: string): Promise<void> {
     await this.all.deleteOne({ _id: idOf(endpoint) });
@@ -150,7 +154,7 @@ export interface PushNotifier {
 
 /** One alert to one phone. True = delivered to its push service. */
 export async function deliver(store: PushBackend, d: PushDevice, a: Alert, log: (line: string) => void, send: PushSend = sendWebPush, waits = [2000, 8000]): Promise<boolean> {
-  const payload = JSON.stringify({ title: a.title, body: a.body });
+  const payload = JSON.stringify({ title: a.title, body: a.body, ...(a.open ? { open: a.open } : {}) });
   for (let i = 0; ; i++) {
     try {
       await send(d, payload, await store.vapid(), a.ttl);
@@ -179,7 +183,7 @@ export function pushNotifier(store: PushBackend, log: (line: string) => void, se
     (chain = chain.then(async () => {
       try {
         // read each time: a switch flipped on the phone counts from the next alert
-        const to = (await store.devices()).filter((d) => a.kind === 'always' || d.prefs[a.kind]);
+        const to = (await store.devices()).filter((d) => a.kind === 'always' || prefsOf(d.prefs)[a.kind]);
         await Promise.all(to.map((d) => deliver(store, d, a, log, send, waits)));
       } catch (e) {
         log(`push: ${(e as Error).name ?? 'error'}: the phones could not be read`);

@@ -187,6 +187,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   // the last answer of every screen, by name; what a closed app shows first when it opens again
   const got = {};
   // Trades and Presets show one of two sides: the futures auto trades, or the test trades in Bitcoin, Ether and gold
+  // opened from the alert of a crypto or gold test trade
+  if (new URLSearchParams(location.search).get('open') === 'crypto') localStorage.setItem('ar-side', 'crypto');
   let side = localStorage.getItem('ar-side') === 'crypto' ? 'crypto' : 'futures';
   const setSide = (v) => { side = v; localStorage.setItem('ar-side', v); };
   const which = () => { const d = el('div.which', ...[['futures', 'Futures'], ['crypto', 'Crypto & gold']].map(([v, name]) => { const b = button('button', name, () => { setSide(v); show(view); }); b.disabled = false; b.setAttribute('aria-pressed', side === v); return b; })); d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Market'); return d; };
@@ -629,6 +631,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     ['opened', 'Trade opened', 'And when its stop moves to breakeven'],
     ['started', 'Auto started', 'Each trading morning'],
     ['day', 'Day result', 'After the market closes'],
+    ['crypto', 'Crypto & gold', 'When a test trade closes, day and night'],
   ];
   const ON = 'ar-alerts-v1', SEEN = 'ar-alerts-seen';
   const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -765,11 +768,12 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const auto = side === 'crypto' ? d && d.auto : fresh ? data.auto : { text: 'Checking', tone: 'off' };
     $('auto').hidden = !auto;
     if (auto) { $('auto').textContent = auto.text; $('auto').className = 'auto ' + auto.tone; }
-    if (side === 'crypto') { $('view').replaceChildren(which(), ...(!d ? [el('div.hero', loading('the trades'))] : view === 'day' ? drawDay(d) : drawMonth(d))); return; }
+    const alerts = () => alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off');
+    if (side === 'crypto') { $('view').replaceChildren(which(), ...(!d ? [el('div.hero', loading('the trades'))] : [...(view === 'day' ? drawDay(d) : drawMonth(d)), alerts()])); return; }
     const out = view === 'day' ? drawDay(data) : drawMonth(data);
     // offered once under the headline, then only as a line at the end
     if (view === 'day' && !prefs && !localStorage.getItem(SEEN) && navigator.standalone !== false && canPush) out.splice(1, 0, alertsLink('button.card.link', 'Get trade alerts', 'Set up'));
-    out.push(alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off'), zerodhaLink());
+    out.push(alerts(), zerodhaLink());
     $('view').replaceChildren(which(), ...out);
   };
 
@@ -922,8 +926,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   };
   const coming = !!how || asked.get('open') === 'zerodha';
   if (coming && data) arrive();
-  // the reminder was tapped while the app was open
-  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open === 'zerodha' && data && !working && !sheet.open) openZerodha(); });
+  // the reminder, or a crypto alert, was tapped while the app was open
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (!e.data || !data || working || sheet.open) return; if (e.data.open === 'zerodha') openZerodha(); else if (e.data.open === 'crypto') { setSide('crypto'); show('day'); } });
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
   load().then(async () => { if (!data && coming) { view = 'day'; await load(); } if (data && coming && view !== 'zerodha') arrive(); if (data) renewAlerts(); });
   checkPage();

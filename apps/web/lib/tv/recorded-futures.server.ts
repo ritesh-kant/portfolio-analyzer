@@ -10,9 +10,9 @@ import { equityByKey, futureContracts, type FutureContract } from '../broker/ups
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, migrateLocations } from './ar-strategy';
 import { arDefaults, dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
-import { deltaDailyCandles, deltaSessionCandles } from './delta-candles';
 import { deltaServer, deltaTicks } from './delta-ticks.server';
-import { DELTA_INR, DELTA_MARKETS, type DeltaMarket, deltaByKey, deltaChartSymbol, deltaTradeSize, deltaTrades, deltaWindow, isDeltaKey } from './delta-market';
+import { DELTA_MARKETS, deltaByKey, deltaTrades, isDeltaKey } from './delta-market';
+import { deltaSession } from './delta-session';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
 import { parseSnapshots, snapshotFileName } from './gamma-history';
@@ -401,32 +401,9 @@ async function loadStockSession(session: RecordedSession): Promise<Loaded> {
   return { data: { ...data, gamma } };
 }
 
-/** Everything a replay of one Delta session reads: the recorded ticks and Delta's own candles. No options, so no gamma. */
-async function loadDeltaSession({ day, key }: RecordedSession, market: DeltaMarket): Promise<Loaded> {
-  const ticks = await deltaTicks(day, key);
-  if (!ticks.length) return { skipped: 'No recorded ticks' };
-  const { open, close } = deltaWindow(day);
-  const [bars5, minutes, daily] = await Promise.all([
-    deltaSessionCandles(market, '5m', open - 60 * DAY, open - 1),
-    deltaSessionCandles(market, '1m', open, Math.min(close - 1, Math.floor(Date.now() / 1000))),
-    deltaDailyCandles(market, open - 365 * DAY, open - 1),
-  ]);
-  if (!bars5.length || !minutes.length || !daily.length) return { skipped: 'Candle history unavailable' };
-  const contract: Contract = {
-    symbol: deltaChartSymbol(market),
-    key,
-    expiry: '',
-    lotSize: deltaTradeSize(market, ticks[0]!.p),
-    tickSize: market.tick,
-    pointValue: DELTA_INR,
-    currency: '₹',
-  };
-  return { data: { day, contract, step: autoStep(bars5), bars5, bars1: [], daily, minutes, ticks } };
-}
-
 async function loadSession(session: RecordedSession): Promise<Loaded> {
   const delta = deltaByKey(session.key);
-  if (delta) return loadDeltaSession(session, delta);
+  if (delta) return deltaSession(session.day, delta, await deltaTicks(session.day, session.key));
   if (isStock(session)) return loadStockSession(session);
   const store = await ArStore.open().catch(() => null);
   const [saved, disk] = await Promise.all([
