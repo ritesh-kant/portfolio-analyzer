@@ -1,6 +1,6 @@
 import type { PresetMarket } from './ar-presets.ts';
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS, arStrategyDefaults } from './ar-strategy.ts';
-import { NEW_YORK } from './delta-market.ts';
+import { DELTA_HOURS, NEW_YORK } from './delta-market.ts';
 
 /**
  * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
@@ -34,11 +34,12 @@ export function sharedPart(cfg: Cfg | undefined): Cfg {
 export const arTimeZone = (market: PresetMarket) => (market === 'crypto' ? NEW_YORK : 'Asia/Kolkata');
 
 /**
- * A market's default settings. Bitcoin, Ether and gold take his New York hours, but breakeven in R as on NSE: his "25
- * points" on NQ is a tenth of a percent, on gold it would be seven times that.
+ * A market's default settings. Bitcoin, Ether and gold trade their whole day, as they never close (the operator's
+ * choice, 2026-12-27; his own hours are 9:30 to 16:00 New York), and breakeven is in R as on NSE: his "25 points" on NQ
+ * is a tenth of a percent, on gold it would be seven times that.
  */
 export const arDefaults = (market: PresetMarket): ArStrategyCfg =>
-  market === 'crypto' ? { ...arStrategyDefaults(NEW_YORK), breakeven: 0.6, breakevenUnit: 'R' } : arStrategyDefaults(arTimeZone(market));
+  market === 'crypto' ? { ...arStrategyDefaults(NEW_YORK), ...DELTA_HOURS, breakeven: 0.6, breakevenUnit: 'R' } : arStrategyDefaults(arTimeZone(market));
 
 /**
  * Settings taken to another market: between two clocks the hours start from its defaults. Breakeven goes along when it

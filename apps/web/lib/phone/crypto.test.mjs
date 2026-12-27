@@ -7,6 +7,7 @@ import { missing, runOfKept, withAnswers } from './kept-run.ts';
 import { buildPresets, presetItems } from './presets.ts';
 
 const ist = (s) => Date.parse(`${s}+05:30`);
+const DAY = { windowStart: 1080, windowEnd: 1020, flatAt: 1020 };
 const HOURS = { windowStart: 570, windowEnd: 960, flatAt: 960 };
 const full = (o = {}) => ({ entry: ist('2026-12-27T21:25:00') / 1000, exit: ist('2026-12-27T22:50:00') / 1000, side: 'short', outcome: 'target', net: 595, cost: 119, entryPrice: 49750, exitPrice: 49400, qty: 2.04, size: 0.024, stop: 49890, target: 49400, source: 'session', location: 'PDH 49760.00 (previous session)', ...o });
 const run = (o = {}, key = 'DELTA|BTCUSD', day = '2026-12-27') => { const f = full(o); return { at: f.entry, day, key, net: f.net, source: f.source, full: f }; };
@@ -31,6 +32,19 @@ test('before, during and after its hours, and with no preset', () => {
   assert.deepEqual(say('2026-12-28T10:00:00'), ['No trades', 'Starts at 8:00 pm', null]);
   assert.equal(say('2026-12-27T15:00:00', { hours: null })[1], 'Save a crypto preset on the website first');
   assert.equal(say('2026-12-27T15:00:00', { pending: 1 })[2], 1000);
+});
+
+test('day and night: from 4:30 am to 3:30 am, also over the clock change', () => {
+  const at = (day) => { const h = hoursOf(day, DAY); return [clock12(h.start), clock12(h.end), (h.end - h.start) / 3600]; };
+  assert.deepEqual(at('2026-12-28'), ['4:30 am', '3:30 am', 23]);
+  assert.deepEqual(at('2026-07-06'), ['3:30 am', '2:30 am', 23]);
+  assert.deepEqual(at('2027-03-14'), ['4:30 am', '2:30 am', 22]);
+  const say = (t) => { const c = crypto({ hours: DAY, nowMs: ist(t) }); return [c.title, c.sub, c.refreshMs]; };
+  assert.deepEqual(say('2026-12-28T04:30:00'), ['No trades yet', 'Day and night', 60_000]);
+  assert.deepEqual(say('2026-12-28T15:00:00'), ['No trades yet', 'Day and night', 60_000]);
+  assert.deepEqual(say('2026-12-29T03:35:00'), ['No trades', 'Starts again at 4:30 am', 60_000]);
+  assert.equal(liveDue('2026-12-28', DAY, undefined, ist('2026-12-28T04:31:00')), true);
+  assert.equal(liveDue('2026-12-28', DAY, ist('2026-12-28T15:00:00'), ist('2026-12-28T15:04:00')), false);
 });
 
 test('one night is one day, across midnight', () => {
@@ -90,7 +104,7 @@ test('crypto presets: their own list, each market’s part, hours in Indian time
   const items = presetItems(saved, {}, 'crypto');
   const { presets: [p] } = buildPresets({ items, trades: [], runs: new Map([['crypto:c', { days: ['2026-12-27'], trades: [run(), run({ net: -5 }, 'DELTA|XAUTUSD')] }]]), enabled: true, pending: 0, nowMs: ist('2026-12-27T15:00:00') });
   assert.deepEqual(p.run.markets.map((m) => [m.name, m.net, m.trades]), [['Bitcoin', 595, 1], ['Ether', 0, 0], ['Gold', -5, 1]]);
-  assert.match(p.rules.at(-1).text, /^Enters from 20:00 to /);
+  assert.match(p.rules.at(-1).text, /^Day and night\. Open trades close at 3:30\.$/);
   assert.equal(p.live, false);
 });
 

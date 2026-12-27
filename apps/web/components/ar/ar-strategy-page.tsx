@@ -65,7 +65,7 @@ const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> 
   },
   crypto: {
     switch: 'Bitcoin, Ether and gold are recorded, but the trader cannot trade them yet',
-    note: 'For testing only: the trader can’t trade these yet. The hours are New York time, and each trade is worth about ₹1 lakh.',
+    note: 'For testing only: the trader can’t trade these yet. They trade day and night (18:00 to 17:00 New York time), and each trade is worth about ₹1 lakh.',
   },
 };
 

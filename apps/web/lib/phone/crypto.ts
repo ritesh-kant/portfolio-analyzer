@@ -1,7 +1,7 @@
 import { ENDED } from '../../ar-trader/push-text.ts';
 import { tradeLocation } from '../tv/ar-location.ts';
 import type { ArStrategyCfg } from '../tv/ar-strategy.ts';
-import { deltaByKey, deltaDay, deltaWindow } from '../tv/delta-market.ts';
+import { DELTA_HOURS, allDay, deltaByKey, deltaDay, deltaWindow } from '../tv/delta-market.ts';
 import type { RecordedTrade } from '../tv/recorded-futures.ts';
 import type { HomeResponse, HomeRow } from './home.ts';
 import type { RunTrade } from './presets.ts';
@@ -36,8 +36,11 @@ const SILENT_MS = 15 * 60_000;
 const RECENT_DAYS = 5;
 
 type Hours = Pick<ArStrategyCfg, 'windowStart' | 'windowEnd' | 'flatAt'>;
-/** A New York minute of the day on trading day `day`, unix seconds (never across the clock change, which is at night on a Sunday). */
-const moment = (day: string, minute: number) => deltaWindow(day).close - (17 * 60 - minute) * MINUTE;
+/** A New York minute on trading day `day`, unix seconds: from 18:00 it is the evening before (counted from that end, as the clocks change in between). */
+const moment = (day: string, minute: number) => {
+  const { open, close } = deltaWindow(day), { windowStart: first, windowEnd: last } = DELTA_HOURS;
+  return minute >= first ? open + (minute - first) * MINUTE : close - (last - minute) * MINUTE;
+};
 export const hoursOf = (day: string, c: Hours) => ({ start: moment(day, c.windowStart), end: moment(day, c.windowEnd), flat: moment(day, c.flatAt) });
 
 /** How many minutes Indian time is ahead of New York on that day. */
@@ -86,8 +89,8 @@ export function buildCrypto(a: { trades: RunTrade[]; hours: Hours | null; record
       : now < h!.start
         ? ['No trades', `Starts at ${clock12(h!.start)}`]
         : over
-          ? ['No trades', 'Done for the night']
-          : ['No trades yet', `Until ${clock12(h!.end)}`];
+          ? ['No trades', allDay(hours) ? `Starts again at ${clock12(h!.flat + 60 * MINUTE)}` : 'Done for the night']
+          : ['No trades yet', allDay(hours) ? 'Day and night' : `Until ${clock12(h!.end)}`];
   const silent = a.recorderAt != null && nowMs - a.recorderAt > SILENT_MS;
   return {
     at: nowMs,

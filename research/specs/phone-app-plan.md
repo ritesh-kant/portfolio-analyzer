@@ -96,6 +96,8 @@ also in the chart's market list, with prices in dollars. Results are in rupees, 
 - **Worked out on the website, not on the Mac.** `/api/phone/crypto?run=1` replays the recorded days and keeps the results,
   as the futures presets do. The running day is replayed every 5 minutes during the preset's hours, once more after them,
   and only while the screen is open.
+- **Day and night** since 2026-12-27 (the operator's choice; before, his 9:30 to 16:00 New York hours). Open trades are closed
+  when the day ends, 3:30 am Indian time (2:30 in summer), and the next one starts an hour later. Gold rests at the weekend.
 - **A day** runs 18:00 to 17:00 New York time, so a trade at 1:00 in the night belongs to the evening before.
 - **"Not recording"** (amber) shows only when the recorders are known to be silent for 15 minutes. The newest of the AWS
   server's status and this Mac's counts (`recorder.server.ts`).

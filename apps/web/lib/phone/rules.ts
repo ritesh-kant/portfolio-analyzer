@@ -1,6 +1,7 @@
 import { SETTING } from '../../components/tv/setting-names.ts';
 import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
 import { type ArStrategyCfg, type LocationSource, fvgMode, LOCATION_SOURCES, mtfBiasMode, turnModesOf, weeklyMode } from '../tv/ar-strategy.ts';
+import { allDay } from '../tv/delta-market.ts';
 import type { PhoneTag } from './tag.ts';
 
 /**
@@ -104,7 +105,7 @@ export function plainRules(c: ArStrategyCfg, ahead = 0): PhoneRule[] {
     { name: 'Path', text: `Needs room for at least ${times(only ? 2 : c.minRR)}.` },
     { name: 'Confirmation', text: `The other side must take over in real order flow, within ${c.confirmWithin} candles.${only ? '' : enter}` },
     { name: 'Exit', text: only ? ownText : [exit(c), own.length ? ownText : null].filter(Boolean).join(' ') },
-    { name: 'Hours', text: `Enters from ${hhmm(c.windowStart + ahead)} to ${hhmm(c.windowEnd + ahead)} and is out by ${hhmm(c.flatAt + ahead)}.` },
+    { name: 'Hours', text: allDay(c) ? `Day and night. Open trades close at ${hhmm(c.flatAt + ahead)}.` : `Enters from ${hhmm(c.windowStart + ahead)} to ${hhmm(c.windowEnd + ahead)} and is out by ${hhmm(c.flatAt + ahead)}.` },
   ];
 }
 

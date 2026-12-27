@@ -59,14 +59,14 @@ test('costs: 0.05% a side on the coins and 0.01% on gold, with 18% GST, plus a t
   assert.equal(marginRate({ market: 'Bitcoin', key: BTC.key }), 0.2);
 });
 
-test('settings: New York hours with breakeven in R, and a copied preset takes the new market’s hours', () => {
+test('settings: the whole day with breakeven in R, and a copied preset takes the new market’s hours', () => {
   const crypto = arDefaults('crypto');
-  assert.deepEqual([crypto.windowStart, crypto.flatAt, crypto.breakeven, crypto.breakevenUnit], [570, 960, 0.6, 'R']);
+  assert.deepEqual([crypto.windowStart, crypto.flatAt, crypto.breakeven, crypto.breakevenUnit], [1080, 1020, 0.6, 'R']);
   assert.deepEqual(arDefaults('futures'), arStrategyDefaults('Asia/Kolkata'));
   assert.deepEqual(arDefaults('stocks'), arStrategyDefaults('Asia/Kolkata'));
   const indian = { ...arDefaults('futures'), minRR: 2.5, windowStart: 600 };
   const taken = cfgFor(indian, 'futures', 'crypto');
-  assert.deepEqual([taken.minRR, taken.windowStart, taken.flatAt], [2.5, 570, 960]);
+  assert.deepEqual([taken.minRR, taken.windowStart, taken.flatAt], [2.5, 1080, 1020]);
   assert.equal(cfgFor(indian, 'futures', 'stocks'), indian);
   // breakeven off stays off, in R stays as it was; in points it takes the new market's
   assert.equal(cfgFor({ ...indian, breakeven: 0 }, 'futures', 'crypto').breakeven, 0);

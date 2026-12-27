@@ -49,6 +49,11 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const newYork = (date: string, hour: number) => Date.parse(`${date}T${pad(hour)}:00:00${usDst(date) ? '-04:00' : '-05:00'}`) / 1000;
 const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
+/** The whole trading day as the strategy's hours, minutes of the New York clock: entries at any time, flat at its end. */
+export const DELTA_HOURS = { windowStart: 18 * 60, windowEnd: 17 * 60, flatAt: 17 * 60 };
+/** Whether these hours are that whole day. */
+export const allDay = (c: { windowStart: number; windowEnd: number }) => c.windowStart === DELTA_HOURS.windowStart && c.windowEnd === DELTA_HOURS.windowEnd;
+
 /** The trading day's first second and the end of its last, unix seconds. */
 export const deltaWindow = (day: string) => ({ open: newYork(dayBefore(day), 18), close: newYork(day, 17) });
 

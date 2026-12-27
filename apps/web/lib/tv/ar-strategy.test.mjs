@@ -297,6 +297,24 @@ test('a confirmation outside the time window is skipped with the reason', () => 
   assert.ok(skips.some((s) => s.step === 'confirmation' && /outside/.test(s.reason)));
 });
 
+test('hours over midnight: the evening starts the day, the flat time comes the next afternoon', () => {
+  const bars = segments(50, UP);
+  const ref = run(bars, { entry: 'close' }).trades[0];
+  const m = nyMinute(bars[ref.confirmIndex].time);
+  assert.ok(m >= 60 && m <= 1200, `minute ${m}`);
+  // confirmed by the day's first candle: a whole day is left before the flat time
+  const first = run(bars, { entry: 'close', windowStart: m, windowEnd: m - 60, flatAt: m - 60 }).trades[0];
+  assert.deepEqual([first.confirmIndex, first.exitIndex, first.outcome], [ref.confirmIndex, ref.exitIndex, 'target']);
+  // confirmed in the hour between two days: no trade
+  const pause = run(bars, { entry: 'close', windowStart: m + 60, windowEnd: m, flatAt: m });
+  assert.equal(pause.trades.length, 0);
+  assert.ok(pause.skips.some((s) => s.index === ref.confirmIndex && /outside/.test(s.reason)));
+  // confirmed after midnight, near the end of the day: closed at the flat time
+  const last = run(bars, { entry: 'close', windowStart: m + 180, windowEnd: m + 120, flatAt: m + 120 }).trades[0];
+  assert.equal(last.outcome, 'time');
+  assert.equal(nyMinute(bars[last.exitIndex].time) + 60, m + 120);
+});
+
 test('funnel: a setup ends as a trade, or as an end that says whether the footprint had confirmed it', () => {
   // taken: no end recorded for the traded location (another zone price reached and closed through is an end of its own)
   const taken = run(segments(50, UP), { entry: 'close' });
