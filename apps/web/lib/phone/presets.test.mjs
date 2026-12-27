@@ -50,6 +50,15 @@ test('paper trades from before it was last put live: since the first of them', (
   assert.deepEqual([p.since, p.paper.since], ['2026-12-23', '2026-12-21']);
 });
 
+test('settings put live after the close trade from the next day, and older paper trades are marked as earlier', () => {
+  const p = (applied, days) => build({ presets: [saved('A')], lives: [live('A', {}, at(applied))], trades: days.map((d) => paper('A', d, 100)) }).presets[0];
+  const late = p('2026-12-23T22:48:11', ['2026-12-21', '2026-12-23']);
+  assert.deepEqual([late.since, late.paper.since, late.paper.earlier], ['2026-12-24', '2026-12-21', true]);
+  assert.equal(p('2026-12-23T15:29:59', []).since, '2026-12-23');
+  assert.equal(p('2026-12-23T22:48:11', ['2026-12-21', '2026-12-24']).paper.earlier, false);
+  assert.equal(p('2026-12-24T00:10:00', []).since, '2026-12-24');
+});
+
 test('replay: every recorded day, split at the moment it went live, by place', () => {
   const days = ['2026-12-18', '2026-12-21', '2026-12-22'];
   const [p] = build({

@@ -120,6 +120,7 @@ dialog p + p { margin-top: 12px; }
 .done button { min-height: 44px; padding-left: 20px; }
 dialog h2.more { margin: 22px 0 2px; }
 .which { display: flex; gap: 4px; margin-top: 10px; }
+.which + .switch.top { margin-top: 14px; }
 .which button { min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; font-weight: 600; color: var(--muted); }
 .which button[aria-pressed=true] { background: #3a4b46; color: var(--text); }
 .card.why { margin-top: 20px; min-height: 56px; }
@@ -458,7 +459,10 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   // ---- presets: the list, one preset, how it trades. All three draw from one answer, so opening one waits for nothing.
   const FEW = 20; // the website's SMALL_SAMPLE
   let preset = null, presetFrom = 'presets', allChanges = false;
-  const openPreset = (id) => { if (view === 'strategy') setSide('futures'); presetFrom = view; preset = id; allChanges = false; history.pushState({ sub: 1 }, ''); show('preset'); };
+  // when a preset was opened, and when each answer last came: a list kept from before may not have it yet
+  let openedAt = 0;
+  const cameAt = {};
+  const openPreset = (id) => { openedAt = Date.now(); presetFrom = view; preset = id; allChanges = false; history.pushState({ sub: 1 }, ''); show('preset'); };
   const theDay = (d) => date(d, { day: 'numeric', month: 'long' });
   const won = (t) => t.won + ' won';
   const setLive = act0(async (p, on) => {
@@ -484,7 +488,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const d = got[presetsKey()];
     if (note) return el('p.sub', note);
     if (failed) return el('p.sub', failed + ' Last updated ' + clock(d.at));
-    return d.pending && d.presets.every((p) => p.run) ? el('p.sub', 'Updating the replays…') : null;
+    return d.pending && d.presets.every((p) => p.run) ? el('p.sub', side === 'crypto' ? 'Updating the replays…' : `Showing the last results while the replays update: ${d.presets.length - d.pending} of ${d.presets.length} done.`) : null;
   };
   const drawPresets = () => {
     const d = got[presetsKey()], out = [halves(), which()];
@@ -542,7 +546,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     const back = button('button.back', presetFrom === 'presets' ? '‹ Presets' : '‹ Now', () => history.back()), d = got[presetsKey()];
     if (!d) return [back, loading('the preset')];
     const p = d.presets.find((x) => x.id === preset);
-    if (!p) return [back, el('p.sub', 'This preset is no longer saved.')];
+    if (!p) return [back, failed || cameAt[presetsKey()] > openedAt ? el('p.sub', failed || 'This preset is no longer saved.') : loading('the preset')];
     if (side === 'crypto') {
       const t = p.run, b = button('button.card.pair.tap.why', '', () => { history.pushState({ sub: 1 }, ''); show('rules'); });
       b.append(el('span.name', 'How it trades'), chevron());
@@ -550,21 +554,23 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       return [back, top, say, el('div.hero', el('h2.big.' + (has ? 'mid.' + tone(t.net) : 'words'), has ? inr(t.net) : 'No trades yet'), el('p.sub', has ? `${many(t.trades, 'test trade')}, ${won(t)}` : 'Test trades show here')),
         ...(has ? t.markets.map((m) => pair('.row', m.name, '', m.trades ? inr(m.net) : 'No trades', m.trades ? m.net : null)) : []), b].filter(Boolean);
     }
+    // its settings were changed while it was already trading
+    const renewed = p.live && p.paper && p.paper.since < p.since;
     const t = p.run, n = t ? t.days.length : 0, few = (x) => x.trades && x.trades < FEW && el('p.small.warned', `${many(x.trades, 'trade')}. Under ${FEW} is too few to judge.`);
-    const out = [back, el('div.switch.top.preset', el('span', el('h1', p.name), el('p.sub', !p.live ? 'Not trading' : d.enabled ? 'Trading since ' + theDay(p.since) : 'Chosen, but auto is off')), toggle(p.live, p.name + ' paper trading', (on) => askLive(p, on)))];
+    const out = [back, el('div.switch.top.preset', el('span', el('h1', p.name), el('p.sub', !p.live ? 'Not trading' : d.enabled ? (renewed ? 'Trading, new settings from ' : 'Trading since ') + theDay(p.since) : 'Chosen, but auto is off')), toggle(p.live, p.name + ' paper trading', (on) => askLive(p, on)))];
     const say = presetsNote(); if (say) out.push(say);
     const head = (net, sub) => el('div.hero', el('h2.big.mid.' + tone(net), inr(net)), el('p.sub', sub));
     const none = (text, sub) => el('div.hero', el('h2.big.words', text), el('p.sub', sub));
     const rules = button('button.' + (p.live ? 'card' : 'row') + '.pair.tap', '', () => { history.pushState({ sub: 1 }, ''); show('rules'); });
     rules.append(el('div', el('div.name', 'How it trades'), p.changes.length ? el('div.small.warned', p.changes.length === 1 ? '1 saved change is not live yet' : p.changes.length + ' saved changes are not live yet') : null), chevron());
     if (p.live) {
-      out.push(p.paper ? head(p.paper.net, `${many(p.paper.trades, 'paper trade')}, ${won(p.paper)}, after charges`) : none('No trades yet', 'Paper trades show here, after charges'), rules);
+      out.push(p.paper ? head(p.paper.net, `${many(p.paper.trades, 'paper trade')} since ${theDay(p.paper.since)}, ${won(p.paper)}, after charges.${p.paper.earlier ? ' All with the earlier settings.' : ''}`) : none('No trades yet', 'Paper trades show here, after charges'), rules);
       if (!t) return [...out, el('h2', 'If it had run on the recorded days'), el('p.sub', 'Working it out…')];
       out.push(el('h2', `If it had run for ${many(n, 'day')}`));
       if (!t.trades) return [...out, el('p.sub', 'It would have taken no trades.')];
       out.push(runChart(t.days, p.since));
       const side = (name, x) => el('div', el('div.small', name), el('b.' + tone(x.net), x.trades ? inr(x.net) : 'No trades'), x.trades ? el('div.small', `${x.won} of ${many(x.trades, 'trade')} won`) : null);
-      if (t.before) out.push(el('div.two', side('Before it went live', t.before), side('Since', t.after)), el('p.small', 'The earlier days were already recorded when you built it, so the days since count for more.'));
+      if (t.before) out.push(el('div.two', side(renewed ? 'Before the new settings' : 'Before it went live', t.before), side('Since', t.after)), el('p.small', 'The earlier days were already recorded when you built it, so the days since count for more.'));
       else out.push(el('p.sub', `${inr(t.net)}, ${t.won} of ${many(t.trades, 'trade')} won`));
     } else {
       if (!t) return [...out, none('Working it out', 'Replaying the recorded days'), rules];
@@ -594,12 +600,33 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
 
+  // crypto and gold: auto does not trade them, so there is no switch, only what makes the test trades and the prices
+  const drawTests = () => {
+    const d = got['now:crypto'], out = [halves(), which()];
+    if (!d) return [...out, failed ? el('p.sub', failed) : loading('the strategy')];
+    const top = el('span', el('h1.title', 'Test trades'), el('p.sub', failed ? failed + ' Last updated ' + clock(d.at) : 'Day and night. Auto does not trade these.'));
+    out.push(el('div.switch.top', top));
+    if (d.preset) {
+      const b = button('button.row.pair.tap', '', () => openPreset(d.preset.id));
+      b.append(el('div', el('div.small', 'Testing with'), el('div.name', d.preset.name)), chevron());
+      b.style.marginBottom = '18px';
+      out.push(b);
+    } else out.push(el('p.hint', 'No preset yet. Save one in AR Strategy on the website.'));
+    out.push(el('h2', 'Markets it watches'));
+    for (const [m, name] of Object.entries(DELTA)) {
+      const b = button('button.row.slim.pair.tap', '', () => { setMarket(m); show('charts'); });
+      b.append(el('span.name', name), el('span', d.prices[m] == null ? '' : px(d.prices[m], '$')));
+      out.push(b);
+    }
+    return out;
+  };
   const drawStrategy = () => {
+    if (side === 'crypto') return drawTests();
     const s = got.strategy;
-    if (!s) return [halves(), loading('the strategy')];
+    if (!s) return [halves(), which(), loading('the strategy')];
     const box = toggle(s.enabled, 'Auto trading', askAuto);
     const old = s.refreshMs && Date.now() - s.at > 90_000;
-    const out = [halves(), el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
+    const out = [halves(), which(), el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
     // which preset takes the trades; more than one: the list
     if (s.trading && s.trading.length) {
       const one = s.trading.length === 1, b = button('button.row.pair.tap', '', () => { if (one) openPreset(s.trading[0].toLowerCase()); else show('presets'); });
@@ -783,13 +810,13 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     : view === 'zerodha' ? ['zerodha', '/api/phone/zerodha']
     : view === 'trade' ? ['trade:' + trade, '/api/phone/trade?key=' + encodeURIComponent(trade)]
     : view === 'charts' ? [chartKey(), '/api/phone/chart?market=' + encodeURIComponent(market) + '&tf=' + frame]
-    : view === 'strategy' ? ['strategy', '/api/phone/strategy']
+    : view === 'strategy' ? (side === 'crypto' ? ['now:crypto', '/api/phone/prices?preset=1'] : ['strategy', '/api/phone/strategy'])
     // the kept replays at once, then the server works on the ones that are missing or old
     : ['presets', 'preset', 'rules'].includes(view) ? [presetsKey(), '/api/phone/presets?market=' + side + (got[presetsKey()] && got[presetsKey()].pending ? '&run=1' : '')]
     // without the futures' answer it is not known whether anyone is signed in
     : side === 'crypto' && data ? ['crypto', '/api/phone/crypto' + (got.crypto && got.crypto.pending ? '?run=1' : '')]
     : ['home', '/api/phone/home'];
-  const keepable = (k) => k === 'home' || k === 'strategy' || k.startsWith('presets') || k === 'crypto' || k === 'zerodha' || k.startsWith('chart:');
+  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'now:crypto' || k.startsWith('presets') || k === 'crypto' || k === 'zerodha' || k.startsWith('chart:');
   const signedOut = () => {
     data = null;
     for (const k of Object.keys(got)) delete got[k];
@@ -818,6 +845,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       const v = await r.json();
       if (asking !== mine) return;
       got[name] = v;
+      cameAt[name] = Date.now();
       failed = '';
       next = v.refreshMs;
       if (name === 'home') { data = v; next ??= side === 'crypto' ? 1 : null; }

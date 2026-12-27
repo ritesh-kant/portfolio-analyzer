@@ -31,6 +31,7 @@ Web apps on the Home Screen can receive push alerts without a developer account
   minute behind; the price tag is the trader's last tick). The band is the price the strategy watches now. Drag to go
   back, pinch to zoom.
 - **Strategy**: the switch, the future closest to a trade with its steps, then the others with how far each got.
+  Crypto & gold side: the preset that makes the test trades and the three prices; no switch, as auto does not trade them.
 - **Strategy, Presets**: the live preset(s) with their real paper result, then the others with what each would have made on
   the recorded days. One preset adds a bar per day (muted before it went live), where the trades were, and its rules in
   plain words. Starting, stopping and "Trade the saved version" ask first and use the website's own switch
