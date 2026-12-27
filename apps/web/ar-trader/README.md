@@ -253,3 +253,10 @@ What the data is (measured 2026-11-30):
 Limits: the `/ar-auto` review chart is built from a recorded session, which this runner does not save, so an NQ
 trade's chart there is empty (the NQ=F chart shows the same trades). No Telegram alerts (they would be 10 minutes
 late). A real-time NQ feed (IBKR) would remove the delay and add the bid/ask.
+
+## Crypto and gold alerts
+
+The phone hears about a closed crypto or gold test trade from this same image, with another command:
+`crypto-alerts-lambda.ts`, the Lambda `crypto-alerts-prod` ([template](../../../infrastructure/crypto-alerts.yml)), every
+ten minutes. It never trades. The deploy job gives it each new image and runs it once with `{"dry":true}`, which alerts
+nobody. To pause it, deploy its stack with `--parameter-overrides ScheduleState=DISABLED`.

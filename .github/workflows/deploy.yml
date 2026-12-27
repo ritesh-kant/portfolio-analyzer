@@ -205,9 +205,11 @@ jobs:
         env:
           FUNCTION: crypto-alerts-prod
         run: |
-          if ! aws lambda get-function --function-name "$FUNCTION" > /dev/null 2>&1; then
-            echo "::notice::$FUNCTION does not exist (or may not be read): not updated."
-            exit 0
+          if ! FOUND=$(aws lambda get-function --function-name "$FUNCTION" --query Configuration.State --output text 2>&1); then
+            # only a missing function is fine; a missing permission would leave the alerts on old code unnoticed
+            if [[ "$FOUND" == *ResourceNotFoundException* ]]; then echo "::notice::$FUNCTION does not exist: not updated."; exit 0; fi
+            echo "::error::$FUNCTION could not be read."
+            exit 1
           fi
           aws lambda update-function-code --function-name "$FUNCTION" --image-uri "${{ steps.cfg.outputs.uri }}:${{ github.sha }}" > /dev/null
           aws lambda wait function-updated-v2 --function-name "$FUNCTION"
