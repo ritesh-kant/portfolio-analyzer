@@ -85,3 +85,21 @@ stay with `pnpm ar:live`, and orders need a machine with a static IP (`apps/web/
   callback is another address) and orders from it stay refused without `BROKER_LIVE_ORDERS`.
 - Opening the screen asks Zerodha whether the login still works. Logging out is refused while the real-order mode is on.
 - The reminder is off until switched on. `ar-trader-watch-prod` asks at 08:45; it goes to every phone with alerts on.
+
+## Crypto and gold (built 2026-12-27)
+
+Trades and Presets have a switch, **Futures | Crypto & gold**. The phone remembers the side. Bitcoin, Ether and gold are
+also in the chart's market list, with prices in dollars. Results are in rupees, after charges.
+
+- **Test trades only.** Nothing trades crypto or gold. The trades shown are what the newest crypto preset would have made
+  on the recorded Delta days (`lib/phone/crypto.ts`), so the phone says "test trades" and has no start or stop there.
+- **Worked out on the website, not on the Mac.** `/api/phone/crypto?run=1` replays the recorded days and keeps the results,
+  as the futures presets do. The running day is replayed every 5 minutes during the preset's hours, once more after them,
+  and only while the screen is open.
+- **A day** runs 18:00 to 17:00 New York time, so a trade at 1:00 in the night belongs to the evening before.
+- **"Not recording"** (amber) shows only when the recorders are known to be silent for 15 minutes. The newest of the AWS
+  server's status and this Mac's counts (`recorder.server.ts`).
+- **One trade** is simpler for futures too: result, chart, entry and exit. The four reasons open from "Why it traded".
+
+The website needs `AR_ARCHIVE_BUCKET`, `AR_ARCHIVE_ACCESS_KEY_ID` and `AR_ARCHIVE_SECRET_ACCESS_KEY` to read the
+recordings. Without them the crypto side works but stays empty.

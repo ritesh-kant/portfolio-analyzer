@@ -4,13 +4,17 @@ import { LIVE_MARKETS } from '../../../../ar-trader/symbols';
 import { refuseStranger } from '../../../../lib/auth/user';
 import { futureBySymbol } from '../../../../lib/broker/upstox-instruments';
 import { chartBars, isFrame } from '../../../../lib/phone/chart';
+import { isTestTrade } from '../../../../lib/phone/crypto';
+import { deltaChartBars, deltaMarket } from '../../../../lib/phone/delta';
 import { istDayOf, refreshOf } from '../../../../lib/phone/home';
+import { cryptoTrades } from '../../../../lib/phone/test-trades.server';
 import { zoneOf } from '../../../../lib/phone/words';
 import { AR_AUTO_STALE_MS } from '../../../../lib/tv/ar-auto';
 
 /**
  * GET ?market=TCS&tf=5m|15m|1h|1D → the phone app's chart: candles, the last price, today's change, the prices the
- * strategy watches now, and the live account's trades to mark.
+ * strategy watches now, and the live account's trades to mark. Bitcoin, Ether and gold (?market=BTCUSD) mark the test
+ * trades: nothing trades them.
  */
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -20,10 +24,20 @@ export async function GET(req: Request) {
   if (no) return no;
   const q = new URL(req.url).searchParams;
   const [market, tf] = [q.get('market') ?? '', q.get('tf') ?? '5m'];
-  if (!LIVE_MARKETS.includes(market) || !isFrame(tf)) return NextResponse.json({ error: 'no such chart' }, { status: 400 });
+  const delta = deltaMarket(market);
+  if ((!delta && !LIVE_MARKETS.includes(market)) || !isFrame(tf)) return NextResponse.json({ error: 'no such chart' }, { status: 400 });
   try {
     const nowMs = Date.now();
     const store = await ArStore.open();
+    if (delta) {
+      const marked = tf === '5m' || tf === '15m';
+      const [{ bars, prevClose }, tests] = await Promise.all([deltaChartBars(delta, tf, Math.floor(nowMs / 1000)), marked ? cryptoTrades(store) : []]);
+      if (!bars.length) return NextResponse.json({ error: 'No candles right now' }, { status: 503 });
+      const last = bars.at(-1)![4];
+      const trades = tests.filter((t) => isTestTrade(t) && t.key === delta.key && t.at >= bars[0]![0]).map(({ full: t }) => ({ dir: t!.side, entry: t!.entryPrice, entryTime: t!.entry, exit: t!.exitPrice, exitTime: t!.exit }));
+      const body = { at: nowMs, refreshMs: 30_000, market, tf, bars, last, change: prevClose ? (last / prevClose - 1) * 100 : null, zone: null, trades, unit: '$' };
+      return NextResponse.json(body, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const [beat, trades] = await Promise.all([
       store.heartbeat.findOne({ _id: `live:${market}` }, { projection: { at: 1, status: 1, lastPrice: 1, contract: 1, 'checklist.location': 1 } }),
       store.trades

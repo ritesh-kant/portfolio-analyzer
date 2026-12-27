@@ -5,6 +5,7 @@ import { type PaperTrade, buildPresets, presetItems } from '../../../../lib/phon
 import { presetRuns } from '../../../../lib/phone/replays.server';
 
 /**
+ * GET ?market=crypto → the presets for Bitcoin, Ether and gold instead of the futures.
  * GET → the phone app's presets (lib/phone/presets.ts) with the replays kept from last time, at once.
  * GET ?run=1 → the same after working on the replays that are missing or old, for up to BUDGET_MS; `pending` says how
  * many are left, and the phone asks again. Starting and stopping a preset is POST /api/chart/ar-auto/live.
@@ -29,8 +30,9 @@ export async function GET(req: Request) {
         )
         .toArray(),
     ]);
-    const items = presetItems(presets, control ?? {});
-    const { runs, pending } = await presetRuns(store, items, new URL(req.url).searchParams.get('run') === '1' ? BUDGET_MS : 0);
+    const q = new URL(req.url).searchParams, market = q.get('market') === 'crypto' ? 'crypto' : 'futures';
+    const items = presetItems(presets, control ?? {}, market);
+    const { runs, pending } = await presetRuns(store, items, q.get('run') === '1' ? BUDGET_MS : 0, market);
     const body = buildPresets({ items, trades: trades as PaperTrade[], runs, enabled: control?.enabled === true, pending, nowMs: Date.now() });
     return NextResponse.json(body, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
