@@ -1,4 +1,6 @@
 import type { BookedTrade } from '../../ar-trader/core';
+import type { ArPrice } from '../../lib/tv/ar-auto';
+import { type TradeMoney, openMoney } from '../../lib/tv/ar-money';
 import { type PresetMarket, presetId } from '../../lib/tv/ar-presets';
 
 /** How /ar-auto names what a booked trade carries. */
@@ -21,6 +23,21 @@ export const presetName = (t: BookedTrade) => (t.preset === undefined ? 'preset 
 export const timeOf = (t: BookedTrade) => t.entryTime ?? t.confirmTime;
 export const whenOf = (t: BookedTrade) =>
   new Date(timeOf(t) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** An open trade at the last price: what closing it there would make. */
+export interface Running {
+  money: TradeMoney;
+  price: ArPrice;
+}
+export function runningOf(t: BookedTrade, prices: Record<string, ArPrice>): Running | null {
+  const price = prices[t.market];
+  // a price from before the entry says nothing about the trade
+  if (!price || price.at < timeOf(t) * 1000) return null;
+  const money = openMoney(t, price.price);
+  return money && { money, price };
+}
+/** "14:57" on the IST clock: when a price that is no longer live was seen. */
+export const priceTime = (p: ArPrice) => new Date(p.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 /** Whole money with its sign: "₹1,260", "−₹412" ('$' on the NQ account). */
 export function cash(v: number, currency = '₹'): string {
