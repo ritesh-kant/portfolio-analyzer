@@ -130,7 +130,8 @@ The live account sends a Telegram message, on the bot and chat set in SSM (`TELE
 `TELEGRAM_CHAT_ID`, given to the task by the stack), for: a new order, a fill, a stop moved to breakeven, an exit (points,
 R, ₹ gross) and a cancelled order, plus one "started" line each morning. Trailing-stop moves and candle-close revisions
 are not sent. Other accounts (`replay`, `smoke`) stay quiet. Code: `telegram.ts`; a failed send is logged without the
-token and never stops the trader.
+token, tried again after 3, 10 and 30 s, and never stops the trader. Each address gets 5 s to connect (Node's 250 ms is
+too short for Telegram from India, and the task has no IPv6 to fall back on).
 
 ## Deploying
 

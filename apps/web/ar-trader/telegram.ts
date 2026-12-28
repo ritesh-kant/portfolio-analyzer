@@ -1,3 +1,5 @@
+import http from 'node:http';
+import https from 'node:https';
 import { tradeMoney } from '../lib/tv/ar-money.ts';
 import type { BookChange, BookEvent, BookedTrade } from './core.ts';
 
@@ -125,17 +127,60 @@ export function telegramFromEnv(env: NodeJS.ProcessEnv = process.env): TelegramC
   return token && chatId ? { token, chatId } : null;
 }
 
+/** What the notifier needs of a request and its answer; the tests pass their own. */
+type Post = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+/**
+ * How long one address may take to connect. Node's own limit is 250 ms, and a connection to Telegram from India takes
+ * about 200 ms: a small delay went over it, the next address is IPv6, which the task's network does not have, and the
+ * message was lost ("fetch failed (ETIMEDOUT)", 2026-12-21 to 12-28). `fetch` has no setting for it, `https` does.
+ */
+const CONNECT_MS = 5_000;
+
+export const telegramPost = (...[url, init, more = {}]: [...Parameters<Post>, https.RequestOptions?]): ReturnType<Post> =>
+  new Promise((resolve, reject) => {
+    const { body, ...rest } = init;
+    const req = (url.startsWith('http:') ? http : https).request(
+      url,
+      {
+        ...rest,
+        headers: { ...rest.headers, 'Content-Length': Buffer.byteLength(body) },
+        agent: false,
+        autoSelectFamily: true,
+        autoSelectFamilyAttemptTimeout: CONNECT_MS,
+        ...more,
+      } as https.RequestOptions,
+      (res) => {
+        const parts: Buffer[] = [];
+        res.on('data', (d: Buffer) => parts.push(d));
+        res.on('error', reject);
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          resolve({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+
+/** Waits before each new try of a message that did not get through. */
+const RETRY_MS = [3_000, 10_000, 30_000];
+
 /**
  * A notifier for the trader's book changes. Messages go out one at a time in order; a failure is logged (without the
  * token) and never thrown, so Telegram can never hold up or stop the trader.
  */
-export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, fetcher: typeof fetch = fetch, retryMs = 3000) {
+export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, post: Post = telegramPost, retryMs: readonly number[] = RETRY_MS) {
   let chain: Promise<void> = Promise.resolve();
   // never let the token reach a log line, even inside an error message
   const redact = (v: unknown) => String(v).split(cfg.token).join('<token>');
-  const send = async (text: string, attempt = 1): Promise<void> => {
+  const send = async (text: string, tried = 0): Promise<void> => {
     try {
-      const res = await fetcher(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
+      const res = await post(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: cfg.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
@@ -149,15 +194,21 @@ export function telegramNotifier(cfg: TelegramCfg, log: (line: string) => void, 
           /* no body */
         }
         log(`telegram: HTTP ${res.status}${why ? ` ${redact(why)}` : ''}`);
+      } else if (tried) {
+        log(`telegram: sent on try ${tried + 1}`);
       }
     } catch (e) {
-      // a network error (fetch's TypeError, a timeout): one retry after 3 s, then give up on this message
-      const err = e as { name?: string; message?: string; cause?: { code?: string; message?: string } };
-      const cause = err.cause ? ` (${err.cause.code ?? err.cause.message ?? ''})` : '';
-      log(`telegram: ${err.name ?? 'error'} ${redact(err.message ?? '')}${redact(cause)}${attempt === 1 ? '; retrying' : ''}`);
-      if (attempt === 1) {
-        await new Promise((r) => setTimeout(r, retryMs));
-        return send(text, 2);
+      // a network error or a timeout: try again after each wait, then give up on this message
+      const err = e as { name?: string; message?: string; code?: string; cause?: { code?: string; message?: string } };
+      const cause = err.cause?.code ?? err.cause?.message ?? err.code;
+      const wait = retryMs[tried];
+      log(
+        `telegram: ${[err.name ?? 'error', redact(err.message ?? '')].filter(Boolean).join(' ')}${cause ? ` (${redact(cause)})` : ''}` +
+          (wait == null ? `; message lost after ${tried + 1} tries` : '; retrying'),
+      );
+      if (wait != null) {
+        await new Promise((r) => setTimeout(r, wait));
+        return send(text, tried + 1);
       }
     }
   };
