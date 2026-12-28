@@ -58,6 +58,8 @@ const MARKETS: { id: PresetMarket; label: string; one: string; presets: string; 
   { id: 'stocks', label: 'Stocks', one: 'stock', presets: 'Stock', copy: 'stocks' },
   { id: 'crypto', label: 'Crypto & gold', one: 'market', presets: 'Crypto & gold', copy: 'crypto & gold' },
 ];
+/** How far back the chart loads 5-minute candles (`timeframes.ts`). */
+const CHART_DAYS = 60;
 const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> = {
   stocks: {
     switch: 'Stocks are recorded, but the trader cannot trade them yet',
@@ -159,7 +161,8 @@ export function ArStrategyPage() {
   // Delta's day ends at 03:30 IST: the one running now is always part of it
   const range = useMemo<DayRange>(() => {
     const r = view?.range ?? DEFAULT_RANGE;
-    return market === 'crypto' ? { ...r, mode: r.mode === 'today' ? 'recent' : r.mode, live: true } : r;
+    // only Delta's trade history can be downloaded
+    return market === 'crypto' ? { ...r, mode: r.mode === 'today' ? 'recent' : r.mode, live: true } : r.mode === 'downloaded' ? { ...r, mode: 'recent' } : r;
   }, [view?.range, market]);
   const setRange = (patch: Partial<DayRange>) => setView((v) => ({ range: { ...v.range, ...patch } }));
   // the live presets as the trader runs them: a preset saved again since is still live with its older version
@@ -168,7 +171,7 @@ export function ArStrategyPage() {
     return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
   });
   const together = liveSides.length > 1 && !!view?.together?.[market];
-  const { replay, tallyOf, runAgain, refresh } = useReplay(
+  const { replay, downloaded, tallyOf, runAgain, refresh } = useReplay(
     market,
     range,
     together ? liveSides[1]!.cfg : (compared?.cfg ?? null),
@@ -223,7 +226,11 @@ export function ArStrategyPage() {
     dropDraft(idOf(p));
   };
   const showOnChart = (focus: TradeFocus) => {
-    if (openOnChart(focus)) setMessage(null);
+    // it would be drawn on the oldest candles the chart has, months away from the trade
+    if ((focus.entryTime ?? focus.t) < Date.now() / 1000 - CHART_DAYS * 86_400) {
+      setMessage({ text: `The chart’s 5-minute candles go back ${CHART_DAYS} days, and this trade is older, so it can’t be opened there yet.`, bad: true });
+      window.scrollTo({ top: 0 });
+    } else if (openOnChart(focus)) setMessage(null);
     else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
   const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset } = {}) =>
@@ -263,7 +270,8 @@ export function ArStrategyPage() {
       <select id="ar-days" value={range.mode} onChange={(e) => setRange({ mode: e.target.value as DayRange['mode'] })} className={field}>
         <option value="recent">Last {DEFAULT_DAYS} days</option>
         {market !== 'crypto' && <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>}
-        <option value="all">All recorded days</option>
+        <option value="all">{downloaded ? 'All recorded and downloaded days' : 'All recorded days'}</option>
+        {(downloaded || range.mode === 'downloaded') && <option value="downloaded">Downloaded data</option>}
         <option value="dates">Choose dates</option>
       </select>
       {range.mode === 'dates' && (
@@ -272,6 +280,7 @@ export function ArStrategyPage() {
           <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ to: e.target.value })} className={field} />
         </>
       )}
+      {range.mode === 'downloaded' && downloaded !== undefined && <span>{downloaded ?? 'Nothing downloaded on this computer'}</span>}
       {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
       <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
         {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')

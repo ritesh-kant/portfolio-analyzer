@@ -15,5 +15,6 @@ test('a session is Mac-only when its own or its previous session’s ticks were 
   assert.equal(readsMacTicks(session, new Set()), false);
   assert.equal(readsMacTicks(session, new Set(['2026-12-10/NSE_FO_1.jsonl'])), true);
   assert.equal(readsMacTicks(session, new Set(['2026-12-03/NSE_FO_1.jsonl'])), true);
+  assert.equal(readsMacTicks({ day: '2026-12-11', key: 'DELTA|BTCUSD' }, new Set(['2026-12-11/DELTA_BTCUSD.jsonl.gz'])), true, 'imported from Delta’s files');
   assert.equal(readsMacTicks(session, new Set(['2026-12-02/NSE_FO_1.jsonl', '2026-12-11/NSE_FO_1.jsonl', '2026-12-10/NSE_FO_2.jsonl'])), false);
 });

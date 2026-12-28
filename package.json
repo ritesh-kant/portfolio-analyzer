@@ -38,6 +38,7 @@
     "ar:nq": "node --experimental-strip-types --no-warnings apps/web/ar-trader/nq.ts",
     "ticks:nq": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_yahoo_futures_ticks.py",
     "ticks:delta": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/capture_delta_ticks.py",
+    "ticks:delta:import": "apps/signal-engine/.venv/bin/python apps/signal-engine/scripts/import_delta_history.py",
     "ticks:delta:deploy": "python3 infrastructure/scripts/deploy-delta-recorder.py"
   },
   "devDependencies": {

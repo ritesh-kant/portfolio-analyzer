@@ -22,6 +22,22 @@ test('his New York hours in Indian time, in winter and in summer', () => {
   assert.equal(clock12(ist('2026-12-27T00:05:00') / 1000), '12:05 am');
 });
 
+test('hours through the night: the whole session, from the evening before', () => {
+  const ALL = { windowStart: 1080, windowEnd: 1020, flatAt: 1020 };
+  const { start, end, flat } = hoursOf('2026-12-28', ALL);
+  assert.deepEqual([start, end, flat], [ist('2026-12-28T04:30:00') / 1000, ist('2026-12-29T03:30:00') / 1000, ist('2026-12-29T03:30:00') / 1000]);
+  const evening = hoursOf('2026-12-28', { windowStart: 1200, windowEnd: 1380, flatAt: 120 });
+  assert.deepEqual([evening.start, evening.end, evening.flat].map(clock12), ['6:30 am', '9:30 am', '12:30 pm']);
+  // the night the clocks change: 18:00 and 17:00 New York are 22 hours apart
+  const spring = hoursOf('2026-03-08', ALL);
+  assert.equal((spring.end - spring.start) / 3600, 22);
+  // "never flat" and the like end with the session
+  const never = hoursOf('2026-12-28', { windowStart: 0, windowEnd: 1440, flatAt: 99999 });
+  assert.deepEqual([clock12(never.start), never.end, never.flat], ['10:30 am', end, end]);
+  assert.equal(liveDue('2026-12-28', ALL, undefined, ist('2026-12-28T04:40:00')), true);
+  assert.equal(crypto({ hours: ALL, nowMs: ist('2026-12-27T15:00:00') }).sub, 'Day and night');
+});
+
 test('before, during and after its hours, and with no preset', () => {
   const say = (at, o) => { const c = crypto({ nowMs: ist(at), ...o }); return [c.title, c.sub, c.refreshMs]; };
   assert.deepEqual(say('2026-12-27T15:00:00'), ['No trades', 'Starts at 8:00 pm', null]);

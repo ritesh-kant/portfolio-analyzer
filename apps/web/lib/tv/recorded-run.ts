@@ -16,9 +16,9 @@ type Settings = Partial<ArStrategyCfg>;
 /** Days replayed by default. */
 export const DEFAULT_DAYS = 60;
 
-/** The days to replay: the last 60, everything, or two dates. `today` adds the session still running. */
+/** The days to replay: the last 60, everything, two dates, or only those downloaded from the exchange. `today` adds the session still running. */
 export interface DayRange {
-  mode: 'recent' | 'today' | 'all' | 'dates';
+  mode: 'recent' | 'today' | 'all' | 'dates' | 'downloaded';
   /** YYYY-MM-DD, inclusive ('' = open); used by 'dates'. */
   from: string;
   to: string;
@@ -43,13 +43,26 @@ export function isLiveSession({ day, key }: Pick<RecordedSession, 'day' | 'key'>
 /** The range as two dates ('' = open) and whether a running session counts. */
 export function rangeDays(range: DayRange, now = Date.now()): { from: string; to: string; live: boolean } {
   if (range.mode === 'dates') return { from: range.from, to: range.to, live: range.live || (!!range.to && range.to >= istDay(now)) };
+  if (range.mode === 'downloaded') return { from: '', to: '', live: false }; // finished days, whatever else is running
   if (range.mode === 'all') return { from: '', to: '', live: !!range.live };
   return { from: istDay(now - DEFAULT_DAYS * 86_400_000), to: '', live: range.live || range.mode === 'today' };
 }
 
 export function sessionsIn(sessions: RecordedSession[], range: DayRange, now = Date.now()): RecordedSession[] {
   const { from, to, live } = rangeDays(range, now);
-  return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (live || !isLiveSession(s, now)));
+  return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (range.mode !== 'downloaded' || !!s.downloaded) && (live || !isLiveSession(s, now)));
+}
+
+/** What was downloaded, in words: "Gold 2 Jul – 11 Dec 2026, Bitcoin 11 Dec 2026"; null when nothing was. */
+export function downloadedText(sessions: RecordedSession[]): string | null {
+  const byMarket = new Map<string, string[]>();
+  for (const s of sessions) if (s.downloaded) byMarket.set(s.market, [...(byMarket.get(s.market) ?? []), s.day]);
+  const text = (day: string, year: boolean) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
+  const parts = [...byMarket].map(([market, days]) => {
+    const [first, last] = [days.sort()[0]!, days.at(-1)!];
+    return `${market} ${first === last ? '' : `${text(first, first.slice(0, 4) !== last.slice(0, 4))} – `}${text(last, true)}`;
+  });
+  return parts.join(', ') || null;
 }
 
 /** Changes when a total worked out from `sessions` would: another session, another day, or other strategy code. */

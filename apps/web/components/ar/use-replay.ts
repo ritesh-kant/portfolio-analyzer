@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
 import type { PresetMarket } from '../../lib/tv/ar-presets';
 import { type RecordedComparison, type RecordedInventory, recordedStats } from '../../lib/tv/recorded-futures';
-import { type DayRange, rangeDays, recordedInventory, replaySessions, sessionsIn, sessionsStamp } from '../../lib/tv/recorded-run';
+import { type DayRange, downloadedText, rangeDays, recordedInventory, replaySessions, sessionsIn, sessionsStamp } from '../../lib/tv/recorded-run';
 import { load, save } from '../../lib/tv/storage';
 import { useReturn } from './use-return';
 
@@ -83,7 +83,7 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
   });
   const sessions = listed ? sessionsIn(listed.sessions, range) : null;
   const days = rangeDays(range);
-  const scope = sessions && `${market}|${days.from}|${days.to}|${days.live ? `live${again.n}|` : ''}${sessionsStamp(sessions, listed!.version)}`;
+  const scope = sessions && `${market}|${range.mode === 'downloaded' ? 'downloaded|' : ''}${days.from}|${days.to}|${days.live ? `live${again.n}|` : ''}${sessionsStamp(sessions, listed!.version)}`;
   /** One set of settings over exactly these sessions. */
   const tallyKey = (cfg: Settings) => `v3|${scope}|${hash(JSON.stringify(cfg))}`;
 
@@ -151,6 +151,8 @@ export function useReplay(market: PresetMarket, range: DayRange, a: Settings | n
   }, [stale, mainKey, othersKey, note]);
 
   return {
+    /** The days downloaded from the exchange, in words; null = none, undefined = the list is not read yet. */
+    downloaded: listed && downloadedText(listed.sessions),
     replay: useMemo<Replay>(() => ({ ...replay, stale }), [replay, stale]),
     tallyOf: (cfg: Settings): Tally | undefined => tallies[tallyKey(cfg)],
     /** Look for new recordings, keeping what is shown: only what changed is replayed (and a session still running). */

@@ -223,8 +223,8 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   /** … and this many 4h candles. */
   envWindow4h: number;
   /**
-   * Confirmation candles must START inside this window, minutes after midnight on the market's clock (`arMarket`). A
-   * start after the end is a window over midnight (Bitcoin: 18:00–17:00, its whole day).
+   * Confirmation candles must START inside this window, minutes after midnight on the market's clock (`arMarket`). An end
+   * or a flat time before the start is the next day's: 18:00–17:00 is Delta's whole session (`tradeClock`).
    */
   windowStart: number;
   windowEnd: number;
@@ -1709,6 +1709,24 @@ interface Leg {
   deadAt: number | null;
 }
 
+/**
+ * The trade hours on one clock. Hours that cross midnight count their minutes from the window's start, so that evening
+ * comes before the morning after it; hours inside one day keep the plain minute of the day.
+ */
+export function tradeClock({ windowStart, windowEnd, flatAt }: Pick<ArStrategyCfg, 'windowStart' | 'windowEnd' | 'flatAt'>) {
+  const crosses = windowEnd < windowStart || flatAt < windowStart;
+  const at = (minute: number) => (crosses ? (minute - windowStart + 1440) % 1440 : minute);
+  const [start, end] = [at(windowStart), at(windowEnd)];
+  return {
+    /** A minute of the day (0–1439) on this clock. */
+    at,
+    /** Whether a candle starting at that minute of the day may confirm. */
+    open: (minute: number) => at(minute) >= start && at(minute) < end,
+    /** The flat time on this clock; from 1440 it is never reached. */
+    flat: crosses && flatAt < 1440 ? at(flatAt) || 1440 : flatAt,
+  };
+}
+
 const minuteOf = (t: number, tz: string) => Math.floor((((wallClock(t, tz) % 86400) + 86400) % 86400) / 60);
 const fmtTime = (t: number, tz: string) => {
   const m = minuteOf(t, tz);
@@ -2351,6 +2369,7 @@ function runArStrategyOne(
   // …but times written in the checklist are on the chart's clock
   const shownTz = opts.displayTimeZone ?? tz;
   const avr = opts.avr ?? [];
+  const hours = tradeClock(cfg);
   const minuteAt = cfg.flatExact && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
   /** `flowRule: 'minute'`: the 1-minute candles with their recorded buying and selling. */
   const mins: MinuteFlow | null = cfg.flowRule === 'minute' && opts.minutes?.length && opts.tape?.length ? minuteFlow(opts.minutes, opts.tape) : null;
@@ -2827,7 +2846,9 @@ function runArStrategyOne(
     dayHi = Math.max(dayHi, b.high);
     dayLo = Math.min(dayLo, b.low);
     const minute = minuteOf(b.time, tz);
-    const closesAt = minute + chartSecs / 60;
+    // when this candle starts and closes on the trade hours' own clock, which `hours.flat` is on too
+    const startsAt = hours.at(minute);
+    const closesAt = startsAt + chartSecs / 60;
     while (known < pivots.length && pivots[known]!.confirmedAt <= i) known++;
     let trend = bias[i]!;
 
@@ -2849,8 +2870,8 @@ function runArStrategyOne(
       let flatPx: number | null = null;
       let flatTime: number | null = null;
       let flatWait = false;
-      if (minuteAt && closesAt >= cfg.flatAt && minute < cfg.flatAt) {
-        const last = b.time + (cfg.flatAt - 1 - minute) * 60;
+      if (minuteAt && closesAt >= hours.flat && startsAt < hours.flat) {
+        const last = b.time + (hours.flat - 1 - startsAt) * 60;
         const m = minuteAt.get(last);
         if (m) {
           flatPx = m.close;
@@ -2864,7 +2885,7 @@ function runArStrategyOne(
           if (h >= l) [hi, lo] = [h, l];
         } else if (opts.formingLast && i === bars.length - 1) flatWait = true; // that minute has not closed yet
       }
-      const flatNow = toFlat(cfg, minute, closesAt) <= 0 && !flatWait;
+      const flatNow = closesAt >= hours.flat && !flatWait;
       const hitStop = long ? lo <= stopPx : hi >= stopPx;
       const hitTarget = long ? hi >= open.target : lo <= open.target;
       const onEntryBar = i === open.entryIndex;
@@ -2923,7 +2944,7 @@ function runArStrategyOne(
         skips.push({ index: pending.confirmIndex, price: bars[pending.confirmIndex]!.close, dir: pending.dir, step: 'entry', reason: `pull-back to ${pending.limit.toFixed(2)} never came` });
         retire(pending.leg, 'expired', i);
         pending = null;
-      } else if (toFlat(cfg, minute, closesAt) <= 0 || newSession) {
+      } else if (closesAt >= hours.flat || newSession) {
         // a fill now would be flattened at this candle's close (or the order would carry over into the next session):
         // the order is cancelled instead (2026-12-05: a BANKNIFTY long filled at 15:10 and was flattened at 15:15)
         ends.push({ index: pending.confirmIndex, dir: pending.dir, source: sourceOf(pending.leg), where: locName(pending.leg), flipped: true, why: 'order' });
@@ -3738,7 +3759,7 @@ function runArStrategyOne(
       const flow = read.flow;
       const flips = flow != null;
       const waitText = read.text;
-      const inWindow = inHours(cfg, minute);
+      const inWindow = hours.open(minute);
       if (i - leg.touchIndex > cfg.confirmWithin) {
         const rearmed = retire(leg, 'expired', i);
         ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: false });
@@ -3759,9 +3780,9 @@ function runArStrategyOne(
         ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: true, why: 'time' });
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmation outside ${windowText(cfg)} ${market.clock} time` });
         retire(leg, 'used', i);
-      } else if (toFlat(cfg, minute, closesAt) <= 0) {
+      } else if (closesAt >= hours.flat) {
         // confirmed by a candle that closes at the flat time: any entry would be flattened at once
-        checks.confirmation = { state: 'fail', text: `confirmed by the candle closing at ${hhmm(Math.min(closesAt, 1439))} ${market.clock}: no time left before the ${hhmm(cfg.flatAt)} flat` };
+        checks.confirmation = { state: 'fail', text: `confirmed by the candle closing at ${hhmm(Math.min(minute + chartSecs / 60, 1439))} ${market.clock}: no time left before the ${hhmm(cfg.flatAt)} flat` };
         ends.push({ index: i, dir: long ? 'long' : 'short', source: sourceOf(leg), where: locName(leg), flipped: true, why: 'time' });
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmed at the ${hhmm(cfg.flatAt)} ${market.clock} flat time: no time left for the trade` });
         retire(leg, 'used', i);
@@ -3946,7 +3967,7 @@ function runArStrategyOne(
           if (cfg.targetR > 0 && !k41n && !eqHis) target = fixedTarget(dir, entryPx, stop, target);
           // his FVG order has no time limit ("we want to see it come back, we need to be patient", k41n 14:44): it rests
           // until the flat time. His own fill came 4 candles after the flip (17:40 → 18:00), past the usual 3
-          const wait = k41n || eqHis ? Math.max(1, Math.ceil((toFlat(cfg, minute, closesAt) * 60) / chartSecs)) : cfg.entryWait;
+          const wait = k41n || eqHis ? Math.max(1, Math.ceil(((hours.flat - closesAt) * 60) / chartSecs)) : cfg.entryWait;
           pending = { leg, dir, limit: entryPx, stop, target, confirmIndex: i, until: i + wait, warnings: decision.warnings, rule, flow, gamma, touch, turn, against: checks.environment.counter, ...(vBias ? { valueBias: vBias } : {}), ...(mSide ? { mtfBias: mSide } : {}) };
         }
         // the footprint confirmed it, and something after that refused it: the trend, the room to the target, reward ÷ risk, a stack
@@ -4805,11 +4826,6 @@ function stepLeg(leg: Leg, bars: Bar[], i: number) {
 
 /** Minutes after midnight as "15:15". */
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-/** The window runs over midnight: its evening is the start of the day, so the flat time is still ahead then. */
-const overnight = (cfg: ArStrategyCfg) => cfg.windowStart > cfg.windowEnd;
-const inHours = (cfg: ArStrategyCfg, minute: number) => (overnight(cfg) ? minute >= cfg.windowStart || minute < cfg.windowEnd : minute >= cfg.windowStart && minute < cfg.windowEnd);
-/** Minutes from a candle's close to the flat time (0 or less: reached). `minute` = the candle's start. */
-const toFlat = (cfg: ArStrategyCfg, minute: number, closesAt: number) => cfg.flatAt - closesAt + (overnight(cfg) && minute >= cfg.windowStart ? 1440 : 0);
 const windowText = (cfg: ArStrategyCfg) => `${hhmm(cfg.windowStart)}–${hhmm(cfg.windowEnd)}`;
 
 const trendWord: Record<Bias, string> = { bull: 'up', bear: 'down', neutral: 'unclear' };

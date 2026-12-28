@@ -5,6 +5,8 @@ export interface RecordedSession {
   day: string;
   key: string;
   market: string;
+  /** Not recorded by us, but imported from the exchange's own trade history (import_delta_history.py). */
+  downloaded?: true;
 }
 
 export interface RecordedInventory {

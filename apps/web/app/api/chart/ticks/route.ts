@@ -53,8 +53,8 @@ async function tickDays(key: string, maxDays: number): Promise<string[]> {
   try {
     const dirs = (await fs.readdir(DIR)).filter((d) => DAY_DIR.test(d)).sort().slice(-(maxDays + 30));
     await Promise.all(dirs.map(async (day) => {
-      const size = await fs.stat(path.join(DIR, day, file)).then((st) => st.size).catch(() => 0);
-      if (size > 0) found.add(day);
+      const size = (name: string) => fs.stat(path.join(DIR, day, name)).then((st) => st.size).catch(() => 0);
+      if ((await size(file)) > 0 || (isDeltaKey(key) && (await size(`${file}.gz`)) > 0)) found.add(day);
     }));
   } catch {
     /* no capture has ever run */

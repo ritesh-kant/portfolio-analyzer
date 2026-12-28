@@ -14,13 +14,14 @@ export const cacheKey = (version: string, id: string, macOnly: boolean) =>
 const DAY_MS = 86_400_000;
 
 /**
- * Whether this session's replay reads ticks this Mac recorded itself (`files`: '<day>/<file name>'): its own, or those of
+ * Whether this session's replay reads ticks only this Mac has, recorded or imported (`files`: '<day>/<file name>'): its own, or those of
  * the week before, where its previous session is. Gamma needs no check: this Mac's is only read with such ticks.
  */
 export function readsMacTicks({ day, key }: Pick<RecordedSession, 'day' | 'key'>, files: Set<string>): boolean {
   const name = `${key.replace('|', '_')}.jsonl`;
   for (let back = 0; back <= 7; back += 1) {
-    if (files.has(`${new Date(Date.parse(day) - back * DAY_MS).toISOString().slice(0, 10)}/${name}`)) return true;
+    const file = `${new Date(Date.parse(day) - back * DAY_MS).toISOString().slice(0, 10)}/${name}`;
+    if (files.has(file) || files.has(`${file}.gz`)) return true; // .gz: imported from Delta's files (import_delta_history.py)
   }
   return false;
 }

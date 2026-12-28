@@ -10,7 +10,7 @@ import { equityByKey, futureContracts, type FutureContract } from '../broker/ups
 import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, migrateLocations } from './ar-strategy';
 import { arDefaults, dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
-import { deltaServer, deltaTicks } from './delta-ticks.server';
+import { DELTA_FILE, deltaServer, deltaTicks } from './delta-ticks.server';
 import { DELTA_MARKETS, deltaByKey, deltaTrades, isDeltaKey } from './delta-market';
 import { deltaSession } from './delta-session';
 import { autoStep } from './footprint';
@@ -29,8 +29,6 @@ const recording = /^(NSE_FO|MCX_FO)_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const stockRecording = /^NSE_EQ_([A-Za-z0-9-]{1,32})\.jsonl$/;
 const nseKey = /^NSE_FO\|[A-Za-z0-9-]{1,32}$/;
 const mcxKey = /^MCX_FO\|[A-Za-z0-9-]{1,32}$/;
-/** Delta's Bitcoin, Ether and gold, recorded on this Mac by capture_delta_ticks.py (the server's are in S3). */
-const deltaRecording = /^DELTA_([A-Z]{3,10})\.jsonl$/;
 const stockKey = /^NSE_EQ\|[A-Za-z0-9-]{1,32}$/;
 const liveNse = { account: 'live', mode: 'live', 'contract.key': nseKey } as const;
 const liveTape = { $in: ['feed', 'recorded'] as StoredSession['tickSource'][] };
@@ -107,11 +105,11 @@ export async function listRecordedStocks(): Promise<RecordedInventory> {
   };
 }
 
-/** Delta's recorded days, from the recording server (S3) and this Mac; gold's weekends are left out (`delta-market.ts`). */
+/** Delta's days, from the recording server (S3) and this Mac (recorded, or imported from Delta's files); gold's weekends are left out (`delta-market.ts`). */
 export async function listRecordedDelta(): Promise<RecordedInventory> {
   const onMac = async () => {
     const days = (await fs.readdir(TICKS_DIR)).filter((day) => DAY_DIR.test(day));
-    const files = await Promise.all(days.map(async (day) => (await fs.readdir(path.join(TICKS_DIR, day)).catch(() => [])).map((file) => `${day} DELTA|${deltaRecording.exec(file)?.[1]}`)));
+    const files = await Promise.all(days.map(async (day) => (await fs.readdir(path.join(TICKS_DIR, day)).catch(() => [])).map((file) => ({ id: `${day} DELTA|${DELTA_FILE.exec(file)?.[1]}`, imported: file.endsWith('.gz') }))));
     return files.flat();
   };
   const onServer = async () => {
@@ -121,11 +119,14 @@ export async function listRecordedDelta(): Promise<RecordedInventory> {
   };
   const [mac, server] = await Promise.allSettled([onMac(), onServer()]);
   const saved = server.status === 'fulfilled' ? server.value : null;
-  const have = new Set([...(mac.status === 'fulfilled' ? mac.value : []), ...(saved ?? [])]);
+  const files = mac.status === 'fulfilled' ? mac.value : [];
+  const have = new Set([...files.map((f) => f.id), ...(saved ?? [])]);
+  // a day that was recorded too is replayed from the recording
+  const recorded = new Set([...files.filter((f) => !f.imported).map((f) => f.id), ...(saved ?? [])]);
   const days = [...new Set([...have].map((id) => id.slice(0, 10)))].sort();
   return {
     sessions: days.flatMap((day) => DELTA_MARKETS.flatMap(({ key, name, ...market }) =>
-      have.has(`${day} ${key}`) && deltaTrades(market, day) && started(day, undefined, key) ? [{ day, key, market: name }] : [])),
+      have.has(`${day} ${key}`) && deltaTrades(market, day) && started(day, undefined, key) ? [{ day, key, market: name, ...(recorded.has(`${day} ${key}`) ? {} : { downloaded: true as const }) }] : [])),
     unidentified: 0,
     traderUnavailable: server.status === 'rejected',
     recorderUnavailable: mac.status === 'rejected' && !saved,
