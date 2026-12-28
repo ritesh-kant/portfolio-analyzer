@@ -84,5 +84,40 @@
     "it lost in both halves of the days"
    ]
   }
+ },
+ {
+  "id": "R-003",
+  "title": "The turn must lift price past the failing candle: a delta turn that moves nowhere is not yet a winne",
+  "set": [
+   "rangePast=true"
+  ],
+  "near": [],
+  "copy": null,
+  "commit": "1dc54e2d42abfb2c1639f5197d7de1bec942f92e",
+  "preset": "imb_fixedR_against4h",
+  "text": "ef0aa5f6b562610cd30c004aa75f701ab74cab04",
+  "day": "2026-12-26",
+  "state": "rejected",
+  "engine": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "screen": {
+   "days": 18,
+   "changed": 24,
+   "total": -31289,
+   "withoutBestDay": -33756,
+   "halves": [
+    -7985,
+    -23304
+   ],
+   "symbols": 9,
+   "wide": {
+    "changed": 0,
+    "total": 0
+   },
+   "near": [],
+   "rejectedFor": [
+    "it lost money (−₹31,289)",
+    "it lost in both halves of the days"
+   ]
+  }
  }
 ]
