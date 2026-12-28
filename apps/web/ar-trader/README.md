@@ -155,7 +155,10 @@ keeps its old image until it restarts. The stack itself (`infrastructure/ecs-ar-
 | Logs + ECR | < $0.2 |
 | **Total** | **≈ $3.5–4** |
 
-0.25 vCPU / 0.5 GB would halve the compute, but parsing Upstox's NSE instrument master at start takes the process to ~300 MB resident (~600 MB peak), so 512 MB risks an out-of-memory kill. Keep 1 GB.
+Keep 1 GB. Measured 2026-12-28 in the Linux image, twelve futures with a full recorded day loaded, at a real day's pace:
+~700 MB (~800 MB when run non-stop), and it runs out of memory with a 200 MB JavaScript heap. Nearly all of it is the
+strategy re-running over the day. Upstox's instrument list was only the start-up peak (~330 MB, now ~170 MB: it is read
+piece by piece).
 
 Steps, each one yours to approve:
 1. **Start Docker**, then build and push the image from the repo root:
