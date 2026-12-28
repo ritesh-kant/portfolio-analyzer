@@ -23,7 +23,7 @@ export function niceStep(raw: number): number {
 }
 
 /** Wilder ATR of the last bar (same maths as indicators.atr), null until `length` bars exist. */
-function wilderAtr(bars: Bar[], length: number): number | null {
+export function wilderAtr(bars: Bar[], length: number): number | null {
   if (bars.length < length) return null;
   const tr = bars.map((b, i) =>
     i === 0

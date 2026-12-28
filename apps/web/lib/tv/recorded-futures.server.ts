@@ -218,10 +218,10 @@ type Loaded = { skipped: string } | { data: SessionData };
  *   while you edit the variant, and going back to an earlier value is instant.
  */
 const shared = globalThis as typeof globalThis & {
-  __recordedFuturesData2?: Map<string, Promise<Loaded>>;
-  __recordedFuturesFiles2?: Map<string, Promise<SettledFile>>;
+  __recordedFuturesData3?: Map<string, Promise<Loaded>>;
+  __recordedFuturesFiles3?: Map<string, Promise<SettledFile>>;
 };
-const loadedSessions = (shared.__recordedFuturesData2 ??= new Map());
+const loadedSessions = (shared.__recordedFuturesData3 ??= new Map());
 const preparedSessions = new Map<string, Prepared>();
 const tradeCache = new Map<string, Replayed>();
 // Sized above one 60-day window of 12 futures (about 170 sessions): a limit below the run's size makes a first-in
@@ -247,7 +247,7 @@ const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:$
  * request on the same instance, skips the fetch. Raw data only, no code, so nothing here can go stale with a code
  * change. A missing or unreadable file just means a normal load.
  */
-const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures-2'); // 2: the trader's gamma alone
+const DISK_CACHE = path.join(os.tmpdir(), 'ar-recorded-futures-3'); // 3: gold's row height after a holiday (`deltaStep`)
 
 const diskFile = (session: RecordedSession) => path.join(DISK_CACHE, `${sessionId(session).replace(/[^A-Za-z0-9_.-]/g, '_')}.json.gz`);
 
@@ -274,7 +274,7 @@ async function loadSettledSession(session: RecordedSession): Promise<Loaded> {
  * not there. Only the answer is kept here, not the data. At most `FETCHES` are fetched at a time, as without threads.
  */
 type SettledFile = { skipped: string } | { file: string };
-const settledFiles = (shared.__recordedFuturesFiles2 ??= new Map());
+const settledFiles = (shared.__recordedFuturesFiles3 ??= new Map());
 const FETCHES = 6;
 let fetching = 0;
 const waiting: (() => void)[] = [];

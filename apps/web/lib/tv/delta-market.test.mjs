@@ -6,6 +6,8 @@ import { arDefaults, cfgFor } from './ar-shared.ts';
 import { arStrategyDefaults } from './ar-strategy.ts';
 import { deltaCandles, deltaDailyCandles, deltaSessionCandles } from './delta-candles.ts';
 import { DELTA_INR, DELTA_MARKETS, deltaByKey, deltaBySymbol, deltaDay, deltaInSession, deltaTradeSize, deltaTrades, deltaWindow } from './delta-market.ts';
+import { deltaStep } from './delta-session.ts';
+import { autoStep } from './footprint.ts';
 import { marginRate } from './recorded-capital.ts';
 import { DEFAULT_RANGE, chartSymbol, isLiveSession, sessionsIn } from './recorded-run.ts';
 import { costPoints, instrumentFor } from './strategy-tester.ts';
@@ -116,4 +118,26 @@ test('daily candles carry their own date in New York, so a session never knows i
   const [day] = await deltaDailyCandles(BTC, utc('2026-12-20T00:00:00'), utc('2026-12-30T00:00:00'), get);
   assert.equal(new Date(day.time * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), '2026-12-26');
   assert.deepEqual(await deltaDailyCandles(BTC, utc('2026-12-20T00:00:00'), deltaWindow('2026-12-26').open - 1, get), []);
+});
+
+test("gold's footprint rows come from the last session that did not end nearly still", () => {
+  // five sessions of 5-minute candles; `end` = the range of the last three hours, as on a half-day
+  const candles = (sessions) => sessions.flatMap(([day, range, end = range]) => {
+    const { open, close } = deltaWindow(day);
+    return Array.from({ length: (close - open) / 300 }, (_, i) => {
+      const r = open + i * 300 < close - 3 * 3600 ? range : end;
+      return { time: open + i * 300, open: 3600, high: 3600 + r / 2, low: 3600 - r / 2, close: 3600, volume: 1 };
+    });
+  });
+  const normal = [['2026-12-21', 2.8], ['2026-12-22', 2.8], ['2026-12-23', 2.8]];
+  assert.equal(deltaStep(GOLD, candles(normal)), 0.2);
+  const holidays = candles([...normal, ['2026-12-24', 2.8, 0.4], ['2026-12-25', 0.06]]);
+  assert.equal(autoStep(holidays), 0.01, 'what it was');
+  assert.equal(deltaStep(GOLD, holidays), 0.2);
+  // quiet but not still, or livelier than usual: the last session itself, as always
+  for (const range of [1.5, 9]) assert.equal(deltaStep(GOLD, candles([...normal, ['2026-12-24', range]])), autoStep(candles([['2026-12-24', range]])));
+  // the coins are left alone, and too little history is no error
+  assert.equal(deltaStep(BTC, holidays), autoStep(holidays));
+  assert.equal(deltaStep(GOLD, []), autoStep([]));
+  assert.equal(deltaStep(GOLD, holidays.slice(0, 5)), autoStep(holidays.slice(0, 5)));
 });

@@ -1,10 +1,35 @@
 import type { Contract, SessionData } from '../../ar-trader/core.ts';
 import type { RawTick } from './bigtrades.ts';
 import { deltaDailyCandles, deltaSessionCandles } from './delta-candles.ts';
-import { DELTA_INR, type DeltaMarket, deltaChartSymbol, deltaTradeSize, deltaWindow } from './delta-market.ts';
-import { autoStep } from './footprint.ts';
+import { DELTA_INR, type DeltaMarket, deltaChartSymbol, deltaDay, deltaTradeSize, deltaWindow } from './delta-market.ts';
+import { autoStep, wilderAtr } from './footprint.ts';
+import type { Bar } from './types.ts';
 
 const DAY = 86_400;
+/** Sessions that say how much gold usually moves at a session's end. */
+const USUAL_SESSIONS = 10;
+
+/**
+ * The footprint's row height for a session, from the 5-minute candles before it (`autoStep`). Gold follows COMEX: on a US
+ * holiday or a half-day its last candles hardly move, and the rows would be up to twenty times too fine for the next
+ * session (0.01 instead of 0.2 after Christmas 2026). A session that ended at less than half the usual movement is
+ * skipped for the last one that did not. OURS: from May to December 2026 ten sessions ended below that, at 0.03 to 0.43
+ * of the usual, all but one on or beside a US holiday; the other 151 at 0.54 and up. Bitcoin and Ether never rest: as before.
+ */
+export function deltaStep(market: Pick<DeltaMarket, 'weekends'>, bars5: Bar[]): number {
+  if (market.weekends) return autoStep(bars5);
+  // where each of the last sessions ends in `bars5`, newest first
+  const ends: number[] = [];
+  for (let i = bars5.length, next = ''; i > 0 && ends.length < USUAL_SESSIONS; i -= 1) {
+    const day = deltaDay(bars5[i - 1]!.time);
+    if (day !== next) ends.push(i);
+    next = day;
+  }
+  const moved = ends.map((end) => wilderAtr(bars5.slice(Math.max(0, end - 200), end), 14) ?? 0);
+  const usual = [...moved].sort((a, b) => a - b)[Math.floor(moved.length / 2)] ?? 0;
+  const normal = moved.findIndex((m) => m >= usual / 2);
+  return autoStep(normal > 0 ? bars5.slice(0, ends[normal]) : bars5);
+}
 
 /**
  * Everything a replay of one Delta day reads: the recorded ticks and Delta's own candles (no options, so no gamma).
@@ -29,5 +54,5 @@ export async function deltaSession(day: string, market: DeltaMarket, ticks: RawT
     pointValue: DELTA_INR,
     currency: '₹',
   };
-  return { data: { day, contract, step: autoStep(bars5), bars5, bars1: [], daily, minutes, ticks } };
+  return { data: { day, contract, step: deltaStep(market, bars5), bars5, bars1: [], daily, minutes, ticks } };
 }
