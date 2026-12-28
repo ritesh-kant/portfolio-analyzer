@@ -22,8 +22,8 @@ function stockNote(s: Source): [text: string, warn: boolean] {
 }
 
 /**
- * The recorder of Bitcoin, Ether, gold and five US stocks: what the server on AWS has of today, and a switch to record on
- * this Mac as well (or only here, where the server cannot be read).
+ * The recorder of Bitcoin, Ether, gold and five US stocks: what the server on AWS has of today. The switch to record on
+ * this Mac shows only when that server has a problem or cannot be read, and while the Mac records, so it can be stopped.
  */
 export function DeltaRecorder() {
   const [status, setStatus] = useState<DeltaRecorderStatus | null>(null);
@@ -109,10 +109,10 @@ export function DeltaRecorder() {
           {note && <p className={`mt-1 leading-snug ${warn ? 'text-[#f5a623]' : ''}`}>{note}</p>}
         </>
       )}
-      {server && status.available && (
+      {server && status.available && (problem || status.running) && (
         <div className="mt-2.5 flex items-center justify-between text-[#d1d4dc]">
-          <span>{busy ? (status.running ? 'Stopping…' : 'Starting…') : 'Also record on this Mac'}</span>
-          <Switch on={status.running} label="Also record on this Mac" disabled={busy} onChange={(on) => void flip(on)} />
+          <span>{busy ? (status.running ? 'Stopping…' : 'Starting…') : 'Record on this Mac'}</span>
+          <Switch on={status.running} label="Record on this Mac" disabled={busy} onChange={(on) => void flip(on)} />
         </div>
       )}
       {error && <p role="alert" className="mt-1.5 leading-snug text-[#f7a1a8]">{error}</p>}
