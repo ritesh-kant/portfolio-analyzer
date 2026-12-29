@@ -4,6 +4,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 # Bitcoin, Ether and gold with the newest crypto preset and alerts the phone about each test trade that closed
 # (apps/web/ar-trader/crypto-alerts.ts). A test trade exists only once somebody replays it, and the app does that only
 # while it is open. Not on the website: the replay is computing time, which its plan limits.
+# Before that it records the three markets' gamma levels from Delta's option chain (Mongo `ar_delta_gamma`), which the
+# chart, the AR Strategy page and these replays read; `pnpm gex:delta` rebuilds any it missed.
 #
 # It runs from the AR trader's image, with its own command. The trader's CI job gives it each new image. A stack of its
 # own, so nothing here can touch ar-trader-prod. Reads S3 (ticks/ only) and one SSM parameter; writes only to Mongo.
@@ -16,7 +18,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 # Check it without alerting anyone:
 #   aws lambda invoke --region ap-south-1 --function-name crypto-alerts-prod --cli-binary-format raw-in-base64-out \
 #     --payload '{"dry":true}' /dev/stdout
-Description: Phone alerts for crypto and gold test trades, every ten minutes.
+Description: Phone alerts for crypto and gold test trades and their gamma levels, every ten minutes.
 
 Parameters:
   Stage:

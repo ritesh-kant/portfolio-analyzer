@@ -2530,7 +2530,7 @@ function runArStrategyOne(
   /** `ibLevels`: the zones on today's first-hour range, by session and setup. */
   const ibLegMap = new Map<string, Leg>();
   /** `gammaPlan`: the strikes picked from the session's first fresh snapshot, by session start. */
-  const gPlans = new Map<number, { strikes: Set<number>; names: string[]; at: number }>();
+  const gPlans = new Map<number, { strikes: Set<number>; names: string[]; at: number; front?: number }>();
   /** Levels outside the plan that price already reached this session (one skip mark each, per side). */
   const offPlanNoted = new Set<string>();
   /** "Only inside the Fib zone": levels already marked as reached outside any Fib zone (one mark each). */
@@ -3190,13 +3190,15 @@ function runArStrategyOne(
       // his plan: the session's first fresh snapshot picks the key levels for the day (most labels, then nearest)
       // only a snapshot read after the open: a pre-open one carries the previous close's basis (30 Nov: BANKNIFTY's
       // 09:05 levels sat ~650 points off the 09:20 ones)
-      if (cfg.gammaPlan > 0 && !gPlans.has(sessionStart) && gSnap.asOf >= bars[sessionStart]!.time) {
+      // Delta's options expire during the day (`frontExpiry`): the levels picked from them are gone, so pick again
+      const expired = gSnap.asOf >= (gPlans.get(sessionStart)?.front ?? Infinity);
+      if (cfg.gammaPlan > 0 && (!gPlans.has(sessionStart) || expired) && gSnap.asOf >= bars[sessionStart]!.time) {
         const hvl = (l: GammaLevelInfo) => (cfg.gammaPlanHvl && l.kind === 'flip' ? 1 : 0);
         const picked = [...levelsOf(gSnap), ...infoMemo.dead.filter((l) => l.dead === 'volume')]
           .filter(isMajor)
           .sort((x, y) => hvl(y) - hvl(x) || y.labels.length - x.labels.length || Math.abs(x.price - b.close) - Math.abs(y.price - b.close))
           .slice(0, cfg.gammaPlan);
-        gPlans.set(sessionStart, { strikes: new Set(picked.map(strikeOf)), names: picked.map((l) => `${l.name} ${l.price.toFixed(2)}`), at: i });
+        gPlans.set(sessionStart, { strikes: new Set(picked.map(strikeOf)), names: picked.map((l) => `${l.name} ${l.price.toFixed(2)}`), at: i, front: gSnap.frontExpiry });
       }
       // before the plan is made (no post-open snapshot yet) no gamma level is a location
       const plan = cfg.gammaPlan > 0 ? (gPlans.get(sessionStart) ?? { strikes: new Set<number>(), names: [], at: i }) : null;

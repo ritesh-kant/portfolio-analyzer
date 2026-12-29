@@ -893,6 +893,17 @@ test('course rule (2026-11-30): only the day\'s key levels (gammaPlan) are locat
   assert.equal(two[0].target, 120, 'targets still use every level');
 });
 
+test('Delta (2026-12-29): the key levels are picked again once the options they came from have expired', () => {
+  const bars = segments(200, HVL_FAIL);
+  const early = tanuki(T0 + 1 * H, { flip: 180, calls: [230], puts: [120], stacks: [{ strike: 230, labels: ['Ab1', 'C1', 'CV'] }] });
+  const later = tanuki(T0 + 8 * H, { flip: 180, calls: [240], puts: [120], stacks: [{ strike: 240, labels: ['Ab1', 'C1', 'CV'] }] });
+  const names = (snaps) => [...new Set(runL(bars, snaps, { gammaPlan: 1 }).reads.filter((r) => r?.keyLevels).map((r) => r.keyLevels.names[0]))];
+  assert.deepEqual(names([early, later]), ['C1 230.00'], 'NSE: one pick a day');
+  const front = T0 + 5 * H;
+  assert.deepEqual(names([{ ...early, frontExpiry: front }, { ...later, frontExpiry: front + 24 * H }]), ['C1 230.00', 'C1 240.00']);
+  assert.deepEqual(names([{ ...early, frontExpiry: T0 + 9 * H }, { ...later, frontExpiry: T0 + 9 * H }]), ['C1 230.00'], 'not before they expire');
+});
+
 test('course rule (2026-11-30): positive gamma takes profit at the first level past the entry (gammaPositiveTarget)', () => {
   // above the flip (positive gamma), sellers fail at P1 120; C2 at 160 lies before C1 at 230
   const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);

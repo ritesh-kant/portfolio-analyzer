@@ -5,6 +5,8 @@ import { NextResponse } from 'next/server';
 import type { GexConvention, GexResponse } from '../../../../lib/tv/gex';
 import { NO_OPEN_INTEREST, noGex as none, usLevels } from '../../../../lib/tv/gex-us';
 import { isNseSymbol, nseLevels } from '../../../../lib/tv/gex-nse';
+import { deltaLevels } from '../../../../lib/tv/delta-gamma';
+import { isDeltaSymbol } from '../../../../lib/tv/delta-market';
 
 /**
  * Gamma-exposure levels for a chart symbol, as a snapshot of *current* open interest: it says nothing
@@ -14,6 +16,8 @@ import { isNseSymbol, nseLevels } from '../../../../lib/tv/gex-nse';
  *    server-side only), computed in lib/tv/gex-nse.ts (shared with the snapshot recorder `pnpm bt:gex`).
  *  - US (stocks, ETFs, ^SPX/^NDX/^RUT, and futures via an index/ETF proxy): Yahoo's option chain, ~15 minutes
  *    delayed, computed in lib/tv/gex-us.ts (shared with the snapshot recorder `pnpm bt:gex`).
+ *  - Bitcoin, Ether and gold (BTCUSD.DELTA …): Delta's own option chain, live, no key, computed in
+ *    lib/tv/delta-gamma.ts (shared with its recorder on AWS and `pnpm gex:delta`).
  */
 export const dynamic = 'force-dynamic';
 
@@ -58,6 +62,16 @@ export async function GET(req: Request) {
   const cacheKey = `${symbol}|${days}|${convention}`;
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < TTL_MS) return NextResponse.json(hit.body);
+
+  if (isDeltaSymbol(symbol)) {
+    try {
+      const body = await deltaLevels(symbol, days, convention);
+      if (body.supported) cache.set(cacheKey, { at: Date.now(), body });
+      return NextResponse.json(body);
+    } catch (err) {
+      return NextResponse.json(none(err instanceof Error ? err.message : 'option chain request failed'));
+    }
+  }
 
   if (!isNseSymbol(symbol)) {
     try {

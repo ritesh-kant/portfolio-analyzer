@@ -1,5 +1,6 @@
 import type { Contract, SessionData } from '../../ar-trader/core.ts';
 import type { RawTick } from './bigtrades.ts';
+import type { GammaSnap } from './gamma-history.ts';
 import { deltaDailyCandles, deltaSessionCandles } from './delta-candles.ts';
 import { DELTA_INR, type DeltaMarket, deltaChartSymbol, deltaDay, deltaTradeSize, deltaWindow } from './delta-market.ts';
 import { autoStep, wilderAtr } from './footprint.ts';
@@ -32,11 +33,12 @@ export function deltaStep(market: Pick<DeltaMarket, 'weekends'>, bars5: Bar[]): 
 }
 
 /**
- * Everything a replay of one Delta day reads: the recorded ticks and Delta's own candles (no options, so no gamma).
+ * Everything a replay of one Delta day reads: the recorded ticks and Delta's own candles, and the day's gamma
+ * snapshots (`delta-gamma.ts`; none = the strategy trades without gamma).
  * For the website's replays (`recorded-futures.server.ts`) and the phone's alerts (`ar-trader/crypto-alerts.ts`), so both
  * find the same trades. Its imports carry `.ts`: the alerts run it in plain Node.
  */
-export async function deltaSession(day: string, market: DeltaMarket, ticks: RawTick[]): Promise<{ data: SessionData } | { skipped: string }> {
+export async function deltaSession(day: string, market: DeltaMarket, ticks: RawTick[], gamma: GammaSnap[] = []): Promise<{ data: SessionData } | { skipped: string }> {
   if (!ticks.length) return { skipped: 'No recorded ticks' };
   const { open, close } = deltaWindow(day);
   const [bars5, minutes, daily] = await Promise.all([
@@ -54,5 +56,5 @@ export async function deltaSession(day: string, market: DeltaMarket, ticks: RawT
     pointValue: DELTA_INR,
     currency: '₹',
   };
-  return { data: { day, contract, step: deltaStep(market, bars5), bars5, bars1: [], daily, minutes, ticks } };
+  return { data: { day, contract, step: deltaStep(market, bars5), bars5, bars1: [], daily, minutes, ticks, gamma } };
 }

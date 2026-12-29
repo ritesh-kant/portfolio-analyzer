@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { DeltaTickStore } from '../lib/tv/delta-ticks.ts';
 import { s3FromEnv } from './archive.ts';
-import { checkCrypto } from './crypto-alerts.ts';
+import { checkCrypto, recordGamma } from './crypto-alerts.ts';
 import { PushStore, pushNotifier } from './push.ts';
 import { ArStore, closeMongo } from './store.ts';
 
@@ -37,12 +37,16 @@ async function handle(event: { dry?: unknown } | null) {
   const from = Date.now(), files = ticks;
   try {
     const [store, push] = await Promise.all([ArStore.open(), PushStore.open()]);
+    const now = Math.floor(from / 1000), dry = event?.dry === true;
+    const gammaOf = (symbol: string, day: string) => store.deltaGammaOf(symbol, day);
+    // before the replays, which read it
+    const gamma = await recordGamma({ gammaOf, save: (symbol, day, snaps) => store.saveDeltaGamma(symbol, day, snaps), log }, now, dry);
     const found = await checkCrypto(
-      { presets: () => store.listPresets(), ticksOf: (day, key) => files.ticks(day, key), once: (id) => push.once(id), send: pushNotifier(push, log).send, log },
-      Math.floor(from / 1000),
-      event?.dry === true,
+      { presets: () => store.listPresets(), ticksOf: (day, key) => files.ticks(day, key), gammaOf, once: (id) => push.once(id), send: pushNotifier(push, log).send, log },
+      now,
+      dry,
     );
-    log(`${found.closed} closed today, ${found.sent} new alerts, ${Date.now() - from} ms, ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
+    log(`${found.closed} closed today, ${found.sent} new alerts, ${gamma} gamma snapshots, ${Date.now() - from} ms, ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
     return found;
   } finally {
     // the function sleeps between calls, and an open connection would be dead when it wakes

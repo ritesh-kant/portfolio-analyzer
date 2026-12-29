@@ -1,8 +1,10 @@
 import { savedCfg } from '../lib/tv/ar-shared.ts';
 import type { ArStrategyCfg } from '../lib/tv/ar-strategy.ts';
 import type { RawTick } from '../lib/tv/bigtrades.ts';
-import { DELTA_MARKETS, type DeltaMarket, deltaDay, deltaTrades, deltaWindow } from '../lib/tv/delta-market.ts';
+import { deltaGammaNow, gammaDay, gammaDue } from '../lib/tv/delta-gamma.ts';
+import { DELTA_MARKETS, type DeltaMarket, deltaChartSymbol, deltaDay, deltaTrades, deltaWindow } from '../lib/tv/delta-market.ts';
 import { deltaSession } from '../lib/tv/delta-session.ts';
+import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import type { RecordedTrade } from '../lib/tv/recorded-futures.ts';
 import { prepareRecorded, replayRecorded } from '../lib/tv/recorded-replay.ts';
 import { priorSteps } from './core.ts';
@@ -26,12 +28,16 @@ export function cryptoCfg(presets: Pick<PresetDoc, 'market' | 'settings' | 'upda
 }
 
 export type TicksOf = (day: string, key: string) => Promise<RawTick[]>;
+/** A day's recorded gamma snapshots of a chart symbol ("BTCUSD.DELTA"). */
+export type GammaOf = (symbol: string, day: string) => Promise<GammaSnap[]>;
 
 /** The running day's closed test trades in one market; [] when there is nothing to replay yet. */
-export async function testTrades(market: DeltaMarket, cfg: ArStrategyCfg, ticksOf: TicksOf, nowS: number): Promise<RecordedTrade[]> {
+export async function testTrades(market: DeltaMarket, cfg: ArStrategyCfg, ticksOf: TicksOf, nowS: number, gammaOf?: GammaOf): Promise<RecordedTrade[]> {
   const day = deltaDay(nowS);
   if (!deltaTrades(market, day)) return [];
-  const loaded = await deltaSession(day, market, await ticksOf(day, market.key));
+  const ticks = await ticksOf(day, market.key);
+  if (!ticks.length) return [];
+  const loaded = await deltaSession(day, market, ticks, await gammaOf?.(deltaChartSymbol(market), day));
   if ('skipped' in loaded) return [];
   const prepared = prepareRecorded(loaded.data, Math.min(nowS, deltaWindow(day).close));
   if ('skipped' in prepared) return [];
@@ -47,9 +53,37 @@ async function priorOf(market: DeltaMarket, day: string, ticksOf: TicksOf) {
   return undefined;
 }
 
+export interface GammaDeps {
+  gammaOf: GammaOf;
+  save: (symbol: string, day: string, snaps: GammaSnap[]) => Promise<void>;
+  log: (line: string) => void;
+  read?: typeof deltaGammaNow;
+}
+
+/**
+ * One gamma snapshot of each market in its hours, added to its day: the charts, the replays and the test trades below
+ * read them from there. Never throws: a missed one is a gap of ten minutes (`pnpm gex:delta` can fill it later).
+ */
+export async function recordGamma(d: GammaDeps, nowS: number, dry = false): Promise<number> {
+  const saved = await Promise.all(DELTA_MARKETS.filter((m) => gammaDue(m, nowS)).map(async (m) => {
+    try {
+      const snap = await (d.read ?? deltaGammaNow)(m);
+      if (!snap) throw new Error('no levels');
+      const [symbol, day] = [deltaChartSymbol(m), gammaDay(snap.asOf)];
+      if (!dry) await d.save(symbol, day, [...(await d.gammaOf(symbol, day)), snap]);
+      return 1;
+    } catch (e) {
+      d.log(`${m.name} gamma: ${(e as Error).name}`);
+      return 0;
+    }
+  }));
+  return saved.filter(Boolean).length;
+}
+
 export interface AlertsDeps {
   presets: () => Promise<Pick<PresetDoc, 'market' | 'settings' | 'updatedAt'>[]>;
   ticksOf: TicksOf;
+  gammaOf?: GammaOf;
   once: PushBackend['once'];
   send: PushNotifier['send'];
   log: (line: string) => void;
@@ -64,7 +98,7 @@ export async function checkCrypto(d: AlertsDeps, nowS: number, dry = false): Pro
   const failed: string[] = [];
   for (const market of DELTA_MARKETS) {
     try {
-      const trades = await (d.trades ?? testTrades)(market, cfg, d.ticksOf, nowS);
+      const trades = await (d.trades ?? testTrades)(market, cfg, d.ticksOf, nowS, d.gammaOf);
       closed += trades.length;
       d.log(`${market.name}: ${trades.length} closed`);
       for (const t of trades) {

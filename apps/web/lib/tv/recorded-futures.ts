@@ -7,6 +7,8 @@ export interface RecordedSession {
   market: string;
   /** Not recorded by us, but imported from the exchange's own trade history (import_delta_history.py). */
   downloaded?: true;
+  /** Bitcoin, Ether, gold, once the day is over: how many gamma snapshots it has. A day rebuilt later is another replay. */
+  gamma?: number;
 }
 
 export interface RecordedInventory {

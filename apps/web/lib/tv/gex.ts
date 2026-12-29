@@ -587,9 +587,9 @@ export function computeLevels(
 export interface GexResponse {
   supported: boolean;
   reason?: string;
-  /** Upstox (NSE) or Yahoo (US, ~15 min delayed). */
-  source?: 'upstox' | 'yahoo';
-  /** GEX money unit: ₹ for NSE, $ for US. */
+  /** Upstox (NSE), Yahoo (US, ~15 min delayed) or Delta (Bitcoin, Ether, gold). */
+  source?: 'upstox' | 'yahoo' | 'delta';
+  /** GEX money unit: ₹ for NSE, $ for US and Delta. */
   currency?: 'INR' | 'USD';
   /** Set when the levels come from another instrument's options (ES=F ← ^SPX, GC=F ← GLD). */
   proxy?: string;

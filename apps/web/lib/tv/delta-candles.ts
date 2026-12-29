@@ -33,10 +33,17 @@ const publicApi: DeltaFetch = async (url) => {
   for (let attempt = 0; ; attempt += 1) {
     const res = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'portfolio-analyzer' }, cache: 'no-store' });
     if (res.ok) return (await res.json()) as { result?: Bar[] };
-    if (attempt === 2 || (res.status !== 429 && res.status < 500)) throw new Error(`Delta candles: HTTP ${res.status}`);
+    if (attempt === 2 || (res.status !== 429 && res.status < 500)) throw new Error(`Delta: HTTP ${res.status}`);
     await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
   }
 };
+
+/** Any other answer of the same API ("/tickers/BTCUSD"). */
+export async function deltaApi<T>(path: string): Promise<T> {
+  const { result } = await publicApi(`${API}${path}`);
+  if (result === undefined) throw new Error('Delta: empty answer');
+  return result as T;
+}
 
 /** Every candle starting in [from, to] (unix seconds), oldest first, as Delta has them: around the clock. */
 export async function deltaCandles(symbol: string, resolution: DeltaResolution, from: number, to: number, get: DeltaFetch = kept): Promise<Bar[]> {

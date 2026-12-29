@@ -1727,14 +1727,14 @@ export function ArStrategyFields({
         ) : null}
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           Uses recorded gamma snapshots (<code>pnpm bt:gex</code>; QQQ options scaled to NQ, NIFTY index options scaled to
-          the future): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
+          the future; Bitcoin, Ether and gold: Delta’s own options, recorded on AWS, past days rebuilt by <code>pnpm gex:delta</code>): each candle sees the newest one read before it closed. <b>His use (4-hour course 2:08–2:46 and the
           live trades):</b> gamma never triggers an entry. The target is the next gamma level: in positive gamma the first
           level on the way (take profit quickly; breakeven at the usual distance, as he gives no sooner one), in negative
           gamma the first major one (gamma flip, C1, P1, a stacked strike). <b>Levels as locations:</b> the gamma flip,
           C1, P1 and stacked strikes are places to trade on their own: a short if buyers fail there coming from below, a
           long if sellers fail coming from above, confirmed by the footprint, cancelled by a close through the band,
           target the next major level. The band, the snapshot age and which levels count in which regime are ours.
-          Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma.
+          Recording started 2026-11-14 (NQ) and 2026-11-25 (NIFTY), so older candles have no gamma. Delta’s options expire during the day (17:30 IST; gold 21:30): the day’s key levels are then picked again.
         </div>
         {insideFibCheck('gammaInsideFib', 'a gamma level (HVL, C1, P1, stacked strike)')}
         {zoneFilters('gammaRequireOutside', 'gammaRequireStack', 'Zone must sit outside the previous session’s value area', 'gammaFillRatio', 'gammaValueBias', 'gammaValueFlip')}

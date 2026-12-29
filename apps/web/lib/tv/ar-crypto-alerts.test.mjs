@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types --no-warnings --test lib/tv/ar-crypto-alerts.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkCrypto, cryptoCfg, testTrades } from '../../ar-trader/crypto-alerts.ts';
+import { checkCrypto, cryptoCfg, recordGamma, testTrades } from '../../ar-trader/crypto-alerts.ts';
 import { DELTA_MARKETS } from './delta-market.ts';
 
 // Phone alerts for crypto and gold test trades (ar-trader/crypto-alerts.ts). Here: the trader image runs these too.
@@ -58,4 +58,27 @@ test('nothing to replay: gold on a Sunday, or a day without ticks', async () => 
   assert.deepEqual(asked, []);
   assert.deepEqual(await testTrades(gold, cryptoCfg(PRESETS), ticksOf, NOW), []);
   assert.deepEqual(asked, ['2026-12-28']);
+});
+
+test('gamma: one snapshot a market is added to its day; one failing costs only its own, and a dry run keeps nothing', async () => {
+  const kept = { 'BTCUSD.DELTA:2026-12-28': [{ asOf: NOW - 600 }] }, logs = [];
+  const d = {
+    gammaOf: async (symbol, day) => kept[`${symbol}:${day}`] ?? [],
+    save: async (symbol, day, snaps) => void (kept[`${symbol}:${day}`] = snaps),
+    log: (l) => logs.push(l),
+    read: async (m) => { if (m.name === 'Ether') throw new Error('mongodb://u:p@h'); return { asOf: NOW + 2 }; },
+  };
+  assert.equal(await recordGamma(d, NOW, true), 2);
+  assert.equal(Object.keys(kept).length, 1);
+  assert.equal(await recordGamma(d, NOW), 2);
+  assert.deepEqual(kept['BTCUSD.DELTA:2026-12-28'].map((s) => s.asOf), [NOW - 600, NOW + 2]);
+  assert.deepEqual(Object.keys(kept), ['BTCUSD.DELTA:2026-12-28', 'XAUTUSD.DELTA:2026-12-28']);
+  assert.ok(logs.length === 2 && logs.every((l) => l === 'Ether gamma: Error'));
+  // Saturday: gold rests; just before a session opens its first snapshot belongs to the new day
+  const asked = [], open = Date.parse('2026-12-28T23:00:00Z') / 1000;
+  await recordGamma({ ...d, read: async (m) => { asked.push(m.name); return null; } }, Date.parse('2026-12-26T12:00:00Z') / 1000);
+  assert.deepEqual(asked, ['Bitcoin', 'Ether']);
+  await recordGamma({ ...d, read: async () => ({ asOf: open - 299 }) }, open - 300);
+  assert.equal(kept['XAUTUSD.DELTA:2026-12-29'].length, 1);
+  assert.equal(await recordGamma(d, open - 1800), 0, 'the hour between two days');
 });

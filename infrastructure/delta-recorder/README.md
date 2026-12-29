@@ -51,3 +51,18 @@ only, and July's stops on the 26th. The importer names the days it had to leave 
 **Delta's files can hold trades twice.** Gold's do from July until 25 November 2026: a copy of each trade about 30 ms
 later, 99.9% of its size, always marked as a sell. The importer leaves the copies out, and saves a day only when its
 minutes together are within 1% of Delta's own candles (24 November 2026 is not, so it is missing).
+
+## Gamma levels
+
+They come from Delta's options on the three, not from the trades, so this recorder has no part in them:
+`crypto-alerts-prod` (AWS, `infrastructure/crypto-alerts.yml`) reads the option chain every ten minutes and keeps the
+levels in Mongo (`ar_delta_gamma`). Delta also publishes the past open interest and price of every option, so days nobody
+recorded can be rebuilt, and gaps filled:
+
+```bash
+pnpm gex:delta
+```
+
+It works out one snapshot every 15 minutes for each day with ticks that has none yet (gold: from 24 July 2026, when Delta
+listed its first gold options). A day of Bitcoin is about 1,300 requests. Unlike the imported ticks, the levels are in
+Mongo, so the deployed site has them too.

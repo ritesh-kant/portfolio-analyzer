@@ -11,7 +11,7 @@ import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, migrateLocations } from './ar
 import { arDefaults, dropGamma } from './ar-shared';
 import { parseTicks } from './bigtrades';
 import { DELTA_FILE, deltaServer, deltaTicks } from './delta-ticks.server';
-import { DELTA_MARKETS, deltaByKey, deltaTrades, isDeltaKey } from './delta-market';
+import { DELTA_MARKETS, deltaByKey, deltaChartSymbol, deltaTrades, isDeltaKey } from './delta-market';
 import { deltaSession } from './delta-session';
 import { autoStep } from './footprint';
 import { GAMMA_SNAPSHOTS } from './futures-cache.server';
@@ -44,7 +44,8 @@ const sessionKey = ({ key, day }: Pick<RecordedSession, 'key' | 'day'>) => `${ke
 
 export function validRecordedSession(value: unknown): value is RecordedSession {
   if (!value || typeof value !== 'object') return false;
-  const { day, key, market } = value as Partial<RecordedSession>;
+  const { day, key, market, gamma } = value as Partial<RecordedSession>;
+  if (gamma !== undefined && !(Number.isInteger(gamma) && gamma > 0 && gamma < 1e4)) return false;
   return typeof day === 'string' && DAY_DIR.test(day) &&
     typeof key === 'string' && started(day, Date.now() / 1000, key) && (nseKey.test(key) || mcxKey.test(key) || stockKey.test(key) || deltaByKey(key) != null) && typeof market === 'string' && market.length > 0 && market.length <= 40;
 }
@@ -117,7 +118,11 @@ export async function listRecordedDelta(): Promise<RecordedInventory> {
     if (!server) return null;
     return (await server.days()).map((d) => `${d.day} ${d.key}`);
   };
-  const [mac, server] = await Promise.allSettled([onMac(), onServer()]);
+  const [mac, server, snaps] = await Promise.allSettled([onMac(), onServer(), ArStore.open().then((store) => store.deltaGammaDays())]);
+  const gammaOf = (day: string, key: string, symbol: string) => {
+    const n = snaps.status === 'fulfilled' && !inProgress({ day, key }) ? snaps.value.get(`${deltaChartSymbol({ symbol })}:${day}`) : 0;
+    return n ? { gamma: n } : {};
+  };
   const saved = server.status === 'fulfilled' ? server.value : null;
   const files = mac.status === 'fulfilled' ? mac.value : [];
   const have = new Set([...files.map((f) => f.id), ...(saved ?? [])]);
@@ -126,7 +131,7 @@ export async function listRecordedDelta(): Promise<RecordedInventory> {
   const days = [...new Set([...have].map((id) => id.slice(0, 10)))].sort();
   return {
     sessions: days.flatMap((day) => DELTA_MARKETS.flatMap(({ key, name, ...market }) =>
-      have.has(`${day} ${key}`) && deltaTrades(market, day) && started(day, undefined, key) ? [{ day, key, market: name, ...(recorded.has(`${day} ${key}`) ? {} : { downloaded: true as const }) }] : [])),
+      have.has(`${day} ${key}`) && deltaTrades(market, day) && started(day, undefined, key) ? [{ day, key, market: name, ...(recorded.has(`${day} ${key}`) ? {} : { downloaded: true as const }), ...gammaOf(day, key, market.symbol) }] : [])),
     unidentified: 0,
     traderUnavailable: server.status === 'rejected',
     recorderUnavailable: mac.status === 'rejected' && !saved,
@@ -240,7 +245,7 @@ function recent<K, V>(map: Map<K, V>, key: K): V | undefined {
   return value;
 }
 
-const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:${session.market}`;
+const sessionId = (session: RecordedSession) => `${session.day}:${session.key}:${session.market}${session.gamma ? `:g${session.gamma}` : ''}`;
 
 /**
  * A settled session's data never changes, and fetching it (a Mongo read of ~300 KB plus the candle API) is the slow part
@@ -404,7 +409,14 @@ async function loadStockSession(session: RecordedSession): Promise<Loaded> {
 
 async function loadSession(session: RecordedSession): Promise<Loaded> {
   const delta = deltaByKey(session.key);
-  if (delta) return deltaSession(session.day, delta, await deltaTicks(session.day, session.key));
+  if (delta) {
+    const [ticks, gamma] = await Promise.all([
+      deltaTicks(session.day, session.key),
+      // known to have some: failing is better than keeping a replay without them
+      ArStore.open().then((s) => s.deltaGammaOf(deltaChartSymbol(delta), session.day)).catch((e) => { if (session.gamma) throw e; return []; }),
+    ]);
+    return deltaSession(session.day, delta, ticks, gamma);
+  }
   if (isStock(session)) return loadStockSession(session);
   const store = await ArStore.open().catch(() => null);
   const [saved, disk] = await Promise.all([

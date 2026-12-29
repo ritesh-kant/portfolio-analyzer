@@ -233,6 +233,7 @@ import {
   barContaining,
   findDeltaDivergences,
 } from '../../lib/tv/delta-divergence';
+import { isDeltaSymbol } from '../../lib/tv/delta-market';
 import { SessionsPrimitive } from './sessions-primitive';
 import { SessionProfilePrimitive } from './session-profile-primitive';
 import { GexPanel } from './gex-panel';
@@ -1774,11 +1775,14 @@ export function TvChart({
   // Gamma snapshots: read when the strategy is switched on or the symbol changes, then every 5 minutes, because gamma
   // levels are trade locations and targets and only a fresh snapshot counts. State changes only when a snapshot is new.
   const arStratOn = !!arStratCfg;
+  // a past trade shown on the chart: Bitcoin, Ether and gold load the snapshots around it (theirs are kept by the day)
+  const [arGammaAt, setArGammaAt] = useState<{ symbol: string; at: number } | null>(null);
+  const gammaAt = arGammaAt && arGammaAt.symbol === symbol && isDeltaSymbol(symbol) ? `&at=${arGammaAt.at}` : '';
   useEffect(() => {
     if (!ready || !arStratOn) return;
     const ctl = new AbortController();
     const load = () =>
-      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(symbol)}`, { signal: ctl.signal })
+      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(symbol)}${gammaAt}`, { signal: ctl.signal })
         .then((r) => r.json() as Promise<{ snaps: GammaSnap[] }>)
         .then((res) => {
           const snaps = res.snaps ?? [];
@@ -1797,7 +1801,7 @@ export function TvChart({
       clearInterval(timer);
       ctl.abort();
     };
-  }, [ready, arStratOn, symbol]);
+  }, [ready, arStratOn, symbol, gammaAt]);
   const breakevenCosts = arStratCfg?.arStrat?.breakevenCosts ? testerCosts : null;
   const arState = useMemo(() => {
     if (!arAny || !tf.intraday || bars.length < 2) return null;
@@ -2102,7 +2106,7 @@ export function TvChart({
             (gexRes.proxy
               ? `Built from ${gexRes.proxy} options${gexRes.scale ? `, strikes scaled ×${gexRes.scale.toFixed(gexRes.scale > 2 ? 2 : 4)} to this contract` : ''}. `
               : shift != null
-                ? `Strikes moved ${shiftTxt} to the futures price. `
+                ? `${gexRes.source === 'delta' ? "Built from the options on Delta only, a small part of this market. " : ''}Strikes moved ${shiftTxt} to the futures price. `
                 : '') +
             `Snapshot ${at} IST${gexRes.source === 'yahoo' && !gexRes.stale ? ' (Yahoo, ~15 min delayed)' : ''}.`
           }
@@ -3322,6 +3326,7 @@ export function TvChart({
     setArExtraReq(null);
     setArGammaPin(null);
     pendingTradeRef.current = f;
+    setArGammaAt({ symbol: f.symbol, at: f.entryTime ?? f.t });
     if (f.strategy) {
       // drawn as the AR Strategy draws a trade once the symbol's run is in (see the effect below)
       setTradeFocus(null);
@@ -3344,6 +3349,7 @@ export function TvChart({
   // back to now on every open chart: today's gamma levels return, the trade's lines and gamma go, latest candles in view
   goLiveRef.current = (broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
+    setArGammaAt(null);
     pendingTradeRef.current = null;
     pendingReviewRef.current = null;
     clearPulse();
@@ -3432,7 +3438,7 @@ export function TvChart({
     };
     if (arGamma.symbol === tradeFocus.symbol && arGamma.snaps.length) pick(arGamma.snaps);
     else
-      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(tradeFocus.symbol)}`, { signal: ctl.signal })
+      fetch(`/api/chart/gex/history?symbol=${encodeURIComponent(tradeFocus.symbol)}${isDeltaSymbol(tradeFocus.symbol) ? `&at=${at}` : ''}`, { signal: ctl.signal })
         .then((r) => r.json() as Promise<{ snaps?: GammaSnap[] }>)
         .then((res) => pick(res.snaps ?? []))
         .catch(() => {
