@@ -9,6 +9,7 @@ import type { GexLevels, GexResponse, GexSizes } from './gex.ts';
  * NQ's levels come from QQQ's option chain (Yahoo has no options on futures), stored in QQQ prices with the
  * NQ ÷ QQQ ratio at the time (`scale`), the way the chart's Gamma Levels indicator draws them. NIFTY futures work
  * the same way: NIFTY index options from Upstox, stored in index prices with futures ÷ index (`proxy: 'NIFTY'`).
+ * Bitcoin, Ether and gold on Delta too, and there past days can be rebuilt (delta-gamma.ts).
  *
  * His rule (course notes §1e): price above the gamma flip ("HVL") = positive gamma = compression, mean reversion,
  * take profit quickly; below = negative gamma = expansion, hold winners toward the targets.
@@ -54,6 +55,13 @@ export interface GammaSnap {
   /** Every expiry within `days`, and the nearest expiry only. */
   all: GammaSet;
   nearest: GammaSet | null;
+  /**
+   * When the options behind `nearest` expire, unix seconds; only on a market where that happens during a session (Delta).
+   * The day's key levels are then picked again from the next expiry's options: OURS, his expire with the session.
+   */
+  frontExpiry?: number;
+  /** Worked out afterwards from the exchange's history (`delta-gamma.ts`), not read at the time. */
+  rebuilt?: true;
 }
 
 /** The levels a snapshot draws, in the chart's prices. */

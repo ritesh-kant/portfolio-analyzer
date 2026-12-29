@@ -1,0 +1,161 @@
+{
+ "at": "2026-12-24T09:15:31.940Z",
+ "change": {
+  "rangeWick": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "gamma",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:08.818Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset gamma (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 6,
+    "winners": 6,
+    "net": 13981.35498727967,
+    "median": 2006.4643513650203,
+    "netWithoutBest": 9874.688367417131
+   },
+   "on": {
+    "trades": 8,
+    "winners": 7,
+    "net": 11966.800899296313,
+    "median": 1268.3942558685644,
+    "netWithoutBest": 6426.574238029702
+   },
+   "added": [
+    {
+     "day": "2026-11-30",
+     "symbol": "NIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796014500,
+     "source": "gamma",
+     "location": "gamma level C4·Ab1·POI·AbOI·CV·PV 25876.29 (stacked strike)",
+     "entry": 25927.7,
+     "exit": 26028.576504666784,
+     "stop": 25881.84704333328,
+     "target": 26028.576504666784,
+     "outcome": "target",
+     "net": 5540.226661266611,
+     "cost": 1016.7461420742939
+    },
+    {
+     "day": "2026-12-07",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796621700,
+     "source": "gamma",
+     "location": "gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)",
+     "entry": 1356.5,
+     "exit": 1351.6851590096019,
+     "stop": 1358.6885640865446,
+     "target": 1351.6851590096019,
+     "outcome": "target",
+     "net": 1876.7405392033238,
+     "cost": 530.6799559957384
+    },
+    {
+     "day": "2026-12-08",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796721600,
+     "source": "gamma",
+     "location": "gamma level C2·Ab1·COI·AbOI·D+ 1671.49 (stacked strike)",
+     "entry": 1674.7,
+     "exit": 1676.1,
+     "stop": 1671.9806338378794,
+     "target": 1680.6826055566655,
+     "outcome": "time",
+     "net": 129.3014165599045,
+     "cost": 850.69858344
+    },
+    {
+     "day": "2026-12-21",
+     "symbol": "AXISBANK26DECFUT.NFO",
+     "dir": "short",
+     "at": 1797825900,
+     "source": "gamma",
+     "location": "gamma level Ab1·POI·D−·PV 1403.30 (stacked strike)",
+     "entry": 1398,
+     "exit": 1401.7058082310398,
+     "stop": 1401.7058082310398,
+     "target": 1389.8472218917125,
+     "outcome": "stop",
+     "net": -2982.57677955066,
+     "cost": 666.4466351507965
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-07",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796622300,
+     "source": "gamma",
+     "location": "gamma level C2·Ab1·POI·D+ 1359.66 (stacked strike)",
+     "entry": 1348.6,
+     "exit": 1342.6,
+     "stop": 1358.7092210746225,
+     "target": 1326.35971363583,
+     "outcome": "time",
+     "net": 2471.5793055999998,
+     "cost": 528.4206944000001
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796800500,
+     "source": "gamma",
+     "location": "gamma level C1 2711.88 (call wall, also Ab1·COI·AbOI·CV·PV)",
+     "entry": 2722.7,
+     "exit": 2742.9120132762396,
+     "stop": 2713.5127212380726,
+     "target": 2742.9120132762396,
+     "outcome": "target",
+     "net": 4106.666619862539,
+     "cost": 441.0363672914064
+    }
+   ],
+   "chance": 0.87855,
+   "verdict": "not enough trades to tell (6 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

@@ -16,6 +16,7 @@ import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { buildFootprints } from '../lib/tv/footprint.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { bucketStart } from '../lib/tv/futures-live.ts';
+import { NEW_YORK, deltaByKey, deltaWindow, isDeltaKey } from '../lib/tv/delta-market.ts';
 import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
@@ -90,9 +91,11 @@ export const isMcxKey = (key: string | undefined) => !!key && key.startsWith('MC
 /**
  * The trading session's open and close on `day`, unix seconds. NSE (default): 09:15 to 15:30 IST. MCX non-agri
  * futures (gold, silver, crude): 09:00 to 23:30 IST, to 23:55 while the US is on daylight saving (MCX follows it so
- * the session covers the COMEX close; assumed from the exchange's circulars, not read from a feed).
+ * the session covers the COMEX close; assumed from the exchange's circulars, not read from a feed). Delta (Bitcoin,
+ * Ether, gold): the US futures day, 18:00 the evening before to 17:00 New York.
  */
 export function sessionWindow(day: string, key?: string): { open: number; close: number } {
+  if (isDeltaKey(key)) return deltaWindow(day);
   if (isMcxKey(key)) {
     const open = Date.parse(`${day}T09:00:00+05:30`) / 1000;
     return { open, close: Date.parse(`${day}T${usDst(day) ? '23:55' : '23:30'}:00+05:30`) / 1000 };
@@ -230,18 +233,25 @@ export function prepareRun(
       stacksByRatio.set(ratio, covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio, minRows: 3 }), covered } : undefined);
     return stacksByRatio.get(ratio);
   };
-  const boxes = sessionBoxes(bars, NSE_TZ);
-  const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, NSE_TZ, 20)) : [];
+  // the clock the strategy's trade window, flat time and days are on
+  const delta = deltaByKey(data.contract.key);
+  const timeZone = delta ? NEW_YORK : NSE_TZ;
+  const boxes = sessionBoxes(bars, timeZone);
+  const avr = data.daily.length ? avrDays(bars, boxes, dailyAtrByDay(data.daily, timeZone, 20)) : [];
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
   const nse = data.contract.currency == null || data.contract.currency === '₹';
-  const costCfg = { instrument: nse ? (isMcxKey(data.contract.key) ? 'MCXFUT' : 'NSEFUT') : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
-  /** `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`). */
+  const costCfg = { instrument: delta ? delta.costs : nse ? (isMcxKey(data.contract.key) ? 'MCXFUT' : 'NSEFUT') : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
+  /**
+   * `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`).
+   * `decisionsOnly`: the same trades without the per-candle checklists (`runArStrategy`).
+   */
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
-  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps']) => runArStrategy(bars, {
+  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => runArStrategy(bars, {
+    decisionsOnly,
     costPoints: priceCost,
     minutes: closedMinutes,
-    timeZone: NSE_TZ,
+    timeZone,
     displayTimeZone: NSE_TZ,
     chartSecs: CANDLE_SECS,
     avr,
@@ -249,8 +259,8 @@ export function prepareRun(
     stacks: stacksFor(cfg.stackRatio ?? stackRatio),
     stacksFor,
     footprints: covered.some(Boolean) ? footprints : undefined,
-    // the NSE front-month rule (last Tuesday of the month) is not MCX's expiry cycle
-    volumeSince: isMcxKey(data.contract.key) ? undefined : (nseFrontMonthSince(data.contract.expiry) ?? undefined),
+    // the NSE front-month rule (last Tuesday of the month) is not MCX's expiry cycle, and Delta's contracts never expire
+    volumeSince: delta || isMcxKey(data.contract.key) ? undefined : (nseFrontMonthSince(data.contract.expiry) ?? undefined),
     gamma: data.gamma?.length ? data.gamma : undefined,
     tape: series?.steps,
     priorTape: cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined,

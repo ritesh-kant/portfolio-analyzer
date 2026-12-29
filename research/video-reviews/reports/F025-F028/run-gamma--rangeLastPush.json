@@ -1,0 +1,85 @@
+{
+ "at": "2026-12-24T09:15:35.904Z",
+ "change": {
+  "rangeLastPush": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "gamma",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:08.818Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset gamma (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 6,
+    "winners": 6,
+    "net": 13981.35498727967,
+    "median": 2006.4643513650203,
+    "netWithoutBest": 9874.688367417131
+   },
+   "on": {
+    "trades": 7,
+    "winners": 7,
+    "net": 18010.976327135442,
+    "median": 2471.5793055999998,
+    "netWithoutBest": 13904.309707272903
+   },
+   "added": [
+    {
+     "day": "2026-12-15",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797316200,
+     "source": "gamma",
+     "location": "gamma level C1 1664.30 (call wall, also Ab1·COI·AbOI·D+·PV)",
+     "entry": 1667.6,
+     "exit": 1674.5707824741453,
+     "stop": 1664.431462511752,
+     "target": 1674.5707824741453,
+     "outcome": "target",
+     "net": 4029.6213398557693,
+     "cost": 849.9263920459972
+    }
+   ],
+   "removed": [],
+   "chance": 1,
+   "verdict": "not enough trades to tell (1 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

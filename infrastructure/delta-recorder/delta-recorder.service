@@ -1,0 +1,24 @@
+[Unit]
+Description=Records Delta Exchange trades and the real US stocks
+Wants=network-online.target
+After=network-online.target time-sync.target
+# never give up
+StartLimitIntervalSec=0
+
+[Service]
+User=ticks
+ExecStart=/opt/delta-recorder/venv/bin/python /opt/delta-recorder/capture_delta_ticks.py --out /var/lib/delta-ticks
+KillSignal=SIGINT
+Restart=always
+RestartSec=2
+# recording comes before saving
+CPUWeight=1000
+OOMScoreAdjust=-800
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/delta-ticks
+
+[Install]
+WantedBy=multi-user.target

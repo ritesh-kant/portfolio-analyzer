@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 3.4 s, 764 taken from the cache
+
+base preset gamma (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    6 trades    6 won  net +₹13,981  median +₹2,006  without best +₹9,875
+  on     7 trades    7 won  net +₹18,011  median +₹2,472  without best +₹13,904
+  added 1, removed 0 → not enough trades to tell (1 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-gamma--rangeLastPush.json

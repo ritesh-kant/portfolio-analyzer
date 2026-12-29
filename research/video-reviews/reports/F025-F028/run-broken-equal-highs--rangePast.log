@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 3.7 s, 764 taken from the cache
+
+base preset broken-equal-highs (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    3 trades    3 won  net +₹7,434  median +₹3,013  without best +₹3,721
+  on     1 trades    1 won  net +₹3,713  median +₹3,713  without best +₹0
+  added 0, removed 2 → not enough trades to tell (2 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-broken-equal-highs--rangePast.json

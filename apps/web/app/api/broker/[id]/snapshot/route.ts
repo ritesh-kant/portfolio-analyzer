@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { fail } from '../../../../../lib/broker/http';
 import { requireUser } from '../../../../../lib/broker/guards';
-import { brokerById } from '../../../../../lib/broker/registry';
-import { clearToken, getToken } from '../../../../../lib/broker/session-store';
+import { brokerById, sessionOf } from '../../../../../lib/broker/registry';
+import { clearToken } from '../../../../../lib/broker/session-store';
 import { BrokerError } from '../../../../../lib/broker/types';
 
 export const dynamic = 'force-dynamic';
@@ -15,19 +15,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   try {
     await requireUser();
     const broker = brokerById((await params).id);
-    const token = getToken(broker.id);
+    const token = sessionOf(broker);
     if (!token) throw new BrokerError('Not connected', 401);
     const api = broker.connect(token);
     try {
       // Load the instrument master now, so the first order does not wait for it.
       void broker.warm?.().catch(() => undefined);
       const cached = users.get(token);
-      const [user, orders, positions] = await Promise.all([
+      const [user, orders, positions, balance] = await Promise.all([
         cached ?? api.profile().then((p) => (users.set(token, p.user), p.user)),
         api.orders(),
         api.positions(),
+        api.balance?.(),
       ]);
-      return NextResponse.json({ user, orders, positions });
+      return NextResponse.json({ user, orders, positions, balance });
     } catch (e) {
       if (e instanceof BrokerError && e.status === 401) clearToken(broker.id);
       throw e;

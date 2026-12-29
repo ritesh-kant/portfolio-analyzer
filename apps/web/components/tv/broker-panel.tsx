@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { DELTA_INR, deltaBySymbol } from '../../lib/tv/delta-market';
 import type { BrokerOrder, BrokerPosition, OrderKind, Product, Side } from '../../lib/broker/types';
 
 const GREEN = '#089981';
@@ -17,6 +18,10 @@ interface BrokerInfo {
   name: string;
   configured: boolean;
   connected: boolean;
+  /** Leveraged futures (Delta): contracts, and a stop loss with every order. */
+  futures?: boolean;
+  /** A practice account: its orders are not real, so they do not need the live switch. */
+  demo?: boolean;
 }
 interface Overview {
   live: boolean;
@@ -28,12 +33,22 @@ interface Snapshot {
   user: string;
   orders: BrokerOrder[];
   positions: BrokerPosition[];
+  /** Rupees in the account, where the broker reports it. */
+  balance?: number;
 }
 
 const money = (n: number | null | undefined) =>
   Number.isFinite(n) ? (n as number).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
 const tone = (n: number | null | undefined) => ((n ?? 0) > 0 ? GREEN : (n ?? 0) < 0 ? RED : '#b2b5be');
 const clientId = () => `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** One box of the ticket with its name above it: a filled box must still say whether it is the price or the stop. */
+const Field = ({ name, children }: { name: string; children: ReactNode }) => (
+  <label className="block">
+    <span className="mb-0.5 block text-[11px] text-[#787b86]">{name}</span>
+    {children}
+  </label>
+);
 
 /**
  * Real-money ticket for the broker you pick. Unlike the paper panel it keeps no account of its own: orders and
@@ -61,6 +76,7 @@ export function BrokerPanel({
   const [product, setProduct] = useState<Product>('intraday');
   const [qty, setQty] = useState('1');
   const [price, setPrice] = useState('');
+  const [stopLoss, setStopLoss] = useState('');
   const [busy, setBusy] = useState(false);
   const [feed, setFeed] = useState<'live' | 'down' | null>(null);
   const [editing, setEditing] = useState<{ id: string; kind: OrderKind; qty: string; price: string } | null>(null);
@@ -68,9 +84,14 @@ export function BrokerPanel({
   /** A refresh asked for while one is in flight runs right after it, instead of being dropped until the next poll. */
   const again = useRef(false);
 
-  const nse = symbol.endsWith('.NS');
-  const ticker = symbol.replace(/\.NS$/, '');
   const broker = overview?.brokers.find((b) => b.id === brokerId);
+  const futures = broker?.futures ?? false;
+  const contract = futures ? deltaBySymbol(symbol) : undefined;
+  /** This broker trades the symbol on the chart. */
+  const tradable = futures ? contract != null : symbol.endsWith('.NS');
+  const ticker = contract?.symbol ?? symbol.replace(/\.NS$/, '');
+  /** Rupees one unit is worth per unit of price: a share 1, a contract its size at Delta's fixed rate. */
+  const inrPerPoint = contract ? contract.contractSize * DELTA_INR : 1;
 
   useEffect(() => {
     let alive = true;
@@ -165,16 +186,24 @@ export function BrokerPanel({
     }
   };
 
+  useEffect(() => {
+    // Delta's ticket has no stop entry; its stop is the loss limit below
+    if (futures) setKind((k) => (k === 'stop' ? 'limit' : k));
+  }, [futures]);
+
   const needsPrice = kind === 'limit' || kind === 'stop';
   const n = Number(qty);
   const p = Number(price);
   const ref = needsPrice ? p : (lastPrice ?? 0);
-  const valid = nse && Number.isInteger(n) && n > 0 && (!needsPrice || p > 0) && ref > 0;
+  const sl = Number(stopLoss);
+  const stopOk = !futures || (sl > 0 && ref > 0 && (side === 'buy' ? sl < ref : sl > ref));
+  const valid = tradable && Number.isInteger(n) && n > 0 && (!needsPrice || p > 0) && ref > 0 && stopOk;
+  const real = broker?.demo ? 'DEMO ORDER (no real money)' : 'LIVE ORDER with real money';
 
   const place = async () => {
     if (!valid || !broker) return;
-    const what = `${side.toUpperCase()} ${n} ${ticker} ${kind}${needsPrice ? ` @ ${p}` : ''} (${product}) on ${broker.name}`;
-    if (!window.confirm(`LIVE ORDER with real money:\n\n${what}\n\nSend it?`)) return;
+    const what = `${side.toUpperCase()} ${n} ${ticker} ${kind}${needsPrice ? ` @ ${p}` : ''} (${futures ? `stop loss ${sl}, worth ₹${money(ref * n * inrPerPoint)}` : product}) on ${broker.name}`;
+    if (!window.confirm(`${real}:\n\n${what}\n\nSend it?`)) return;
     setBusy(true);
     setNotice(null);
     const t0 = performance.now();
@@ -191,6 +220,7 @@ export function BrokerPanel({
           product,
           ...(kind === 'limit' ? { price: p } : {}),
           ...(kind === 'stop' ? { trigger: p } : {}),
+          ...(futures ? { stopLoss: sl } : {}),
           ...(lastPrice != null ? { refPrice: lastPrice } : {}),
         }),
       });
@@ -200,6 +230,29 @@ export function BrokerPanel({
       settle();
     } catch (e) {
       setNotice(`Refused: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Sell a long or buy back a short, whole, at the price on offer. The broker can only shrink the position with it. */
+  const closePosition = async (x: BrokerPosition) => {
+    if (!broker) return;
+    const n = Math.abs(x.qty);
+    if (!window.confirm(`${real}:\n\nClose ${x.symbol}: ${x.qty > 0 ? 'SELL' : 'BUY'} ${n} contracts at the market price on ${broker.name}\n\nSend it?`)) return;
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/broker/${brokerId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: clientId(), symbol: x.symbol, side: x.qty > 0 ? 'sell' : 'buy', kind: 'market', qty: n, product: x.product, closeOnly: true }),
+      });
+      const body = (await r.json()) as { orderId?: string; error?: string };
+      if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+      setNotice(`Closing order ${body.orderId} accepted`);
+      settle();
+    } catch (e) {
+      setNotice(`Close failed: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -227,7 +280,7 @@ export function BrokerPanel({
     const q = Number(editing.qty);
     const px = Number(editing.price);
     const what = `${editing.id}: ${q} ${editing.kind}${editing.kind === 'market' ? '' : ` @ ${px}`} on ${broker.name}`;
-    if (!window.confirm(`MODIFY LIVE ORDER\n\n${what}\n\nSend it?`)) return;
+    if (!window.confirm(`${broker.demo ? 'MODIFY DEMO ORDER' : 'MODIFY LIVE ORDER'}\n\n${what}\n\nSend it?`)) return;
     setBusy(true);
     const t0 = performance.now();
     try {
@@ -254,7 +307,8 @@ export function BrokerPanel({
     }
   };
 
-  const live = overview?.live ?? false;
+  const demo = broker?.demo ?? false;
+  const live = (overview?.live ?? false) || demo;
 
   return (
     <div className="relative flex w-[340px] shrink-0 flex-col tv-scroll overflow-y-auto border-l border-[#2a2e39] bg-[#131722] text-[12px] text-[#b2b5be]">
@@ -262,10 +316,10 @@ export function BrokerPanel({
         <span className="text-[14px] font-medium text-white">Broker</span>
         <span
           className="rounded px-1.5 py-0.5 text-[11px] font-semibold"
-          style={{ background: live ? RED_BG : '#2a2e39', color: live ? RED : '#787b86' }}
-          title={live ? 'Orders sent from this panel are real' : 'Server has live orders switched off'}
+          style={{ background: live && !demo ? RED_BG : '#2a2e39', color: live && !demo ? RED : '#787b86' }}
+          title={demo ? 'A practice account: no real money' : live ? 'Orders sent from this panel are real' : 'Server has live orders switched off'}
         >
-          {live ? 'LIVE' : 'READ-ONLY'}
+          {demo ? 'DEMO' : live ? 'LIVE' : 'READ-ONLY'}
         </span>
         <button type="button" onClick={onClose} className="text-[#787b86] hover:text-white" aria-label="Close broker panel">
           ✕
@@ -299,7 +353,7 @@ export function BrokerPanel({
         ) : null}
         {broker?.connected && snap ? (
           <div className="flex justify-between">
-            <span>Connected as {snap.user}</span>
+            <span>{snap.balance != null ? `${snap.user} · ₹${money(snap.balance)}` : `Connected as ${snap.user}`}</span>
             <span
               style={{ color: feed === 'live' ? GREEN : '#787b86' }}
               title={feed === 'live' ? 'The broker pushes order changes; the book refreshes the moment one arrives' : `Push feed unavailable: polling every ${POLL_MS / 1000} s`}
@@ -314,7 +368,7 @@ export function BrokerPanel({
         {!live ? (
           <div className="text-[#ffb74d]">
             Orders are off. Set BROKER_LIVE_ORDERS=true on the server and restart to send real orders. Caps:{' '}
-            {overview ? `${overview.maxQty} shares, ₹${money(overview.maxNotional)} per order` : ''}.
+            {overview ? `${overview.maxQty} ${futures ? 'contracts' : 'shares'}, ₹${money(overview.maxNotional)} per order` : ''}.
           </div>
         ) : null}
         {error ? <div style={{ color: RED }}>{error}</div> : null}
@@ -324,10 +378,14 @@ export function BrokerPanel({
         <>
           <div className="space-y-2 border-b border-[#2a2e39] px-3 py-2.5">
             <div className="flex items-center justify-between text-[#d1d4dc]">
-              <span className="font-medium">{nse ? ticker : symbol}</span>
+              <span className="font-medium">{tradable ? ticker : symbol}</span>
               <span>{lastPrice != null ? money(lastPrice) : '—'}</span>
             </div>
-            {!nse ? <div className="text-[#ffb74d]">These brokers trade NSE symbols only (…NS).</div> : null}
+            {!tradable ? (
+              <div className="text-[#ffb74d]">
+                {futures ? 'Delta trades Bitcoin, Ether and gold here: search for BTCUSD, ETHUSD or XAUTUSD.' : 'This broker trades NSE symbols only (…NS).'}
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 overflow-hidden rounded-md border border-[#2a2e39]">
               {(['buy', 'sell'] as const).map((s) => (
                 <button
@@ -342,26 +400,49 @@ export function BrokerPanel({
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <select className={input} value={kind} onChange={(e) => setKind(e.target.value as OrderKind)} aria-label="Order type">
-                <option value="limit">Limit</option>
-                <option value="market">Market</option>
-                <option value="stop">Stop (SL-M)</option>
-              </select>
-              <select className={input} value={product} onChange={(e) => setProduct(e.target.value as Product)} aria-label="Product">
-                <option value="intraday">Intraday</option>
-                <option value="delivery">Delivery</option>
-              </select>
-              <input className={input} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} aria-label="Quantity" placeholder="Qty" />
-              <input
-                className={input}
-                inputMode="decimal"
-                value={price}
-                disabled={!needsPrice}
-                onChange={(e) => setPrice(e.target.value)}
-                aria-label={kind === 'stop' ? 'Trigger price' : 'Limit price'}
-                placeholder={kind === 'stop' ? 'Trigger' : kind === 'limit' ? 'Price' : 'Market'}
-              />
+              <Field name="Type">
+                <select className={input} value={kind} onChange={(e) => setKind(e.target.value as OrderKind)} aria-label="Order type">
+                  <option value="limit">Limit</option>
+                  <option value="market">Market</option>
+                  {futures ? null : <option value="stop">Stop (SL-M)</option>}
+                </select>
+              </Field>
+              {futures ? (
+                <Field name="Stop loss">
+                  <input className={input} inputMode="decimal" value={stopLoss} onChange={(e) => setStopLoss(e.target.value)} aria-label="Stop loss" placeholder="Required" />
+                </Field>
+              ) : (
+                <Field name="Product">
+                  <select className={input} value={product} onChange={(e) => setProduct(e.target.value as Product)} aria-label="Product">
+                    <option value="intraday">Intraday</option>
+                    <option value="delivery">Delivery</option>
+                  </select>
+                </Field>
+              )}
+              <Field name={futures ? 'Contracts' : 'Quantity'}>
+                <input className={input} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} aria-label={futures ? 'Contracts' : 'Quantity'} />
+              </Field>
+              <Field name={kind === 'stop' ? 'Trigger price' : 'Price'}>
+                <input
+                  className={input}
+                  inputMode="decimal"
+                  value={needsPrice ? price : ''}
+                  disabled={!needsPrice}
+                  onChange={(e) => setPrice(e.target.value)}
+                  aria-label={kind === 'stop' ? 'Trigger price' : 'Limit price'}
+                  placeholder={needsPrice ? 'Required' : 'Market'}
+                />
+              </Field>
             </div>
+            {contract ? (
+              <div className="text-[#787b86]">
+                1 contract = {contract.contractSize} {contract.name === 'Gold' ? 'oz of gold' : contract.name}
+                {lastPrice != null ? `, about ₹${money(lastPrice * inrPerPoint)}` : ''}. Delta holds the stop loss.
+              </div>
+            ) : null}
+            {futures && sl > 0 && ref > 0 && !stopOk ? (
+              <div className="text-[#ffb74d]">The stop loss goes {side === 'buy' ? 'below' : 'above'} the price.</div>
+            ) : null}
             <button
               type="button"
               disabled={!valid || !live || busy}
@@ -369,7 +450,7 @@ export function BrokerPanel({
               className="h-8 w-full rounded font-semibold text-white disabled:opacity-40"
               style={{ background: side === 'buy' ? GREEN : RED }}
             >
-              {valid ? `${side === 'buy' ? 'Buy' : 'Sell'} ${n} ${ticker}${ref ? ` · ≈ ₹${money(ref * n)}` : ''}` : 'Fill in the order'}
+              {valid ? `${side === 'buy' ? 'Buy' : 'Sell'} ${n} ${ticker}${ref ? ` · ≈ ₹${money(ref * n * inrPerPoint)}` : ''}` : 'Fill in the order'}
             </button>
             {notice ? <div className="text-[#d1d4dc]">{notice}</div> : null}
           </div>
@@ -378,12 +459,17 @@ export function BrokerPanel({
             <div className="mb-1 font-medium text-[#787b86]">Positions</div>
             {snap?.positions.length ? (
               snap.positions.map((x) => (
-                <div key={`${x.symbol}-${x.product}`} className="flex justify-between py-0.5">
+                <div key={`${x.symbol}-${x.product}`} className="flex justify-between gap-2 py-0.5">
                   <span className="text-[#d1d4dc]">
-                    {x.symbol} <span className="text-[#787b86]">{x.product === 'delivery' ? 'CNC' : 'MIS'}</span>
+                    {x.symbol} {futures ? null : <span className="text-[#787b86]">{x.product === 'delivery' ? 'CNC' : 'MIS'}</span>}
                   </span>
                   <span>
-                    {x.qty} @ {money(x.avg)} <span style={{ color: tone(x.pnl) }}>{money(x.pnl)}</span>
+                    {x.qty} @ {money(x.avg)} <span style={{ color: tone(x.pnl) }}>{futures ? '₹' : ''}{money(x.pnl)}</span>
+                    {futures ? (
+                      <button type="button" disabled={busy || !live} onClick={() => void closePosition(x)} className="ml-2 text-[#2962ff] hover:underline disabled:opacity-40">
+                        Close
+                      </button>
+                    ) : null}
                   </span>
                 </div>
               ))
@@ -424,6 +510,7 @@ export function BrokerPanel({
                       <select
                         className={input}
                         value={editing.kind}
+                        disabled={futures}
                         onChange={(e) => setEditing({ ...editing, kind: e.target.value as OrderKind })}
                         aria-label="New order type"
                       >

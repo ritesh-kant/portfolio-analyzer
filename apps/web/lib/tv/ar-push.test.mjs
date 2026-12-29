@@ -4,7 +4,7 @@ import { createECDH, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import webpush from 'web-push';
 import { deliver, parsePrefs, parseSubscription, pushNotifier } from '../../ar-trader/push.ts';
-import { DEFAULT_PREFS, dayAlert, startedAlert, tradeAlert } from '../../ar-trader/push-text.ts';
+import { DEFAULT_PREFS, dayAlert, startedAlert, testTradeAlert, tradeAlert } from '../../ar-trader/push-text.ts';
 
 // Alerts on the phone app (apps/web/ar-trader/push.ts). Here and not in lib/phone: the trader image runs these too.
 
@@ -45,6 +45,16 @@ test('texts: opened and breakeven share a switch; orders, cancels and trailing m
   assert.equal(tradeAlert(trade(), ev('stop', { price: 3000, text: 'stop → 3000.00 (breakeven)' })).kind, 'opened');
   assert.equal(tradeAlert(trade(), ev('stop', { price: 3005, text: 'stop → 3005.00 (trail)' })), null);
   for (const k of ['order', 'cancel', 'revised', 'vanished']) assert.equal(tradeAlert(trade(), ev(k)), null, k);
+});
+
+test('a crypto test trade: its text, its own switch, and phones that saved their switches before it existed', async () => {
+  const a = testTradeAlert('Bitcoin', { entry: AT / 1000, exit: AT / 1000 + 3600, side: 'short', outcome: 'target', net: 595 });
+  assert.deepEqual([a.kind, a.title, a.body, a.open], ['crypto', 'Bitcoin short won +₹595', 'Target hit, 10:30 to 11:30. Test trade, after charges.', 'crypto']);
+  const { crypto: _, ...before } = DEFAULT_PREFS;
+  assert.deepEqual(parsePrefs(before), DEFAULT_PREFS);
+  const old = { ...phone('old'), prefs: before }, sent = [];
+  await pushNotifier(backend([old, phone('off', { crypto: false }), phone('on')]), () => {}, async (d, p) => void sent.push([d._id, JSON.parse(p).open])).send(a);
+  assert.deepEqual(sent.sort(), [['old', 'crypto'], ['on', 'crypto']]);
 });
 
 test('texts: start and day result', () => {

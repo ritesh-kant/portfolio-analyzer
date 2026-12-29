@@ -435,7 +435,7 @@ export function ArPanel({
                         }${read.gamma.scope === 'nearest' ? ' · nearest expiry' : ''} · snapshot ${mmdd(wallClock(read.gamma.asOf, displayTz))}`
                       : state.gamma.snapshots
                         ? 'Gamma: no snapshot covers this candle (recording started later, or it is over 4 days old)'
-                        : 'Gamma: no snapshots recorded for this symbol (pnpm bt:gex)'}
+                        : 'Gamma: no snapshots recorded for this symbol (pnpm bt:gex; Bitcoin, Ether and gold: pnpm gex:delta)'}
                   </span>
                 </div>
               ) : null}

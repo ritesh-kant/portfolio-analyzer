@@ -10,6 +10,8 @@
  *   - NSE (NIFTY1!.NFO, BANKNIFTY1!.NFO, ^NSEI, …): the index's chain from Upstox, live (apps/web/lib/tv/gex-nse.ts).
  *     Needs UPSTOX_ANALYTICS_TOKEN (read from the environment, else apps/web/.env.local, else the repo .env).
  *
+ * Bitcoin, Ether and gold are not recorded here: AWS does that, and `pnpm gex:delta` rebuilds what it missed.
+ *
  *   pnpm bt:gex                          NQ=F, every expiry within 45 days (the indicator's default)
  *   pnpm bt:gex:nifty                    NIFTY futures (same as --symbol 'NIFTY1!.NFO'; quote the ! in zsh)
  *   pnpm bt:gex --symbol NQ=F --symbol 'NIFTY1!.NFO'

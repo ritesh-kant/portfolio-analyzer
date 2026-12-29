@@ -3,6 +3,7 @@
  * means. Shared by the record route and the chip (no Node imports here).
  */
 
+import { isDeltaSymbol } from './delta-market.ts';
 import { hhmmOf, MCX_OPEN_MIN, mcxCloseMinute } from './mcx-hours.ts';
 
 /** Chart symbols whose live Upstox feed can be recorded: NSE futures (NIFTY1!.NFO, NIFTY26NOVFUT.NFO), NSE
@@ -16,8 +17,8 @@ export const isTickRecordable = (symbol: string) =>
  */
 export const YAHOO_TICK_ROOTS: Record<string, string> = { 'NQ=F': 'NQ' };
 
-/** Chart symbols that can have recorded ticks on disk: the Upstox ones, and the Yahoo-recorded CME futures. */
-export const hasTickFiles = (symbol: string) => isTickRecordable(symbol) || symbol.toUpperCase() in YAHOO_TICK_ROOTS;
+/** Chart symbols that can have recorded ticks on disk: the Upstox ones, the Yahoo-recorded CME futures and Delta's. */
+export const hasTickFiles = (symbol: string) => isTickRecordable(symbol) || isDeltaSymbol(symbol) || symbol.toUpperCase() in YAHOO_TICK_ROOTS;
 
 /** The shared recorder's list of instrument keys, in each day's folder (capture_ticks.py --watch). */
 export const RECORDER_LIST = 'recorder.json';

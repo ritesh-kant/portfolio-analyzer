@@ -2371,3 +2371,24 @@ on one NIFTY trade (+₹3,239) at a level he does not trade. The numbers are far
 trader's preset was chosen on these same days. But he shows no entry here either, so there is no case for switching it on.
 What he does show, tightening the stop as an open trade nears the composite VAH, is an exit rule and is **not built**.
 The settings card was type-checked, not looked at in the browser.
+
+## Four confirmation switches, F-025 to F-028 (built 2026-12-24, kept off by default 2026-12-29)
+
+`rangeLeaves`, `rangeEffort`, `rangeWick` and `rangeLastPush` change only `flowRule: 'range'`. The definitions and what in them is ours
+are in `research/video-reviews/reports/F025-F028/plan.md`, every run and the independent check in `results.md` beside it.
+
+191 recorded sessions (30 Nov–23 Dec), eight saved presets added up (trades shared between presets count more than once), net of charges:
+
+| Switch | Trades | Winners | Net ₹ |
+|---|---|---|---|
+| All off | 25 | 22 | +55,365 |
+| `rangeLeaves` (F-025) | 14 | 13 | +41,248 |
+| `rangePast` (F-025, existing check) | 9 | 8 | +29,101 |
+| `rangeEffort` (F-026) | 5 | 5 | +16,748 |
+| `rangeWick` (F-027) | 32 | 22 | +39,236 |
+| `rangeLastPush` (F-028) | 30 | 24 | +37,916 |
+| The four new ones together | 7 | 6 | +12,203 |
+
+**Not adopted, and no verdict:** no run changed the 30 trades one needs, and the presets were tuned on these same days, so a stricter rule
+must look worse here. Two limits: `rangeWick` leaves out his first step (does volume cluster in the wick?), and a setup a stricter rule
+refuses keeps its place for up to `confirmWithin` candles and can hide the next one. Fix the second before testing stricter rules again.

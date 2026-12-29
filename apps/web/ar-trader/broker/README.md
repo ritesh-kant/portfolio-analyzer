@@ -4,7 +4,7 @@ The paper trader decides; this folder carries its trades out at a broker and kee
 you turn it on, and it needs four separate things before one real order can leave:
 
 1. `AR_LIVE_ORDERS=true` on the trading machine (without it everything here is a **shadow**: same code, simulated fills)
-2. today's Zerodha login (`pnpm ar:live login`)
+2. today's Zerodha login (the phone app's Zerodha screen, or `pnpm ar:live login`)
 3. mode `live` and at least one future on the live list
 4. `pnpm ar:live arm`, valid for **one day** and for the settings running at that moment
 
@@ -62,7 +62,11 @@ Do not trade the same futures by hand (MIS) in this account while it is armed: i
    orders.** Run the same image on a small EC2 instance with an Elastic IP (ap-south-1), and stop the Fargate schedule so
    two traders do not run. Register the address under Profile → IP Whitelist on developers.kite.trade.
 2. **Kite Connect app.** On the trading machine set `KITE_API_KEY`, `KITE_API_SECRET` and `AR_BROKER_KEY` (any long random
-   string; it encrypts the daily login in Mongo).
+   string; it encrypts the daily login in Mongo). For the login from the phone, set the same three on the website (Vercel,
+   then redeploy) and make the Kite app's redirect address `https://www.raptguru.in/api/phone/zerodha/callback`. A Kite app
+   has one redirect address: with that one, log in on the phone, not with `pnpm ar:live login` (the website takes the
+   code out of the address you would paste). The free Personal plan has orders and margins; market data comes from Upstox.
+   Not yet checked: that this plan also serves the list of futures the executor compares contracts with.
 3. **Shadow first.** With `AR_LIVE_ORDERS` unset: `pnpm ar:live mode shadow`, `limits`, `arm` each morning. Compare the
    shadow result with paper on `/ar-auto`.
 4. **First real day**: one future, one lot, at the screen, Kite app open. Watch one full trade: entry, stop visible in
@@ -71,9 +75,8 @@ Do not trade the same futures by hand (MIS) in this account while it is armed: i
 
 ## Each trading morning
 
-```bash
-pnpm ar:live login
-```
+Log in to Zerodha in the phone app (Trades, at the bottom: Zerodha), then:
+
 ```bash
 pnpm ar:live check
 ```

@@ -86,6 +86,8 @@ export const inRange = (t: TimedTrade, r: { from: number; to: number }) => {
 /** What a preset's trades add up to in the shown period. */
 export interface PresetTotals {
   open: number;
+  /** What the open trades would make if closed now, after costs; null while the price of one of them is not known. */
+  unrealized: number | null;
   /** Closed trades. */
   trades: number;
   wins: number;
@@ -94,14 +96,22 @@ export interface PresetTotals {
   last: number;
 }
 
-export const NO_TOTALS: PresetTotals = { open: 0, trades: 0, wins: 0, net: 0, last: 0 };
+export const NO_TOTALS: PresetTotals = { open: 0, unrealized: 0, trades: 0, wins: 0, net: 0, last: 0 };
 
-/** Totals per preset id. `net` is null for a trade with no result yet; a win is a trade that made money after costs. */
-export function totalsByPreset(trades: { id: string; at: number; open: boolean; net: number | null }[]): Map<string, PresetTotals> {
+const plus = (a: number | null, b: number | null) => (a == null || b == null ? null : a + b);
+
+/**
+ * Totals per preset id. `net` is null for a trade with no result yet; a win is a trade that made money after costs.
+ * `unrealized` is an open trade's result at the last price: it never counts into net, trades or wins.
+ */
+export function totalsByPreset(trades: { id: string; at: number; open: boolean; net: number | null; unrealized?: number | null }[]): Map<string, PresetTotals> {
   const out = new Map<string, PresetTotals>();
   for (const t of trades) {
     const s = out.get(t.id) ?? { ...NO_TOTALS };
-    if (t.open) s.open++;
+    if (t.open) {
+      s.open++;
+      s.unrealized = plus(s.unrealized, t.unrealized ?? null);
+    }
     if (t.net != null) {
       s.trades++;
       s.net += t.net;
@@ -117,6 +127,7 @@ export function sumTotals(list: Iterable<PresetTotals>): PresetTotals {
   const s = { ...NO_TOTALS };
   for (const t of list) {
     s.open += t.open;
+    s.unrealized = plus(s.unrealized, t.unrealized);
     s.trades += t.trades;
     s.wins += t.wins;
     s.net += t.net;

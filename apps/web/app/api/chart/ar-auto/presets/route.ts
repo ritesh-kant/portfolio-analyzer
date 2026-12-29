@@ -10,7 +10,7 @@ import { ArStore } from '../../../../../ar-trader/store';
  *   GET                                          → { presets: [{ name, market, settings, updatedAt }] }, oldest first
  *   POST { name, market?, settings, rename? }    → save (or overwrite) one; `rename` = the name it had, when renaming
  *   DELETE ?name=&market=                        → remove one
- * `market` is 'futures' (the default) or 'stocks'; a name can be used once in each.
+ * `market` is 'futures' (the default), 'stocks' or 'crypto'; a name can be used once in each.
  */
 export const dynamic = 'force-dynamic';
 

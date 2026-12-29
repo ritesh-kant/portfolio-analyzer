@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sumMoney, tradeMoney } from './ar-money.ts';
+import { openMoney, sumMoney, tradeMoney } from './ar-money.ts';
 
 const base = { dir: 'long', qty: 65, entry: 25000, exit: 25040, pnl: 2600, status: 'closed' };
 
@@ -28,6 +28,14 @@ test('cancelled / open trades have no money; sums skip them', () => {
   const s = sumMoney([tradeMoney(base), null, tradeMoney(base)]);
   assert.equal(s.trades, 2);
   assert.equal(s.gross, 5200);
+});
+
+test('openMoney: an open trade at a price is worth what closing it there would book', () => {
+  const open = { ...base, status: 'open', exit: null, pnl: null };
+  assert.deepEqual(openMoney(open, 25040), tradeMoney(base));
+  assert.equal(openMoney({ ...open, dir: 'short' }, 25040).gross, -2600);
+  assert.equal(openMoney({ ...open, qty: 1, pointValue: 20, currency: '$' }, 25010).gross, 200);
+  assert.equal(openMoney(base, 25040), null);
 });
 
 test('NQ account uses its dollar commission', () => {

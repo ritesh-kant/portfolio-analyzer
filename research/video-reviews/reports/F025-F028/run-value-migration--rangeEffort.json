@@ -1,0 +1,100 @@
+{
+ "at": "2026-12-24T09:12:45.893Z",
+ "change": {
+  "rangeEffort": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "value-migration",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:02.658Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset value-migration (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 2,
+    "winners": 2,
+    "net": 4157.081471570644,
+    "median": 2078.540735785322,
+    "netWithoutBest": 1462.1377917364853
+   },
+   "on": {
+    "trades": 0,
+    "winners": 0,
+    "net": 0,
+    "median": 0,
+    "netWithoutBest": 0
+   },
+   "added": [],
+   "removed": [
+    {
+     "day": "2026-12-03",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796287200,
+     "source": "value",
+     "location": "value migration pVAL 1351.15 (previous session)",
+     "entry": 1348.6,
+     "exit": 1344.618796675718,
+     "stop": 1350.4096378746735,
+     "target": 1344.618796675718,
+     "outcome": "target",
+     "net": 1462.1377917364853,
+     "cost": 528.4638704045036
+    },
+    {
+     "day": "2026-12-10",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796884500,
+     "source": "value",
+     "location": "value migration pVAL 1316.63 (previous session)",
+     "entry": 1315.6,
+     "exit": 1309.1719526448292,
+     "stop": 1318.5218397068957,
+     "target": 1309.1719526448292,
+     "outcome": "target",
+     "net": 2694.9436798341585,
+     "cost": 519.0799977512149
+    }
+   ],
+   "chance": 0.49905,
+   "verdict": "not enough trades to tell (2 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

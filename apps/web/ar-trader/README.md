@@ -130,7 +130,8 @@ The live account sends a Telegram message, on the bot and chat set in SSM (`TELE
 `TELEGRAM_CHAT_ID`, given to the task by the stack), for: a new order, a fill, a stop moved to breakeven, an exit (points,
 R, ₹ gross) and a cancelled order, plus one "started" line each morning. Trailing-stop moves and candle-close revisions
 are not sent. Other accounts (`replay`, `smoke`) stay quiet. Code: `telegram.ts`; a failed send is logged without the
-token and never stops the trader.
+token, tried again after 3, 10 and 30 s, and never stops the trader. Each address gets 5 s to connect (Node's 250 ms is
+too short for Telegram from India, and the task has no IPv6 to fall back on).
 
 ## Deploying
 
@@ -155,7 +156,10 @@ keeps its old image until it restarts. The stack itself (`infrastructure/ecs-ar-
 | Logs + ECR | < $0.2 |
 | **Total** | **≈ $3.5–4** |
 
-0.25 vCPU / 0.5 GB would halve the compute, but parsing Upstox's NSE instrument master at start takes the process to ~300 MB resident (~600 MB peak), so 512 MB risks an out-of-memory kill. Keep 1 GB.
+Keep 1 GB. Measured 2026-12-28 in the Linux image, twelve futures with a full recorded day loaded, at a real day's pace:
+~700 MB (~800 MB when run non-stop), and it runs out of memory with a 200 MB JavaScript heap. Nearly all of it is the
+strategy re-running over the day. Upstox's instrument list was only the start-up peak (~330 MB, now ~170 MB: it is read
+piece by piece).
 
 Steps, each one yours to approve:
 1. **Start Docker**, then build and push the image from the repo root:
@@ -253,3 +257,10 @@ What the data is (measured 2026-11-30):
 Limits: the `/ar-auto` review chart is built from a recorded session, which this runner does not save, so an NQ
 trade's chart there is empty (the NQ=F chart shows the same trades). No Telegram alerts (they would be 10 minutes
 late). A real-time NQ feed (IBKR) would remove the delay and add the bid/ask.
+
+## Crypto and gold alerts
+
+The phone hears about a closed crypto or gold test trade from this same image, with another command:
+`crypto-alerts-lambda.ts`, the Lambda `crypto-alerts-prod` ([template](../../../infrastructure/crypto-alerts.yml)), every
+ten minutes. It never trades. The deploy job gives it each new image and runs it once with `{"dry":true}`, which alerts
+nobody. To pause it, deploy its stack with `--parameter-overrides ScheduleState=DISABLED`.

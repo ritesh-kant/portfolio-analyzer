@@ -1,7 +1,8 @@
 import { type Contract, type SessionData, isMcxKey, prepareRun } from '../../ar-trader/core.ts';
 import type { ArStrategyCfg, LocationSource, RefusalKey } from './ar-strategy.ts';
+import { deltaByKey } from './delta-market.ts';
 import type { FunnelLocation, RecordedTrade, SourceFunnel } from './recorded-futures.ts';
-import { COST_DEFAULTS, type CostCfg, costPoints, tradeResults } from './strategy-tester.ts';
+import { COST_DEFAULTS, type CostCfg, contractSpec, costPoints, tradeResults } from './strategy-tester.ts';
 import type { TickSeries } from './tick-footprint.ts';
 
 /**
@@ -12,7 +13,13 @@ import type { TickSeries } from './tick-footprint.ts';
 const futureCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
 const mcxCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'MCXFUT' };
 const stockCosts: CostCfg = { ...COST_DEFAULTS, instrument: 'NSEEQ' };
-const costsOf = (key: string) => (key.startsWith('NSE_EQ|') ? stockCosts : isMcxKey(key) ? mcxCosts : futureCosts);
+const costsOf = (key: string): CostCfg => {
+  const delta = deltaByKey(key);
+  if (delta) return { ...COST_DEFAULTS, instrument: delta.costs };
+  return key.startsWith('NSE_EQ|') ? stockCosts : isMcxKey(key) ? mcxCosts : futureCosts;
+};
+/** A contract priced in dollars (`pointValue` = rupees per dollar) as one priced in rupees: every result here is in ₹. */
+const inRupees = (contract: Contract) => (contract.pointValue ? { ...contract, lotSize: contract.lotSize * contract.pointValue } : contract);
 
 export type Replayed = { trades: RecordedTrade[]; funnel: SourceFunnel; locations: FunnelLocation[] };
 export type Prepared = { skipped: string } | { contract: Contract; prepared: ReturnType<typeof prepareRun> };
@@ -31,7 +38,8 @@ export function replayRecorded(
   prior?: TickSeries['steps'],
 ): Replayed {
   const costs = costsOf(key);
-  const result = run(cfg, (price) => costPoints(costs, price, contract), prior);
+  const priced = inRupees(contract);
+  const result = run(cfg, (price) => costPoints(costs, price, priced), prior, true);
   const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
   // one location counts once however often price tested it that session: reached, and confirmed if any test was
   const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; valueBias?: 'with' | 'against'; mtfBias?: 'with' | 'against' | 'mixed'; trendUsed?: number; wrongVwap?: number; why?: RefusalKey; note?: string; whyAt: number }>();
@@ -44,7 +52,7 @@ export function replayRecorded(
     }
     return entry;
   };
-  const costed = tradeResults(inSession, costs, contract);
+  const costed = tradeResults(inSession, costs, priced);
   for (const { trade, net } of costed) {
     const entry = note(trade.source ?? 'fib', trade.dir, trade.location ?? '');
     entry.confirmed = entry.traded = true;
@@ -77,6 +85,7 @@ export function replayRecorded(
     if (confirmed) f.confirmed += 1;
     if (confirmed && !traded) f.refused![why ?? 'data'] = (f.refused![why ?? 'data'] ?? 0) + 1;
   }
+  const qty = contractSpec(costs, priced).pointValue * costs.contracts;
   const trades = costed.map(({ trade, net, cost }) => ({
     entry: bars[trade.entryIndex]!.time,
     exit: trade.exitAt ?? bars[trade.exitIndex!]!.time,
@@ -86,6 +95,8 @@ export function replayRecorded(
     cost,
     entryPrice: trade.entry,
     exitPrice: trade.exit ?? null,
+    qty,
+    ...(contract.pointValue ? { size: contract.lotSize } : {}),
     stop: trade.stop,
     target: trade.target ?? null,
     source: trade.source,

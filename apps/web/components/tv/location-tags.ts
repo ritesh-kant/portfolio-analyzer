@@ -12,4 +12,6 @@ export const LOCATION_TAGS: Record<LocationSource, { text: string; name: string;
   weekly: { text: 'Weekly VA', name: 'Weekly value-area level (wVAH / wPOC / wVAL)', color: '#e0e0e0' },
   eqh: { text: 'Equal highs', name: 'Broken equal highs, retested from above', color: '#ffd54f' },
   composite: { text: '30d composite', name: '30-day composite value-area level (cVAH / cVAL)', color: '#90a4ae' },
+  us: { text: 'US sessions', name: 'Asia, London, overnight or regular-session level', color: '#4dd0e1' },
+  old: { text: 'Older high/low', name: 'Older high or low (weekly, daily, 4-hour)', color: '#bcaaa4' },
 };

@@ -46,6 +46,13 @@ export function tradeMoney(t: MoneyTrade): TradeMoney | null {
   return { invested, margin: invested * MARGIN_RATE, gross: t.pnl, charges, net: t.pnl - charges.total, netPct: invested > 0 ? ((t.pnl - charges.total) / invested) * 100 : 0 };
 }
 
+/** What an open trade would make if it were closed at `price`, with the same charges as a closed one; null when it is not open. */
+export function openMoney(t: MoneyTrade, price: number): TradeMoney | null {
+  if (t.status !== 'open' || t.entry == null) return null;
+  const pnl = (price - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty * (t.pointValue ?? 1);
+  return tradeMoney({ ...t, status: 'closed', exit: price, pnl });
+}
+
 export interface MoneySum {
   trades: number;
   invested: number;

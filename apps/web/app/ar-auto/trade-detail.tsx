@@ -11,7 +11,7 @@ import { tradeLocation } from '../../lib/tv/ar-location';
 import { type TradeMoney, tradeMoney } from '../../lib/tv/ar-money';
 import { STEPS } from '../../lib/tv/ar-strategy';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
-import { cash, marketTypeOf, outcomeOf, presetName, whenOf } from './trade-text';
+import { type Running, cash, marketTypeOf, outcomeOf, presetName, priceTime, whenOf } from './trade-text';
 
 const px = (v: number | null | undefined) => (v == null ? '–' : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const hhmm = (t: number) => new Date((t + 19_800) * 1000).toISOString().slice(11, 16);
@@ -25,7 +25,7 @@ const STATE = {
 } as const;
 
 /** One booked trade: its recorded chart, its four prices, and the rest folded away. */
-export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onOpen: (focus: TradeFocus) => void }) {
+export function TradeDetail({ trade: listed, running, onOpen }: { trade: BookedTrade; /** Set while it is open and its price is known. */ running: Running | null; onOpen: (focus: TradeFocus) => void }) {
   const { key, account, updatedAt } = listed;
   const [chart, setChart] = useState<{ key: string; data?: ArTradeChartResponse; error?: string } | null>(null);
   // the list carries trades without their bulky detail; the chart response has the full trade
@@ -50,7 +50,7 @@ export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onO
   const at = tradeLocation(t);
   const facts: [string, string][] = [
     [t.entry == null ? 'Order price' : 'Entry', px(t.entry ?? t.limit)],
-    ['Exit', px(t.exit)],
+    running ? [running.price.live ? 'Price now' : `Price at ${priceTime(running.price)}`, px(running.price.price)] : ['Exit', px(t.exit)],
     ['Stop', px(t.stop)],
     ['Target', px(t.target)],
   ];
@@ -63,6 +63,11 @@ export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onO
           </h2>
           <p className="text-[12px] text-[#9598a1]">{whenOf(t)} · {presetName(t)}</p>
           {at && <p className="mt-0.5 text-[13px] text-[#d1d4dc]">{SOURCE_NAMES[at.source]}{at.where && <span className="text-[#9598a1]">: {at.where}</span>}</p>}
+          {running && (
+            <p className="mt-1 text-[13px] text-[#9598a1]">
+              Unrealized <span className={`font-semibold tabular-nums ${tone(running.money.net)}`}>{cash(running.money.net, t.currency)}</span> after costs, {cash(running.money.gross, t.currency)} before
+            </p>
+          )}
         </div>
         <button type="button" onClick={() => onOpen(focusOf(t))} className={`${button} shrink-0`}>Open on chart</button>
       </div>

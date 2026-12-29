@@ -5,6 +5,10 @@ export interface RecordedSession {
   day: string;
   key: string;
   market: string;
+  /** Not recorded by us, but imported from the exchange's own trade history (import_delta_history.py). */
+  downloaded?: true;
+  /** Bitcoin, Ether, gold, once the day is over: how many gamma snapshots it has. A day rebuilt later is another replay. */
+  gamma?: number;
 }
 
 export interface RecordedInventory {
@@ -28,6 +32,10 @@ export interface RecordedTrade {
   /** Prices, so the chart can draw the trade (absent in results from before they were sent). */
   entryPrice?: number;
   exitPrice?: number | null;
+  /** Units traded: one lot (absent in results from before it was sent). Rupees per point for a market priced in dollars. */
+  qty?: number;
+  /** Units traded where they are not `qty`: the coins or ounces of a Delta trade. */
+  size?: number;
   stop?: number;
   target?: number | null;
   /** Which location technique found the trade, and its words (absent in results from before they were sent). */
@@ -97,7 +105,7 @@ export interface FunnelRow {
  */
 export function recordedFunnel(items: { b: RecordedTrade[]; funnel?: { b: SourceFunnel } }[]): FunnelRow[] {
   if (!items.length || items.some((item) => !item.funnel)) return [];
-  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly', 'eqh', 'composite'] as const)
+  return (['fib', 'gamma', 'session', 'ib', 'value', 'stack', 'fvg', 'weekly', 'eqh', 'composite', 'us', 'old'] as const)
     .map((source) => {
       let reached = 0;
       let confirmed = 0;

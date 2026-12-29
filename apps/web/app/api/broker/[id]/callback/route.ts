@@ -13,9 +13,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     await requireUser();
     const broker = brokerById((await params).id);
     const url = new URL(req.url);
-    const cookie = req.headers
-      .get('cookie')
-      ?.split(/;\s*/)
+    const cookies = req.headers.get('cookie')?.split(/;\s*/) ?? [];
+    const cookie = cookies
       .find((c) => c.startsWith(`broker_state_${broker.id}=`))
       ?.split('=')[1];
     if (!cookie) throw new BrokerError('No login in progress (or it took over 10 minutes)', 400);
@@ -23,7 +22,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       throw new BrokerError('Login state mismatch', 400);
     }
     saveToken(broker.id, await broker.exchange(url.searchParams));
-    const res = NextResponse.redirect(new URL('/chart', req.url));
+    const res = NextResponse.redirect(new URL(cookies.includes('broker_from=ar') ? '/ar' : '/chart', req.url));
+    res.cookies.delete('broker_from');
     res.cookies.delete(`broker_state_${broker.id}`);
     return res;
   } catch (e) {

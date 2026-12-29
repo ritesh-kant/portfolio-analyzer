@@ -7,6 +7,8 @@ import { backfillOpeningVolume, dropSpikeWicks, intervalSecs } from '../../../..
 import { hasExtendedBars, sessionFor } from '../../../../lib/tv/sessions';
 import { sessionDay, wallClock } from '../../../../lib/tv/timeframes';
 import type { Bar, BarsResponse } from '../../../../lib/tv/types';
+import { type DeltaResolution, deltaCandles, deltaDailyCandles, deltaSessionCandles } from '../../../../lib/tv/delta-candles';
+import { NEW_YORK, type DeltaMarket, deltaBySymbol, deltaTradeSize } from '../../../../lib/tv/delta-market';
 import { futureBySymbol } from '../../../../lib/broker/upstox-instruments';
 import { mergeLiveMinutes, type LiveMinute } from '../../../../lib/tv/futures-live';
 
@@ -340,6 +342,32 @@ async function futuresBars(symbol: string, interval: string, range: string, wind
   return NextResponse.json({ interval, bars, meta } satisfies BarsResponse, { headers: { 'Cache-Control': 'no-store' } });
 }
 
+const DELTA_RESOLUTIONS: Record<string, DeltaResolution> = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '60m': '1h', '1h': '1h', '1d': '1d', '1wk': '1w' };
+
+/** Bitcoin, Ether and gold on Delta Exchange (`BTCUSD.DELTA`): the candles the AR Strategy page replays (delta-market.ts). */
+async function deltaBars(market: DeltaMarket, symbol: string, interval: string, range: string, window?: Window) {
+  const resolution = DELTA_RESOLUTIONS[interval];
+  if (!resolution) return NextResponse.json({ error: `interval ${interval} not available for Delta` }, { status: 400 });
+  const to = window?.to ?? Math.floor(Date.now() / 1000);
+  const from = window?.from ?? to - (RANGE_DAYS[range] ?? 7) * 86400;
+  const bars = resolution === '1w' ? await deltaCandles(market.symbol, resolution, from, to)
+    : await (resolution === '1d' ? deltaDailyCandles(market, from, to + 86400) : deltaSessionCandles(market, resolution, from, to));
+  const last = bars[bars.length - 1];
+  const meta: BarsResponse['meta'] = {
+    symbol,
+    name: `${market.name} perpetual future`,
+    currency: 'USD',
+    exchange: 'Delta Exchange',
+    timezone: NEW_YORK,
+    instrumentType: 'FUTURE',
+    prevClose: null,
+    price: last?.close ?? null,
+    lotSize: last ? deltaTradeSize(market, last.close) : undefined,
+    tickSize: market.tick,
+  };
+  return NextResponse.json({ interval, bars, meta } satisfies BarsResponse, { headers: { 'Cache-Control': 'no-store' } });
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const symbol = (searchParams.get('symbol') ?? '').trim();
@@ -364,6 +392,14 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'bad period' }, { status: 400 });
     }
     window = { from, to };
+  }
+  const delta = deltaBySymbol(symbol);
+  if (delta) {
+    try {
+      return await deltaBars(delta, symbol, interval, range, window);
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : 'fetch failed' }, { status: 502 });
+    }
   }
   if (/\.(NFO|MCX)$/i.test(symbol) || /1!$/.test(symbol)) {
     try {

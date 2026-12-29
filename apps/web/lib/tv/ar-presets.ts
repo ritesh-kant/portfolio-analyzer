@@ -1,14 +1,15 @@
 import type { ArStrategyCfg } from './ar-strategy.ts';
 
 /**
- * Saved AR Strategy presets and which of them are live. A preset belongs to one market (futures or cash stocks), any
+ * Saved AR Strategy presets and which of them are live. A preset belongs to one market (NSE futures, cash stocks, or
+ * Delta's Bitcoin, Ether and gold), any
  * number can be live at once, and each live preset paper trades in its own book. No Mongo here: the browser uses it too.
  */
-export type PresetMarket = 'futures' | 'stocks';
+export type PresetMarket = 'futures' | 'stocks' | 'crypto';
 
-export const PRESET_MARKETS: readonly PresetMarket[] = ['futures', 'stocks'];
+export const PRESET_MARKETS: readonly PresetMarket[] = ['futures', 'stocks', 'crypto'];
 
-export const isPresetMarket = (v: unknown): v is PresetMarket => v === 'futures' || v === 'stocks';
+export const isPresetMarket = (v: unknown): v is PresetMarket => (PRESET_MARKETS as readonly unknown[]).includes(v);
 
 /** A preset made live: a snapshot of its settings, so saving the preset again changes nothing live until it is updated. */
 export interface LiveSettings {
@@ -19,8 +20,8 @@ export interface LiveSettings {
   appliedAt: number;
 }
 
-/** The preset's id: its lower-cased name, with the market in front for stocks (futures presets keep their old ids). */
-export const presetId = (name: string, market: PresetMarket = 'futures') => (market === 'stocks' ? `stocks:${name.toLowerCase()}` : name.toLowerCase());
+/** The preset's id: its lower-cased name, with the market in front (futures presets keep their old ids). */
+export const presetId = (name: string, market: PresetMarket = 'futures') => (market === 'futures' ? name.toLowerCase() : `${market}:${name.toLowerCase()}`);
 
 export const liveId = (l: Pick<LiveSettings, 'name' | 'market'>) => presetId(l.name, l.market ?? 'futures');
 

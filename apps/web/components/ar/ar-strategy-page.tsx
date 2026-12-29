@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
-import { dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
-import { type ArStrategyCfg, arStrategyDefaults, migrateLocations } from '../../lib/tv/ar-strategy';
+import { arDefaults, arTimeZone, cfgFor, dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
+import { type ArStrategyCfg, migrateLocations } from '../../lib/tv/ar-strategy';
 import { makeIndicator } from '../../lib/tv/indicator-defs';
 import { openOnChart } from '../../lib/tv/open-chart';
 import { sumTallies } from '../../lib/tv/recorded-together';
@@ -13,6 +13,8 @@ import { load, save as store } from '../../lib/tv/storage';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { ArStrategyFields } from '../tv/indicator-dialog';
 import { changes } from '../tv/strategy-tester-panel';
+import { Brokers } from './brokers';
+import { DeltaRecorder } from './delta-recorder';
 import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { type LiveSide, Together } from './together';
@@ -23,15 +25,14 @@ import { useReturn } from './use-return';
 
 /**
  * The AR Strategy page: the presets of one market on the left, the open one replayed over the recorded sessions on the
- * right, compared with another. Futures and stocks each have their own presets; any number can paper trade live.
+ * right, compared with another. Futures, stocks, and crypto and gold (Delta Exchange) each have their own presets; any
+ * number of futures presets can paper trade live.
  */
 
 type Settings = Partial<ArStrategyCfg>;
 
-const TZ = 'Asia/Kolkata';
-const DEFAULTS = arStrategyDefaults(TZ);
-/** Every setting written out, as a replay (recorded ticks only) runs it. */
-const full = (cfg: Settings): Settings => ({ ...dropGamma({ ...DEFAULTS, ...migrateLocations(cfg) }), footprint: 'ticks' });
+/** Every setting written out, as a replay (recorded ticks only) of that market runs it. */
+const fullOf = (market: PresetMarket, cfg: Settings): Settings => ({ ...dropGamma({ ...arDefaults(market), ...migrateLocations(cfg) }), footprint: 'ticks' });
 
 /** What the page remembers in this browser. */
 interface View {
@@ -51,13 +52,31 @@ interface View {
 const VIEW = 'ar:view';
 const NEW_VIEW: View = { market: 'futures', open: {}, compare: {}, range: DEFAULT_RANGE, settings: false, explain: false, drafts: {} };
 
-const MARKETS: { id: PresetMarket; label: string; one: string }[] = [
-  { id: 'futures', label: 'Futures', one: 'future' },
-  { id: 'stocks', label: 'Stocks', one: 'stock' },
+/** `one` counts them ("7 futures"), `presets` names their presets, `copy` a preset taken there. */
+const MARKETS: { id: PresetMarket; label: string; one: string; presets: string; copy: string }[] = [
+  { id: 'futures', label: 'Futures', one: 'future', presets: 'Futures', copy: 'futures' },
+  { id: 'stocks', label: 'Stocks', one: 'stock', presets: 'Stock', copy: 'stocks' },
+  { id: 'crypto', label: 'Crypto & gold', one: 'market', presets: 'Crypto & gold', copy: 'crypto & gold' },
 ];
+/** How far back the chart loads 5-minute candles (`timeframes.ts`). */
+const CHART_DAYS = 60;
+const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> = {
+  stocks: {
+    switch: 'Stocks are recorded, but the trader cannot trade them yet',
+    note: 'Stock presets can’t go live yet: the trader records stocks but doesn’t trade them.',
+  },
+  crypto: {
+    switch: 'Bitcoin, Ether and gold are recorded, but the trader cannot trade them yet',
+    note: 'For testing only: the trader can’t trade these yet. They trade day and night (18:00 to 17:00 New York time), and each trade is worth about ₹1 lakh.',
+  },
+};
+
+/** The name offered for a copy: "stocks-fib" from "fib", "futures-fib", "stock_fib" or "crypto-fib". */
+const copyName = (name: string, to: PresetMarket) => `${to}-${name.replace(/^(futures?|stocks?|crypto)[-_]/, '')}`;
+const COPY = Object.fromEntries(MARKETS.map((m) => [m.id, m.copy])) as Record<PresetMarket, string>;
 
 type Ask =
-  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset }
+  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset; /** Asked from the list: what is open stays open. */ stay?: boolean }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'update'; preset: Preset }
   | { kind: 'delete'; preset: Preset };
@@ -82,8 +101,13 @@ export function ArStrategyPage() {
   const [view, setViewState] = useState<View | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
+  const [brokers, setBrokers] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [chartCfg, setChartCfg] = useState<Settings | null>(null);
+  /** The menu of a preset in the list, and where it opens. */
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The preset whose settings are shown while another one stays open: nothing is replayed for it. */
+  const [aside, setAside] = useState<string | null>(null);
   /** What an unsaved preset is compared with, when that was picked while editing it: else its own saved version. */
   const [against, setAgainst] = useState<{ id: string; pick: string } | null>(null);
   const setView = (patch: Partial<View> | ((v: View) => Partial<View>)) =>
@@ -114,14 +138,17 @@ export function ArStrategyPage() {
   });
 
   const market = view?.market ?? 'futures';
-  const one = MARKETS.find((m) => m.id === market)!.one;
+  const { one, presets: presetsOf } = MARKETS.find((m) => m.id === market)!;
+  const full = (cfg: Settings) => fullOf(market, cfg);
   const mine = useMemo(() => (presets ?? []).filter((p) => p.market === market), [presets, market]);
   const liveOf = (p: Pick<Preset, 'name' | 'market'>) => live?.lives.find((l) => presetId(l.name, l.market) === idOf(p));
   const canTrade = live?.traded.includes(market) ?? false;
   const selected = mine.find((p) => idOf(p) === view?.open[market]) ?? mine.find((p) => liveOf(p)) ?? mine[0] ?? null;
-  const draft = selected ? view?.drafts[idOf(selected)] : undefined;
-  const settings = draft ?? selected?.settings ?? null;
-  const unsaved = !!selected && !!draft && !sameCfg(full(draft), full(selected.settings));
+  /** A preset's settings with the edits not saved yet. */
+  const editedOf = (p: Preset): Settings => view?.drafts[idOf(p)] ?? p.settings;
+  const unsavedOf = (p: Preset) => !!view?.drafts[idOf(p)] && !sameCfg(full(editedOf(p)), full(p.settings));
+  const settings = selected && editedOf(selected);
+  const unsaved = !!selected && unsavedOf(selected);
 
   // compared with: an edited preset's own saved version, so the page shows what the edit did; otherwise what was picked,
   // else another preset that is live, else nothing
@@ -137,14 +164,20 @@ export function ArStrategyPage() {
       : compareId === 'chart' ? { name: 'The chart’s settings', cfg: full(chartCfg!) } : comparePreset ? { name: comparePreset.name, cfg: full(comparePreset.settings) } : null;
   const side: Side | null = selected && settings ? { name: selected.name, cfg: full(settings) } : null;
 
-  const range = view?.range ?? DEFAULT_RANGE;
+  // Delta's day ends at 03:30 IST: the one running now is always part of it
+  const range = useMemo<DayRange>(() => {
+    const r = view?.range ?? DEFAULT_RANGE;
+    // only Delta's trade history can be downloaded
+    return market === 'crypto' ? { ...r, mode: r.mode === 'today' ? 'recent' : r.mode, live: true } : r.mode === 'downloaded' ? { ...r, mode: 'recent' } : r;
+  }, [view?.range, market]);
+  const setRange = (patch: Partial<DayRange>) => setView((v) => ({ range: { ...v.range, ...patch } }));
   // the live presets as the trader runs them: a preset saved again since is still live with its older version
   const liveSides: LiveSide[] = mine.flatMap((p) => {
     const l = liveOf(p);
     return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
   });
   const together = liveSides.length > 1 && !!view?.together?.[market];
-  const { replay, tallyOf, runAgain, refresh } = useReplay(
+  const { replay, downloaded, tallyOf, runAgain, refresh } = useReplay(
     market,
     range,
     together ? liveSides[1]!.cfg : (compared?.cfg ?? null),
@@ -187,9 +220,21 @@ export function ArStrategyPage() {
     const [failed] = await Promise.all([store$.reload(), refresh().catch(() => setMessage({ text: 'The recorded sessions could not be read again.', bad: true }))]);
     if (failed) setMessage({ text: `The presets could not be refreshed: ${failed}`, bad: true });
   };
-  const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
+  const open = (id: string) => {
+    setAside(null);
+    setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
+  };
+  /** Its settings, without opening it: what is on the right stays, and nothing is replayed. */
+  const showSettings = (p: Preset) => {
+    setAside(p === selected && !together ? null : idOf(p));
+    setView({ settings: true });
+  };
+  const closeSettings = () => {
+    setAside(null);
+    setView({ settings: false });
+  };
   const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
-  const edit = (next: Settings) => selected && setView((v) => ({ drafts: { ...v.drafts, [idOf(selected)]: next } }));
+  const edit = (p: Preset, next: Settings) => setView((v) => ({ drafts: { ...v.drafts, [idOf(p)]: next } }));
   const resetToSaved = (p: Preset) => {
     dropDraft(idOf(p));
     setMessage({ text: `“${p.name}” is back to its saved settings.` });
@@ -199,15 +244,19 @@ export function ArStrategyPage() {
     dropDraft(idOf(p));
   };
   const showOnChart = (focus: TradeFocus) => {
-    if (openOnChart(focus)) setMessage(null);
+    // it would be drawn on the oldest candles the chart has, months away from the trade
+    if ((focus.entryTime ?? focus.t) < Date.now() / 1000 - CHART_DAYS * 86_400) {
+      setMessage({ text: `The chart’s 5-minute candles go back ${CHART_DAYS} days, and this trade is older, so it can’t be opened there yet.`, bad: true });
+      window.scrollTo({ top: 0 });
+    } else if (openOnChart(focus)) setMessage(null);
     else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
-  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset } = {}) =>
+  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset; stay?: boolean } = {}) =>
     setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, ...more });
   const submitName = (name: string) => {
     if (ask?.kind !== 'name') return;
-    const { rename, from } = ask;
-    const next = { name, market: ask.market, settings: rename ? rename.settings : full(ask.settings) };
+    const { rename, from, stay } = ask;
+    const next = { name, market: ask.market, settings: rename ? rename.settings : fullOf(ask.market, ask.settings) };
     void act(async () => {
       await store$.save(next, rename?.name);
       setView((v) => {
@@ -215,39 +264,75 @@ export function ArStrategyPage() {
         const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
         if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
         if (from) delete drafts[idOf(from)]; // its unsaved changes are the new preset's now
+        if (rename) {
+          const renamed = (id: string | undefined) => (id === idOf(rename) ? idOf(next) : id);
+          return { open: { ...v.open, [market]: selected === rename ? idOf(next) : v.open[market] }, compare: { ...v.compare, [market]: renamed(v.compare[market]) }, drafts };
+        }
+        if (stay) return { drafts };
         return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, together: { ...v.together, [next.market]: false }, drafts };
       });
-    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
+      if (!stay) setAside(null);
+      else if (rename) setAside((id) => (id === idOf(rename) ? idOf(next) : id));
+    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”${next.market === market ? '' : ` in ${COPY[next.market]}`}.`);
   };
   const toggleLive = (p: Preset, on: boolean) => {
-    if (on) {
-      const d = view.drafts[idOf(p)];
-      setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
-    } else void act(() => store$.setLive(p, false), offNote(live, p));
+    if (on) setAsk({ kind: 'live', preset: p, settings: editedOf(p), unsaved: unsavedOf(p) });
+    else void act(() => store$.setLive(p, false), offNote(live, p));
   };
 
   const liveCount = live?.lives.length ?? 0;
   const liveHere = selected && liveOf(selected);
   const outdated = !!liveHere && liveHere.outdated;
-  const diff = side && compared ? changes(DEFAULTS, compared.cfg, side.cfg) : [];
+  const diff = side && compared ? changes(arDefaults(market), compared.cfg, side.cfg) : [];
   const symbols = replay.items ? new Set(replay.items.map((i) => i.session.market)).size : 0;
   const livesFutures = live?.lives.filter((l) => l.market === 'futures') ?? [];
+
+  /** What can be done with a preset; from the list (`stay`) without opening it, or what comes of it. */
+  const actionsOf = (p: Preset, stay = false): MenuItem[] => {
+    const [on, edited, dirty] = [liveOf(p), editedOf(p), unsavedOf(p)];
+    const shown = p === selected && !together;
+    return [
+      ...(stay ? [['Settings', () => showSettings(p)] as const] : []),
+      ...(dirty ? [['Reset to saved', () => resetToSaved(p)] as const] : []),
+      // beside the open preset's name this has its own button, once nothing is left to save
+      ...(on?.outdated && (stay || dirty) ? [[dirty ? 'Make saved version live…' : 'Update live…', () => setAsk({ kind: 'update', preset: p })] as const] : []),
+      ['Save as new', () => askName('Save as a new preset', 'Save', `${p.name} 2`, edited, market, { from: p, stay })],
+      ['Rename', on ? null : () => askName('Rename preset', 'Rename', p.name, p.settings, market, { rename: p, stay })],
+      ...MARKETS.filter((m) => m.id !== market).map((m) => [`Copy to ${m.copy}`, () => askName(`Copy to ${m.copy}`, 'Copy', copyName(p.name, m.id), cfgFor(edited, market, m.id), m.id, { stay })] as const),
+      ['Use on the chart', () => {
+        writeShared(full(edited));
+        setChartCfg(readShared());
+        setMessage({ text: 'The chart’s AR Strategy now uses these settings.' });
+      }],
+      ...(shown ? [['Run again', () => runAgain(true)] as const] : []),
+      ['Delete', on ? null : () => setAsk({ kind: 'delete', preset: p })],
+    ];
+  };
+  const noteOf = (p: Preset) => (liveOf(p) ? 'Switch it off to rename or delete it.' : undefined);
+  const menuOf = menu && mine.find((p) => idOf(p) === menu.id);
+
+  // the settings on the right: of a preset picked in the list's menu, else of the open one
+  const beside = mine.find((p) => idOf(p) === aside);
+  const target = beside ?? (together ? null : selected);
+  const besideLive = beside && liveOf(beside);
 
   /** The days to replay, and how far that is. */
   const days = (
     <>
-      <select id="ar-days" value={range.mode} onChange={(e) => setView({ range: { ...range, mode: e.target.value as DayRange['mode'] } })} className={field}>
+      <select id="ar-days" value={range.mode} onChange={(e) => setRange({ mode: e.target.value as DayRange['mode'] })} className={field}>
         <option value="recent">Last {DEFAULT_DAYS} days</option>
-        <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>
-        <option value="all">All recorded days</option>
+        {market !== 'crypto' && <option value="today">Last {DEFAULT_DAYS} days and today (slower)</option>}
+        <option value="all">{downloaded ? 'All recorded and downloaded days' : 'All recorded days'}</option>
+        {(downloaded || range.mode === 'downloaded') && <option value="downloaded">Downloaded data</option>}
         <option value="dates">Choose dates</option>
       </select>
       {range.mode === 'dates' && (
         <>
-          <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setView({ range: { ...range, from: e.target.value } })} className={field} />
-          <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setView({ range: { ...range, to: e.target.value } })} className={field} />
+          <input type="date" aria-label="From" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ from: e.target.value })} className={field} />
+          <input type="date" aria-label="To" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ to: e.target.value })} className={field} />
         </>
       )}
+      {range.mode === 'downloaded' && downloaded !== undefined && <span>{downloaded ?? 'Nothing downloaded on this computer'}</span>}
       {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
       <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
         {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
@@ -259,7 +344,7 @@ export function ArStrategyPage() {
   return (
     <div className="ar-page flex min-h-[calc(100vh-4rem)] flex-col">
       <h1 className="sr-only">AR Strategy</h1>
-      <div className="flex items-center justify-between border-b border-[#2a2e39] px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-[#2a2e39] px-4">
         <nav aria-label="Market" className="flex">
           {MARKETS.map((m) => (
             <button
@@ -268,15 +353,17 @@ export function ArStrategyPage() {
               aria-current={m.id === market ? 'page' : undefined}
               onClick={() => {
                 setMessage(null);
+                setAside(null);
                 setView({ market: m.id });
               }}
-              className={`min-h-11 border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
+              className={`min-h-11 whitespace-nowrap border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
             >
               {m.label}
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={() => setBrokers(true)} className={`${link} min-h-9 px-1 text-[13px]`}>Brokers</button>
           {live && (
             <Link href="/ar-auto" className="rounded text-[13px] text-[#42bda8] hover:underline">
               {liveCount ? `${liveCount} live · see ${liveCount === 1 ? 'its' : 'their'} trades` : 'Nothing live · see past trades'}
@@ -287,9 +374,10 @@ export function ArStrategyPage() {
       </div>
 
       <div className="flex flex-1 flex-col lg:flex-row">
-        <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[264px] lg:border-b-0 lg:border-r">
+        <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[288px] lg:border-b-0 lg:border-r">
+          {market === 'crypto' && <DeltaRecorder />}
           <div className="flex items-center justify-between px-3.5">
-            <h2 className="text-[14px] font-semibold text-white">{market === 'stocks' ? 'Stock' : 'Futures'} presets</h2>
+            <h2 className="text-[14px] font-semibold text-white">{presetsOf} presets</h2>
             <button type="button" onClick={() => askName('New preset', 'Create', '', {})} className={`${link} min-h-8 px-1 text-[13px]`}>+ New</button>
           </div>
           {mine.length > 0 && (
@@ -298,7 +386,7 @@ export function ArStrategyPage() {
           <ul className="mt-1 max-h-[40vh] overflow-auto lg:max-h-none">
             {liveSides.length > 1 && (
               <li className={`border-b border-[#2a2e39] ${together ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
-                <button type="button" aria-current={together ? 'true' : undefined} onClick={() => setView((v) => ({ together: { ...v.together, [market]: true } }))} className="w-full px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                <button type="button" aria-current={together ? 'true' : undefined} onClick={() => { setAside(null); setView((v) => ({ together: { ...v.together, [market]: true } })); }} className="w-full px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
                   <span className="block text-[13px] font-semibold text-[#d1d4dc]">All live presets</span>
                   <TallyLine tally={sumTallies(liveSides.map((s) => tallyOf(s.cfg)))} />
                 </button>
@@ -309,16 +397,40 @@ export function ArStrategyPage() {
               const t = tallyOf(full(p.settings));
               const on = !!liveOf(p);
               return (
-                <li key={idOf(p)} className={`flex items-center gap-2 pr-3.5 ${shownHere ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
-                  <button type="button" aria-current={shownHere ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
-                    <span className="block truncate text-[13px] font-semibold text-[#d1d4dc]" title={p.name}>{p.name}</span>
+                <li
+                  key={idOf(p)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenu({ id: idOf(p), x: e.clientX, y: e.clientY });
+                  }}
+                  className={`flex items-center gap-1.5 pr-3.5 ${shownHere ? 'bg-[#1e2a4a]' : menuOf === p ? 'bg-[#1a1e29]' : 'hover:bg-[#1a1e29]'}`}
+                >
+                  <button type="button" aria-current={shownHere ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 py-2 pl-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                    <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[#d1d4dc]">
+                      <span className="truncate" title={p.name}>{p.name}</span>
+                      {unsavedOf(p) && <span role="img" aria-label="Changes not saved" title="Changes not saved" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5a623]" />}
+                    </span>
                     <TallyLine tally={t} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${p.name}: settings and more`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOf === p}
+                    title="Settings and more (or right-click)"
+                    onClick={(e) => {
+                      const at = e.currentTarget.getBoundingClientRect();
+                      setMenu(menuOf === p ? null : { id: idOf(p), x: at.left, y: at.bottom + 4 });
+                    }}
+                    className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-[#9598a1] hover:bg-[#2a2e39] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]"
+                  >
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="8" cy="13" r="1.4" /></svg>
                   </button>
                   <Switch
                     on={on}
                     label={`${p.name} live`}
                     disabled={busy || (!canTrade && !on)}
-                    title={canTrade || on ? undefined : 'Stocks are recorded, but the trader cannot trade them yet'}
+                    title={canTrade || on ? undefined : NOT_LIVE[market]?.switch}
                     onChange={(next) => toggleLive(p, next)}
                   />
                 </li>
@@ -328,7 +440,7 @@ export function ArStrategyPage() {
           <p className="mt-3 px-3.5 text-[12px] leading-snug text-[#9598a1]">
             {canTrade
               ? `Live presets paper trade every ${one} at the same time, each in its own account.`
-              : 'Stock presets can’t go live yet: the trader records stocks but doesn’t trade them.'}
+              : NOT_LIVE[market]?.note}
           </p>
           {market === 'futures' && live?.trader === 'one' && livesFutures.length > 1 && (
             <p role="status" className="mt-2 px-3.5 text-[12px] leading-snug text-[#f5a623]">
@@ -359,10 +471,10 @@ export function ArStrategyPage() {
             </>
           ) : !selected || !settings || !side ? (
             <Empty
-              stocks={market === 'stocks'}
+              market={market}
               futures={presets.filter((p) => p.market === 'futures')}
               onNew={() => askName('New preset', 'Create', '', {})}
-              onCopy={(p) => askName(`Copy “${p.name}” to stocks`, 'Copy', p.name, p.settings, 'stocks')}
+              onCopy={(p) => askName(`Copy “${p.name}” to ${COPY[market]}`, 'Copy', copyName(p.name, market), cfgFor(p.settings, 'futures', market), market)}
             />
           ) : (
             <>
@@ -388,24 +500,8 @@ export function ArStrategyPage() {
                       Update live…
                     </button>
                   )}
-                  <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
-                  <More
-                    items={[
-                      ...(unsaved ? [['Reset to saved', () => resetToSaved(selected)] as const] : []),
-                      ...(unsaved && outdated ? [['Make saved version live…', () => setAsk({ kind: 'update', preset: selected })] as const] : []),
-                      ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
-                      ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
-                      [`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, () => askName(`Copy to ${market === 'stocks' ? 'futures' : 'stocks'}`, 'Copy', selected.name, settings, market === 'stocks' ? 'futures' : 'stocks')],
-                      ['Use on the chart', () => {
-                        writeShared(full(settings));
-                        setChartCfg(readShared());
-                        setMessage({ text: 'The chart’s AR Strategy now uses these settings.' });
-                      }],
-                      ['Run again', () => runAgain(true)],
-                      ['Delete', liveHere ? null : () => setAsk({ kind: 'delete', preset: selected })],
-                    ]}
-                    note={liveHere ? 'Switch it off to rename or delete it.' : undefined}
-                  />
+                  <button type="button" aria-pressed={view.settings && !beside} onClick={() => (view.settings && !beside ? closeSettings() : showSettings(selected))} className={`${button} ${view.settings && !beside ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
+                  <More items={actionsOf(selected)} note={noteOf(selected)} />
                 </div>
               </div>
 
@@ -440,35 +536,44 @@ export function ArStrategyPage() {
           )}
         </div>
 
-        {view.settings && selected && settings && !together && (
+        {view.settings && target && (
           <aside aria-label="Settings" className="fixed inset-y-0 right-0 z-30 flex w-[min(420px,100vw)] flex-col border-l border-[#2a2e39] bg-[#131722] shadow-2xl xl:sticky xl:inset-auto xl:top-16 xl:z-0 xl:h-[calc(100vh-4rem)] xl:shrink-0 xl:shadow-none">
             <div className="flex items-center justify-between border-b border-[#2a2e39] px-4 py-2.5">
-              <h2 className="text-[14px] font-semibold text-white">Settings</h2>
-              <label className="ml-auto mr-3 flex cursor-pointer items-center gap-1.5 text-[12px] text-[#9598a1]">
+              <h2 className="min-w-0 truncate text-[14px] font-semibold text-white" title={beside?.name}>{beside ? beside.name : 'Settings'}</h2>
+              <label className="ml-auto mr-3 flex shrink-0 pl-3 cursor-pointer items-center gap-1.5 text-[12px] text-[#9598a1]">
                 <input type="checkbox" checked={view.explain} onChange={(e) => setView({ explain: e.target.checked })} className="accent-[#2962ff]" />
                 Explain each setting
               </label>
-              <button type="button" aria-label="Close settings" onClick={() => setView({ settings: false })} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
+              <button type="button" aria-label="Close settings" onClick={closeSettings} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
             </div>
-            {unsaved && (
-              <div className="flex items-center justify-between gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#f5a623]">
-                Changes not saved
-                <button type="button" disabled={busy} onClick={() => resetToSaved(selected)} className={`${link} min-h-8 px-1`}>Reset to saved</button>
+            {unsavedOf(target) ? (
+              <div className="flex items-center gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#f5a623]">
+                <span className="mr-auto">Changes not saved</span>
+                <button type="button" disabled={busy} onClick={() => resetToSaved(target)} className={`${link} min-h-8 px-1`}>Reset to saved</button>
+                {/* the open preset is saved beside its name */}
+                {beside && <button type="button" disabled={busy} onClick={() => void act(() => saveNow(beside, editedOf(beside)), `Saved “${beside.name}”.`)} className={primary}>Save</button>}
+              </div>
+            ) : beside && besideLive?.outdated && (
+              <div className="flex items-center justify-between gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#9598a1]">
+                Live: {appliedOn(besideLive.appliedAt)} version
+                <button type="button" disabled={busy} onClick={() => setAsk({ kind: 'update', preset: beside })} className={goLive}>Update live…</button>
               </div>
             )}
             <div className={`min-h-0 flex-1 overflow-auto px-4 py-2 ${view.explain ? '' : 'ar-brief'}`} data-tv-ui>
               <ArStrategyFields
-                key={idOf(selected)}
-                cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
-                timeZone={TZ}
-                baseline={compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
-                onChange={(c) => edit({ ...(c.arStrat ?? {}) })}
+                key={idOf(target)}
+                cfg={{ ...makeIndicator('arstrat', []), arStrat: editedOf(target) }}
+                timeZone={arTimeZone(market)}
+                baseline={!beside && compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: target.settings, label: 'changed' }}
+                onChange={(c) => edit(target, { ...(c.arStrat ?? {}) })}
               />
             </div>
           </aside>
         )}
       </div>
 
+      {menu && menuOf && <PresetMenu key={`${menu.id}:${menu.x}:${menu.y}`} name={menuOf.name} x={menu.x} y={menu.y} items={actionsOf(menuOf, true)} note={noteOf(menuOf)} onClose={() => setMenu(null)} />}
+      {brokers && <Brokers onClose={() => setBrokers(false)} />}
       {ask?.kind === 'name' && (
         <NameDialog
           title={ask.title}
@@ -498,8 +603,8 @@ export function ArStrategyPage() {
         <UpdateLive
           preset={ask.preset}
           running={liveOf(ask.preset)}
-          changed={changes(DEFAULTS, full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
-          unsaved={!!view.drafts[idOf(ask.preset)] && !sameCfg(full(view.drafts[idOf(ask.preset)]!), full(ask.preset.settings))}
+          changed={changes(arDefaults(market), full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
+          unsaved={unsavedOf(ask.preset)}
           live={live}
           busy={busy}
           onClose={() => setAsk(null)}
@@ -546,16 +651,17 @@ function Different({ items, label }: { items: string[]; label: string }) {
   );
 }
 
-function Empty({ stocks, futures, onNew, onCopy }: { stocks: boolean; futures: Preset[]; onNew: () => void; onCopy: (p: Preset) => void }) {
+function Empty({ market, futures, onNew, onCopy }: { market: PresetMarket; futures: Preset[]; onNew: () => void; onCopy: (p: Preset) => void }) {
+  const copies = market !== 'futures' && futures.length > 0;
   return (
     <div className="max-w-[520px] py-6 text-[14px]">
-      <h2 className="text-[18px] font-bold text-white">No {stocks ? 'stock' : 'futures'} presets yet</h2>
+      <h2 className="text-[18px] font-bold text-white">No {market === 'stocks' ? 'stock' : COPY[market]} presets yet</h2>
       <p className="mt-2 text-[#b2b5be]">
-        {stocks && futures.length ? 'Start from the standard settings, or copy a futures preset and change it for stocks.' : 'Start from the standard settings and change what you want to test.'}
+        {copies ? `Start from the standard settings, or copy a futures preset and change it for ${COPY[market]}.` : 'Start from the standard settings and change what you want to test.'}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" onClick={onNew} className={primary}>New preset</button>
-        {stocks && futures.length > 0 && (
+        {copies && (
           <select
             aria-label="Copy a futures preset"
             value=""
@@ -574,7 +680,73 @@ function Empty({ stocks, futures, onNew, onCopy }: { stocks: boolean; futures: P
   );
 }
 
-function More({ items, note }: { items: readonly (readonly [string, (() => void) | null])[]; note?: string }) {
+/** A label and what it does; null = not now. */
+type MenuItem = readonly [string, (() => void) | null];
+const menuBox = 'w-52 rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[13px] shadow-xl';
+const menuItem = 'block min-h-9 w-full px-3 text-left hover:bg-[#2a2e39] disabled:text-[#5d606b] disabled:hover:bg-transparent';
+
+/** The menu of a preset in the list, at the pointer or under its button: over the page, as the list itself scrolls. */
+function PresetMenu({ name, x, y, items, note, onClose }: { name: string; x: number; y: number; items: MenuItem[]; note?: string; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const before = document.activeElement;
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)), top: Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)) });
+    el.focus({ preventScroll: true });
+    const away = (e: Event) => {
+      const on = e.target instanceof Element ? e.target : null;
+      // its own button closes it by itself
+      if (!on || !(el.contains(on) || on.closest('[aria-haspopup="menu"]'))) close.current();
+    };
+    const gone = () => close.current();
+    document.addEventListener('mousedown', away);
+    window.addEventListener('scroll', away, true);
+    window.addEventListener('resize', gone);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      window.removeEventListener('scroll', away, true);
+      window.removeEventListener('resize', gone);
+      if (el.contains(document.activeElement) && before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
+  }, [x, y]);
+  const keys = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      return onClose();
+    }
+    const all = [...ref.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const now = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = { ArrowDown: now + 1, ArrowUp: now < 0 ? all.length - 1 : now - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    all[(next + all.length) % all.length]?.focus();
+  };
+  return (
+    <div ref={ref} role="menu" aria-label={name} tabIndex={-1} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()} style={at} className={`fixed z-40 outline-none ${menuBox}`}>
+      {items.map(([label, run]) => (
+        <button
+          key={label}
+          type="button"
+          role="menuitem"
+          disabled={!run}
+          onClick={() => {
+            onClose();
+            run?.();
+          }}
+          className={`${menuItem} focus-visible:bg-[#2a2e39] focus-visible:outline-none`}
+        >
+          {label}
+        </button>
+      ))}
+      {note && <p className="px-3 py-1.5 text-[12px] text-[#9598a1]">{note}</p>}
+    </div>
+  );
+}
+
+function More({ items, note }: { items: MenuItem[]; note?: string }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (e: Event) => {
@@ -592,7 +764,7 @@ function More({ items, note }: { items: readonly (readonly [string, (() => void)
   return (
     <details ref={ref} className="relative">
       <summary aria-label="More" className={`${button} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>•••</summary>
-      <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[13px] shadow-xl">
+      <div className={`absolute right-0 top-full z-20 mt-1 ${menuBox}`}>
         {items.map(([label, run]) => (
           <button
             key={label}
@@ -602,7 +774,7 @@ function More({ items, note }: { items: readonly (readonly [string, (() => void)
               if (ref.current) ref.current.open = false;
               run?.();
             }}
-            className="block min-h-9 w-full px-3 text-left hover:bg-[#2a2e39] disabled:text-[#5d606b] disabled:hover:bg-transparent"
+            className={menuItem}
           >
             {label}
           </button>

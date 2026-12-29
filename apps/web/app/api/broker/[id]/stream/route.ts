@@ -1,8 +1,7 @@
 import { fail } from '../../../../../lib/broker/http';
 import { subscribeOrders } from '../../../../../lib/broker/feed';
 import { requireUser } from '../../../../../lib/broker/guards';
-import { brokerById } from '../../../../../lib/broker/registry';
-import { getToken } from '../../../../../lib/broker/session-store';
+import { brokerById, sessionOf } from '../../../../../lib/broker/registry';
 import { BrokerError } from '../../../../../lib/broker/types';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   try {
     await requireUser();
     const broker = brokerById((await params).id);
-    const token = getToken(broker.id);
+    const token = sessionOf(broker);
     if (!token) throw new BrokerError('Not connected', 401);
     const enc = new TextEncoder();
     let stop = () => {};

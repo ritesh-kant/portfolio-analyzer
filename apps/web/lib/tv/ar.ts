@@ -1199,7 +1199,13 @@ export interface ChopRead {
  * Candle overlap and efficiency (net move ÷ path) were measured too and left out: on NQ neither said anything about
  * the next hour's range (research/backtests/README-ar-backtest.md, "Choppy from the last hour").
  */
-export function chopReads(
+export function chopReads(...args: Parameters<typeof chopReader>): (ChopRead | null)[] {
+  const at = chopReader(...args);
+  return args[0].map((_, i) => at(i));
+}
+
+/** `chopReads` one candle at a time, each worked out when it is first asked for: a replay needs only a few of them. */
+export function chopReader(
   bars: Bar[],
   timeZone: string,
   chartSecs: number,
@@ -1207,15 +1213,13 @@ export function chopReads(
   lookbackDays = 20,
   minDays = 5,
   since = 0,
-): (ChopRead | null)[] {
+): (i: number) => ChopRead | null {
   const n = bars.length;
-  const out: (ChopRead | null)[] = new Array(n).fill(null);
-  if (!n) return out;
   const win = Math.max(windowSecs, chartSecs);
   const span = Math.max(1, Math.round(win / chartSecs)) - 1; // candles back from this one
   const step = chartSecs / 60;
   const need = Math.ceil((span + 1) / 2);
-  const vol = relativeVolume(bars, timeZone, chartSecs, win, lookbackDays, minDays, since);
+  const vol = relativeVolumeReader(bars, timeZone, chartSecs, win, lookbackDays, minDays, since);
   // per market day: where it starts in `bars`, and its candles' start minutes (ascending)
   const days: { from: number; mins: number[] }[] = [];
   const dayIx: number[] = new Array(n);
@@ -1256,28 +1260,38 @@ export function chopReads(
     return { range: e > s ? hi - lo : 0, count: e - s, first: d.mins[s] ?? a };
   };
   // each candle's own window, once: an earlier day's value for the same clock minute is then a lookup
-  const own = bars.map((_, i) => rangeIn(days[dayIx[i]!]!, minOf[i]! - span * step, minOf[i]!));
-  for (let i = 0; i < n; i++) {
+  const ownMemo: ReturnType<typeof rangeIn>[] = new Array(n);
+  const own = (i: number) => (ownMemo[i] ??= rangeIn(days[dayIx[i]!]!, minOf[i]! - span * step, minOf[i]!));
+  return memoAt(n, (i) => {
     const z = minOf[i]!;
     const a = z - span * step;
-    const now = own[i]!;
-    if (now.count < need) continue;
+    const now = own(i);
+    if (now.count < need) return null;
     const past: number[] = [];
     for (let k = dayIx[i]! - 1; k >= 0 && past.length < lookbackDays; k--) {
       const d = days[k]!;
       const at = lower(d.mins, z);
       // the same minute traded that day: its own window is this clock window; otherwise count the window directly
-      const r = d.mins[at] === z ? own[d.from + at]! : rangeIn(d, a, z);
+      const r = d.mins[at] === z ? own(d.from + at) : rangeIn(d, a, z);
       if (r.count >= need && r.range > 0) past.push(r.range);
     }
-    if (past.length < minDays) continue;
+    if (past.length < minDays) return null;
     past.sort((x, y) => x - y);
     const m = past.length >> 1;
     const usual = past.length % 2 ? past[m]! : (past[m - 1]! + past[m]!) / 2;
-    if (!(usual > 0)) continue;
-    out[i] = { range: now.range / usual, volume: vol[i]?.ratio ?? null, days: past.length, fromMin: now.first, toMin: z + step };
-  }
-  return out;
+    if (!(usual > 0)) return null;
+    return { range: now.range / usual, volume: vol(i)?.ratio ?? null, days: past.length, fromMin: now.first, toMin: z + step };
+  });
+}
+
+/** `make(i)` for each of `n` candles, worked out when first asked for and kept. */
+function memoAt<T>(n: number, make: (i: number) => T | null): (i: number) => T | null {
+  const seen: (T | null | undefined)[] = new Array(n);
+  return (i) => {
+    let v = seen[i];
+    if (v === undefined && i >= 0 && i < n) v = seen[i] = make(i);
+    return v ?? null;
+  };
 }
 
 /** Volume just before a candle compared with the usual volume at that time of day (`relativeVolume`). */
@@ -1305,7 +1319,13 @@ export interface RelVolume {
  * the previous expiry, so its own volume then is not a fair "usual". Null with fewer than `minDays` earlier days that
  * traded in the window. Reads only this candle and earlier ones: no look-ahead. O(n log n).
  */
-export function relativeVolume(
+export function relativeVolume(...args: Parameters<typeof relativeVolumeReader>): (RelVolume | null)[] {
+  const at = relativeVolumeReader(...args);
+  return args[0].map((_, i) => at(i));
+}
+
+/** `relativeVolume` one candle at a time, each worked out when it is first asked for (as `chopReader`). */
+export function relativeVolumeReader(
   bars: Bar[],
   timeZone: string,
   chartSecs: number,
@@ -1313,22 +1333,22 @@ export function relativeVolume(
   lookbackDays = 20,
   minDays = 5,
   since = 0,
-): (RelVolume | null)[] {
+): (i: number) => RelVolume | null {
   // per market day: candle start minutes (ascending) and running volume, for window sums by binary search
-  const dayOf: number[] = [];
+  const dayIx: number[] = [];
   const minOf: number[] = [];
   const days: { day: number; mins: number[]; cum: number[]; first: number }[] = [];
   for (const b of bars) {
     const w = wallClock(b.time, timeZone);
     const day = Math.floor(w / 86400);
     const min = Math.floor((w - day * 86400) / 60);
-    dayOf.push(day);
     minOf.push(min);
     let d = days[days.length - 1];
     if (!d || d.day !== day) {
       d = { day, mins: [], cum: [0], first: b.time };
       days.push(d);
     }
+    dayIx.push(days.length - 1);
     d.mins.push(min);
     d.cum.push(d.cum[d.cum.length - 1]! + (b.volume ?? 0));
   }
@@ -1350,10 +1370,8 @@ export function relativeVolume(
   };
   const span = Math.max(1, Math.round(windowSecs / chartSecs)) - 1;
   const step = chartSecs / 60;
-  const out: (RelVolume | null)[] = [];
-  let k = 0;
-  for (let i = 0; i < bars.length; i++) {
-    while (days[k]!.day !== dayOf[i]) k++;
+  return memoAt(bars.length, (i) => {
+    const k = dayIx[i]!;
     const today = days[k]!;
     const z = minOf[i]!;
     const a = z - span * step;
@@ -1366,18 +1384,14 @@ export function relativeVolume(
       const s = sumIn(d, a, z);
       if (s.n > 0 && s.vol > 0) past.push(s.vol);
     }
-    if (past.length < minDays) {
-      out.push(null);
-      continue;
-    }
+    if (past.length < minDays) return null;
     past.sort((x, y) => x - y);
     const m = past.length >> 1;
     const usual = past.length % 2 ? past[m]! : (past[m - 1]! + past[m]!) / 2;
     // shown from the first candle that traded in the window (not before the open)
     const fromMin = Math.max(a, today.mins[lower(today.mins, a)] ?? a);
-    out.push({ ratio: usual > 0 ? now / usual : 0, now, usual, days: past.length, fromMin, toMin: z + step });
-  }
-  return out;
+    return { ratio: usual > 0 ? now / usual : 0, now, usual, days: past.length, fromMin, toMin: z + step };
+  });
 }
 
 /**

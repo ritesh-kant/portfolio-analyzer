@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { stat } from 'node:fs';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { alertText, alertable, telegramFromEnv, telegramNotifier } from '../../ar-trader/telegram.ts';
+import { alertText, alertable, telegramFromEnv, telegramNotifier, telegramPost } from '../../ar-trader/telegram.ts';
 
 // Telegram alerts of the AR auto trader (apps/web/ar-trader/telegram.ts).
 
@@ -93,15 +95,52 @@ test('telegram: config from env, and the notifier sends in order and never logs 
     if (calls++ === 0) return down();
     return ok(url, init);
   };
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), downOnce, 1)({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
-  assert.equal(calls, 2, 'a network error is retried once');
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), downOnce, [1, 1])({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
+  assert.equal(calls, 2, 'a network error is tried again');
   assert.equal(sent.length, 2, 'and the retry is sent');
-  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down, 1)({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
+  await telegramNotifier({ token: 'SECRET123', chatId: '42' }, (l) => logs.push(l), down, [1, 1])({ trade: closed, events: [{ at: AT, kind: 'exit', text: '' }] });
   assert.deepEqual(logs, [
     'telegram: HTTP 400 Bad Request: chat not found',
     'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',
+    'telegram: sent on try 2',
     'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',
-    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage',
+    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; retrying',
+    'telegram: TypeError fetch failed for https://api.telegram.org/bot<token>/sendMessage; message lost after 3 tries',
   ]);
   assert.ok(logs.every((l) => !l.includes('SECRET123')));
+});
+
+test('telegram: a pause while connecting does not lose the message when there is no IPv6', async () => {
+  const got = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      got.push(JSON.parse(body));
+      res.writeHead(400, { 'Content-Type': 'application/json' }).end('{"description":"no ₹"}');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  // as on AWS: IPv4 first, then an IPv6 address that cannot be reached; the process stalls right after the connect
+  // starts. The answer comes from file I/O, as a real lookup's does: from there Node looks at its timers first.
+  const lookup = (_host, _opts, cb) =>
+    stat('.', () => {
+      cb(null, [{ address: '127.0.0.1', family: 4 }, { address: '2001:db8::1', family: 6 }]);
+      const until = Date.now() + 400;
+      while (Date.now() < until);
+    });
+  const post = (more) =>
+    telegramPost(`http://telegram.test:${server.address().port}/x`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"text":"₹1 ✅"}', signal: AbortSignal.timeout(2000),
+    }, { lookup, ...more });
+  try {
+    await assert.rejects(post({ autoSelectFamilyAttemptTimeout: 250 }), "Node's own limit loses it");
+    const res = await post();
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { description: 'no ₹' });
+    assert.deepEqual(got, [{ text: '₹1 ✅' }]);
+  } finally {
+    server.close();
+  }
 });

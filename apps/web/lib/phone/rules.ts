@@ -1,6 +1,7 @@
 import { SETTING } from '../../components/tv/setting-names.ts';
 import { LOCATION_TAGS } from '../../components/tv/location-tags.ts';
 import { type ArStrategyCfg, type LocationSource, fvgMode, LOCATION_SOURCES, mtfBiasMode, turnModesOf, weeklyMode } from '../tv/ar-strategy.ts';
+import { allDay } from '../tv/delta-market.ts';
 import type { PhoneTag } from './tag.ts';
 
 /**
@@ -20,7 +21,7 @@ export interface PhoneChange {
 
 const num = (n: number) => String(Math.round(n * 100) / 100);
 const times = (n: number) => `${num(n)} times the risk`;
-const hhmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+const hhmm = (at: number, m = ((at % 1440) + 1440) % 1440) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 const and = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /** Each location: is it on, only inside the Fib zone, and does it need stacked one-sided orders. */
@@ -36,6 +37,8 @@ function sources(c: ArStrategyCfg): { id: LocationSource; inFib: boolean; stack:
     ['fvg', fvgMode(c) !== 'off', false, c.fvgRequireStack],
     ['eqh', c.equalHighs === true, c.eqhInsideFib, c.eqhRequireStack],
     ['composite', c.compositeLevels === true, c.compositeInsideFib, c.compositeRequireStack],
+    ['us', c.usSessionLevels === true, false, false],
+    ['old', c.oldLevels === true, false, false],
   ];
   return all.filter(([, on]) => on).map(([id, , inFib, stack]) => ({ id, inFib: inFib === true, stack: stack === true }));
 }
@@ -88,7 +91,8 @@ function exit(c: ArStrategyCfg): string {
   ].filter(Boolean).join(' ');
 }
 
-export function plainRules(c: ArStrategyCfg): PhoneRule[] {
+/** `ahead` = minutes Indian time is ahead of the clock the settings are on (New York for crypto and gold). */
+export function plainRules(c: ArStrategyCfg, ahead = 0): PhoneRule[] {
   const on = sources(c);
   // "his" entries bring their own stop, target and exit
   const own = [fvgMode(c) !== 'off' && c.fvgTrade === 'k41n' ? 'fvg' : null, c.equalHighs === true && c.eqhTrade === 'k41n' ? 'eqh' : null].filter((x) => x != null);
@@ -101,7 +105,7 @@ export function plainRules(c: ArStrategyCfg): PhoneRule[] {
     { name: 'Path', text: `Needs room for at least ${times(only ? 2 : c.minRR)}.` },
     { name: 'Confirmation', text: `The other side must take over in real order flow, within ${c.confirmWithin} candles.${only ? '' : enter}` },
     { name: 'Exit', text: only ? ownText : [exit(c), own.length ? ownText : null].filter(Boolean).join(' ') },
-    { name: 'Hours', text: `Enters from ${hhmm(c.windowStart)} to ${hhmm(c.windowEnd)} and is out by ${hhmm(c.flatAt)}.` },
+    { name: 'Hours', text: allDay(c) ? `Day and night. Open trades close at ${hhmm(c.flatAt + ahead)}.` : `Enters from ${hhmm(c.windowStart + ahead)} to ${hhmm(c.windowEnd + ahead)} and is out by ${hhmm(c.flatAt + ahead)}.` },
   ];
 }
 
@@ -127,6 +131,8 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   valueStack: 'Stacked value areas',
   equalHighs: 'Broken equal highs',
   compositeLevels: '30-day value levels',
+  usSessionLevels: 'US session levels',
+  oldLevels: 'Older highs and lows',
   fvg: 'Fair value gaps',
   gammaCounter: 'Against the trend',
   targetR: 'Target (times the risk)',

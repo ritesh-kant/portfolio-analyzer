@@ -4,6 +4,7 @@ import {
   codeVersion,
   compareRecordedSession,
   streamRecordedComparisons,
+  listRecordedDelta,
   listRecordedFutures,
   listRecordedStocks,
   validRecordedSession,
@@ -12,10 +13,11 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-/** The recorded sessions: futures (default), or `?kind=stocks` for the NSE cash stocks. POST replays either kind. */
+/** The recorded sessions: futures (default), `?kind=stocks` for the NSE cash stocks, `?kind=crypto` for Delta. POST replays any kind. */
 export async function GET(req: Request) {
-  const stocks = new URL(req.url).searchParams.get('kind') === 'stocks';
-  const [list, version] = await Promise.all([stocks ? listRecordedStocks() : listRecordedFutures(), codeVersion()]);
+  const kind = new URL(req.url).searchParams.get('kind');
+  const list$ = kind === 'stocks' ? listRecordedStocks() : kind === 'crypto' ? listRecordedDelta() : listRecordedFutures();
+  const [list, version] = await Promise.all([list$, codeVersion()]);
   return NextResponse.json({ ...list, version });
 }
 

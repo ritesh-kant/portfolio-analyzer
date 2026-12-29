@@ -1,0 +1,12 @@
+191 recorded sessions, 2026-11-30 → 2026-12-23
+191 replays run in 4.3 s, 764 taken from the cache
+
+base preset 30-day-composite (saved version)
+  backward compatible: yes, identical in 191 of 191 sessions
+  off    6 trades    3 won  net +₹2,788  median +₹342  without best −₹2,292
+  on     0 trades    0 won  net +₹0  median +₹0  without best +₹0
+  added 0, removed 6 → not enough trades to tell (6 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 191 of 191 sessions
+saved research/video-reviews/reports/F025-F028/run-30-day-composite--all.json

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { replaySessions, sessionsStamp } from './recorded-run.ts';
+import { DEFAULT_RANGE, downloadedText, rangeDays, replaySessions, sessionsIn, sessionsStamp } from './recorded-run.ts';
 
 const session = (i) => ({ key: `NSE_FO|${i}`, market: `M${i}`, day: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}` });
 
@@ -44,4 +44,19 @@ test('recorded run: the stamp changes with another session, another day or other
   assert.notEqual(sessionsStamp([session(9), session(1)], 'abc'), base);
   assert.notEqual(sessionsStamp(list, 'abd'), base);
   assert.equal(typeof sessionsStamp([], null), 'string');
+});
+
+test('recorded run: only the days downloaded from the exchange, however old, and what they are called', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z');
+  const gold = (day, downloaded) => ({ key: 'DELTA|XAUTUSD', market: 'Gold', day, ...(downloaded ? { downloaded: true } : {}) });
+  const list = [gold('2026-07-02', true), gold('2026-12-11', true), gold('2026-12-24'), gold('2026-12-28')];
+  const days = (range) => sessionsIn(list, range, now).map((s) => s.day);
+  const range = { ...DEFAULT_RANGE, mode: 'downloaded', live: true };
+  assert.deepEqual(days(range), ['2026-07-02', '2026-12-11']);
+  assert.equal(rangeDays(range, now).live, false, 'the running session is not part of it');
+  assert.deepEqual(days({ ...DEFAULT_RANGE, mode: 'all', live: true }), list.map((s) => s.day), 'all days hold both');
+  assert.equal(downloadedText(list), 'Gold 2 Jul – 11 Dec 2026');
+  assert.equal(downloadedText([gold('2026-12-11', true)]), 'Gold 11 Dec 2026');
+  assert.equal(downloadedText([gold('2025-12-31', true), { ...gold('2026-12-11', true), market: 'Bitcoin' }, gold('2026-01-02', true)]), 'Gold 31 Dec 2025 – 2 Jan 2026, Bitcoin 11 Dec 2026');
+  assert.equal(downloadedText(list.slice(2)), null);
 });

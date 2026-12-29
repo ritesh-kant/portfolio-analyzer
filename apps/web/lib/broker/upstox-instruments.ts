@@ -1,4 +1,7 @@
-import { gunzipSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebStream } from 'node:stream/web';
+import { createGunzip } from 'node:zlib';
 
 const INSTRUMENTS_URL = 'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz';
 const DAY_MS = 86_400_000;
@@ -25,6 +28,49 @@ interface Master {
   /** NSE_EQ instrument key → trading symbol and price step (rupees). */
   equities: Map<string, { symbol: string; tickSize: number }>;
 }
+
+const [QUOTE, BACKSLASH, OPEN, CLOSE, END] = [0x22, 0x5c, 0x7b, 0x7d, 0x5d];
+
+/**
+ * The rows `keep` accepts out of a gzipped JSON array of objects, read piece by piece. The NSE list unzips to ~44 MB for
+ * the ~4% of its rows used here; parsing it whole left the process ~200 MB larger for the rest of its life.
+ * Works on bytes: no byte of a multi-byte UTF-8 character can be a quote or a bracket.
+ */
+export async function gzippedRows<T>(gz: Readable, keep: (row: T) => boolean): Promise<T[]> {
+  const out: T[] = [];
+  await pipeline(gz, createGunzip(), async (chunks: AsyncIterable<Buffer>) => {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let ended = false;
+    let head: Buffer[] = []; // the row's bytes from earlier chunks
+    for await (const chunk of chunks) {
+      let start = depth ? 0 : -1;
+      for (let i = 0; i < chunk.length; i++) {
+        const c = chunk[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (c === BACKSLASH) escaped = true;
+          else if (c === QUOTE) inString = false;
+        } else if (c === QUOTE) inString = true;
+        else if (c === OPEN) {
+          if (depth++ === 0) start = i;
+        } else if (c === CLOSE && --depth === 0) {
+          const row = JSON.parse(Buffer.concat([...head, chunk.subarray(start, i + 1)]).toString('utf8')) as T;
+          if (keep(row)) out.push(row);
+          head = [];
+          start = -1;
+        } else if (c === END && depth === 0) ended = true;
+      }
+      if (start >= 0) head.push(chunk.subarray(start));
+    }
+    if (!ended) throw new Error('instrument master: the list is cut short');
+  });
+  return out;
+}
+
+const bodyOf = (res: Response) => Readable.fromWeb(res.body as WebStream);
+
 let master: Master | null = null;
 let inflight: Promise<Master> | null = null;
 
@@ -33,8 +79,8 @@ async function loadMaster(): Promise<Master> {
   inflight ??= (async () => {
     const res = await fetch(INSTRUMENTS_URL);
     if (!res.ok) throw new Error(`instrument master HTTP ${res.status}`);
-    const all = JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf8')) as MasterRow[];
-    const rows = all.filter(
+    const rows = await gzippedRows<MasterRow>(
+      bodyOf(res),
       (r) => (r.segment === 'NSE_EQ' && r.instrument_type === 'EQ') || (r.segment === 'NSE_FO' && r.instrument_type === 'FUT'),
     );
     const bySymbol = new Map<string, string>();
@@ -96,8 +142,7 @@ async function loadMcx(): Promise<MasterRow[]> {
     try {
       const res = await fetch(MCX_URL);
       if (!res.ok) throw new Error(`MCX instrument master HTTP ${res.status}`);
-      const all = JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf8')) as MasterRow[];
-      const rows = all.filter((r) => r.segment === 'MCX_FO' && r.instrument_type === 'FUT');
+      const rows = await gzippedRows<MasterRow>(bodyOf(res), (r) => r.segment === 'MCX_FO' && r.instrument_type === 'FUT');
       mcx = { at: Date.now(), rows };
       return rows;
     } catch {

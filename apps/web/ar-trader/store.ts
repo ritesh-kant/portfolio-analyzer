@@ -21,6 +21,8 @@ import { loadEnv } from './env.ts';
  *                      session's 1-minute candles, ticks and gamma snapshots), gzipped, for the replay check and the
  *                      trade charts on /ar-auto
  *   ar_auto_gamma      _id = '<symbol>:<asOf>': each future's gamma snapshots, recorded every 15 minutes
+ *   ar_delta_gamma     _id = '<symbol>:<day>': a Bitcoin, Ether or gold day's gamma snapshots, gzipped (recorded by
+ *                      crypto-alerts.ts, past days rebuilt by `pnpm gex:delta`)
  *
  * Sessions are archived to S3 after the close (`archive.ts`); an archived session older than AR_ARCHIVE_KEEP_DAYS keeps
  * only its metadata here, and `loadSession` reads its payloads back from S3.
@@ -149,6 +151,14 @@ export async function closeMongo(): Promise<void> {
   await c?.close().catch(() => undefined);
 }
 
+interface DeltaGammaDay {
+  _id: string;
+  symbol: string;
+  day: string;
+  n: number;
+  snaps: Binary;
+}
+
 const pack = (v: unknown) => new Binary(gzipSync(Buffer.from(JSON.stringify(v))));
 const unpack = <T>(b: Binary | { buffer: Uint8Array } | undefined): T | null =>
   b ? (JSON.parse(gunzipSync(Buffer.from(b.buffer)).toString('utf8')) as T) : null;
@@ -194,6 +204,28 @@ export class ArStore {
   async gammaSince(symbol: string, sinceS: number): Promise<GammaSnap[]> {
     const rows = await this.gamma.find({ symbol, asOf: { $gte: sinceS } }).sort({ asOf: 1 }).toArray();
     return rows.map(({ _id, ...g }) => g as GammaSnap);
+  }
+
+  get deltaGamma(): Collection<DeltaGammaDay> {
+    return this.db.collection<DeltaGammaDay>('ar_delta_gamma');
+  }
+
+  async saveDeltaGamma(symbol: string, day: string, snaps: GammaSnap[]): Promise<void> {
+    const _id = `${symbol}:${day}`;
+    await this.deltaGamma.replaceOne({ _id }, { symbol, day, n: snaps.length, snaps: pack(snaps) }, { upsert: true });
+  }
+
+  /** The snapshots of the days `from` to `to`, oldest first. */
+  async deltaGammaOf(symbol: string, from: string, to = from): Promise<GammaSnap[]> {
+    const ids = { $gte: `${symbol}:${from}`, $lte: `${symbol}:${to}` };
+    const rows = await this.deltaGamma.find({ _id: ids }).sort({ _id: 1 }).toArray();
+    return rows.flatMap((r) => unpack<GammaSnap[]>(r.snaps) ?? []);
+  }
+
+  /** How many snapshots each day has: '<symbol>:<day>' → n. */
+  async deltaGammaDays(): Promise<Map<string, number>> {
+    const rows = await this.deltaGamma.find({}, { projection: { n: 1 } }).toArray();
+    return new Map(rows.map((r) => [r._id, r.n]));
   }
 
   /** Every trade of an account (the review page), newest last. */

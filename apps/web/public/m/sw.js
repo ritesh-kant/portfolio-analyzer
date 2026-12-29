@@ -30,14 +30,18 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let a = {};
   try { a = e.data.json(); } catch { /* shown as the line below */ }
-  e.waitUntil(self.registration.showNotification(a.title || 'AR trades', { body: a.body || 'Open the app for the latest.', icon: '/m/icon-180.png' }));
+  e.waitUntil(self.registration.showNotification(a.title || 'AR trades', { body: a.body || 'Open the app for the latest.', icon: '/m/icon-180.png', data: { open: a.open } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  // the title of the 8:45 reminder (LOGIN_TITLE in lib/phone/zerodha.ts) opens its own screen, a crypto alert that side
+  const open = e.notification.title === 'Log in to Zerodha' ? 'zerodha' : e.notification.data && e.notification.data.open === 'crypto' ? 'crypto' : null;
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
       const c = cs.find((x) => new URL(x.url).pathname === PAGE);
-      return c ? c.focus() : self.clients.openWindow(PAGE);
+      if (!c) return self.clients.openWindow(open ? PAGE + '?open=' + open : PAGE);
+      if (open) c.postMessage({ open });
+      return c.focus();
     }),
   );
 });

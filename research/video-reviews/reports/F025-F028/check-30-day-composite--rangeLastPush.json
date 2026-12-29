@@ -1,0 +1,146 @@
+{
+ "at": "2026-12-24T09:26:18.993Z",
+ "change": {
+  "rangeLastPush": true
+ },
+ "sessions": 191,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-23",
+ "basePreset": "30-day-composite",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2026-12-24T09:04:07.777Z",
+ "engine": {
+  "base": "a6cca9726d5ec74f76966a69d46ea598b91082ba",
+  "next": "17d1289f2f146292e52f2b94a0c6b85097b605f7"
+ },
+ "fresh": true,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset 30-day-composite (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 6,
+    "winners": 3,
+    "net": 2788.2251783766005,
+    "median": 341.6070391207089,
+    "netWithoutBest": -2291.5891817469283
+   },
+   "on": {
+    "trades": 9,
+    "winners": 4,
+    "net": -9200.216652880208,
+    "median": -1054.9707168127743,
+    "netWithoutBest": -14280.031013003736
+   },
+   "added": [
+    {
+     "day": "2026-11-30",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796015400,
+     "source": "composite",
+     "location": "composite level cVAH 2577.22 (30-day composite, 18 sessions)",
+     "entry": 2582.3,
+     "exit": 2589.818938929984,
+     "stop": 2578.882300486371,
+     "target": 2589.818938929984,
+     "outcome": "target",
+     "net": 1270.0835653558497,
+     "cost": 421.67769389054126
+    },
+    {
+     "day": "2026-12-08",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796716200,
+     "source": "composite",
+     "location": "composite level cVAH 1673.02 (30-day composite, 19 sessions)",
+     "entry": 1677.3,
+     "exit": 1673.4210782758164,
+     "stop": 1673.4210782758164,
+     "target": 1685.8336277932037,
+     "outcome": "stop",
+     "net": -3565.041309610682,
+     "cost": 849.7961026821931
+    },
+    {
+     "day": "2026-12-08",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796721600,
+     "source": "composite",
+     "location": "composite level cVAH 1673.02 (30-day composite, 19 sessions)",
+     "entry": 1674.7,
+     "exit": 1676.1,
+     "stop": 1672.6806338378794,
+     "target": 1679.1426055566653,
+     "outcome": "time",
+     "net": 129.3014165599045,
+     "cost": 850.69858344
+    },
+    {
+     "day": "2026-12-16",
+     "symbol": "BANKNIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797396900,
+     "source": "composite",
+     "location": "composite level cVAL 63677.21 (30-day composite, 21 sessions)",
+     "entry": 63710.8,
+     "exit": 63491.41149515449,
+     "stop": 63491.41149515449,
+     "target": 64193.45471066013,
+     "outcome": "stop",
+     "net": -7718.359892730403,
+     "cost": 1136.7047473650368
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-10",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796876700,
+     "source": "composite",
+     "location": "composite level cVAH 2674.69 (30-day composite, 20 sessions)",
+     "entry": 2671.3,
+     "exit": 2682.5794254553475,
+     "stop": 2666.1729884293877,
+     "target": 2682.5794254553475,
+     "outcome": "target",
+     "net": 2104.425610831477,
+     "cost": 433.44511662167366
+    }
+   ],
+   "chance": 0.2487,
+   "verdict": "not enough trades to tell (5 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

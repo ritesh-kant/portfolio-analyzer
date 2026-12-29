@@ -149,7 +149,7 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 "$LOCAL_TAG" \
             node --experimental-strip-types --no-warnings --test \
-            lib/tv/ar-trader.test.mjs lib/tv/ar-strategy.test.mjs lib/tv/ar-shared.test.mjs lib/tv/ar-archive.test.mjs lib/tv/ar-stock-recorder.test.mjs lib/tv/ar-live.test.mjs lib/tv/ar-push.test.mjs
+            lib/tv/ar-trader.test.mjs lib/tv/ar-strategy.test.mjs lib/tv/ar-shared.test.mjs lib/tv/ar-archive.test.mjs lib/tv/ar-stock-recorder.test.mjs lib/tv/ar-live.test.mjs lib/tv/ar-push.test.mjs lib/tv/ar-crypto-alerts.test.mjs lib/tv/delta-gamma.test.mjs
 
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
@@ -199,6 +199,24 @@ jobs:
             echo "::error::The trader task exited with code ${EXIT_CODE} (${STOP_CODE})."
             exit 1
           fi
+
+      # the phone's crypto and gold alerts run from the same image (infrastructure/crypto-alerts.yml)
+      - name: Update the crypto alerts and check them (dry run, alerts nobody)
+        env:
+          FUNCTION: crypto-alerts-prod
+        run: |
+          if ! FOUND=$(aws lambda get-function --function-name "$FUNCTION" --query Configuration.State --output text 2>&1); then
+            # only a missing function is fine; a missing permission would leave the alerts on old code unnoticed
+            if [[ "$FOUND" == *ResourceNotFoundException* ]]; then echo "::notice::$FUNCTION does not exist: not updated."; exit 0; fi
+            echo "::error::$FUNCTION could not be read."
+            exit 1
+          fi
+          aws lambda update-function-code --function-name "$FUNCTION" --image-uri "${{ steps.cfg.outputs.uri }}:${{ github.sha }}" > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+          FAILED=$(aws lambda invoke --function-name "$FUNCTION" --cli-binary-format raw-in-base64-out --cli-read-timeout 200 \
+            --payload '{"dry":true}' --query FunctionError --output text /tmp/answer.json)
+          cat /tmp/answer.json; echo
+          [[ "$FAILED" == "None" ]]
 
   # web (Next.js) is deployed via the Vercel dashboard Git integration.
   # No CI job needed — Vercel detects pushes to main automatically.

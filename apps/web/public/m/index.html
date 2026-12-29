@@ -88,6 +88,9 @@ svg.bars { display: block; width: 100%; height: 130px; margin-bottom: 14px; }
 .change { min-height: 40px; font-size: 15px; line-height: 20px; }
 .link { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 54px; margin-top: 20px; text-align: left; }
 .card.link { margin: 0 0 12px; }
+.link.next { margin-top: 0; border-top: 1px solid var(--line); }
+.list { margin-top: 26px; }
+.fact { padding: 11px 0; border-bottom: 1px solid var(--line); }
 .main { width: 100%; min-height: 54px; margin-top: 24px; border-radius: 27px; background: var(--text); color: #101614; font-weight: 600; }
 .main:disabled, .link:disabled { opacity: .6; }
 .quiet { min-height: 44px; margin-top: 8px; color: var(--muted); }
@@ -112,7 +115,16 @@ canvas.move { touch-action: none; }
 .quiet.tap { text-align: center; }
 dialog h2:focus { outline: none; }
 dialog p + p { margin-top: 12px; }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.done { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+.done h2 { margin: 0; }
+.done button { min-height: 44px; padding-left: 20px; }
+dialog h2.more { margin: 22px 0 2px; }
+.which { display: flex; gap: 4px; margin-top: 10px; }
+.which + .switch.top { margin-top: 14px; }
+.which button { min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.which button[aria-pressed=true] { background: #3a4b46; color: var(--text); }
+.card.why { margin-top: 20px; min-height: 56px; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .facts b { display: block; font-weight: 600; }
 .step { display: flex; gap: 12px; padding: 9px 0; }
 .step svg { flex: none; }
@@ -175,17 +187,26 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   let prefs = null, note = '', working = false, vapid = '';
   // the last answer of every screen, by name; what a closed app shows first when it opens again
   const got = {};
+  // Trades and Presets show one of two sides: the futures auto trades, or the test trades in Bitcoin, Ether and gold
+  // opened from the alert of a crypto or gold test trade
+  if (new URLSearchParams(location.search).get('open') === 'crypto') localStorage.setItem('ar-side', 'crypto');
+  let side = localStorage.getItem('ar-side') === 'crypto' ? 'crypto' : 'futures';
+  const setSide = (v) => { side = v; localStorage.setItem('ar-side', v); };
+  const which = () => { const d = el('div.which', ...[['futures', 'Futures'], ['crypto', 'Crypto & gold']].map(([v, name]) => { const b = button('button', name, () => { setSide(v); show(view); }); b.disabled = false; b.setAttribute('aria-pressed', side === v); return b; })); d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Market'); return d; };
+  const presetsKey = () => (side === 'crypto' ? 'presets:crypto' : 'presets');
 
   // ---- words and numbers
   const inr = (v) => { const n = Math.round(v); return (n > 0 ? '+' : n < 0 ? '−' : '') + '₹' + Math.abs(n).toLocaleString('en-IN'); };
-  const px = (v) => v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const px = (v, unit) => (unit || '') + v.toLocaleString(unit ? 'en-US' : 'en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const tone = (v) => (Math.round(v) > 0 ? 'up' : Math.round(v) < 0 ? 'down' : '');
   const many = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const istDay = (ms) => new Date(ms + 198e5).toISOString().slice(0, 10);
   const clock = (ms) => new Date(ms + 198e5).toISOString().slice(11, 16);
   const date = (day, o) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
-  const dayName = (day) => {
-    const ago = (Date.parse(istDay(Date.now())) - Date.parse(day)) / 864e5;
+  // Bitcoin, Ether and gold: their day ends at 17:00 New York, so 1:00 in the night is still the evening before's
+  const deltaDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now() + 216e5);
+  const dayName = (day, now = istDay(Date.now())) => {
+    const ago = (Date.parse(now) - Date.parse(day)) / 864e5;
     return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : ago < 7 ? date(day, { weekday: 'long' }) : date(day, { weekday: 'short', day: 'numeric', month: 'short' });
   };
 
@@ -204,7 +225,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   const pill = (t) => { const n = el('span.tag', t.text); n.style.cssText = `color:${t.color};border-color:${t.color}55;background:${t.color}1a`; return n; };
   const named = (t) => (t.tag ? el('span.named', t.name, pill(t.tag)) : t.name);
 
-  const hero = (v, words, sub) => {
+  const hero = (v, words, sub, data) => {
     const text = words || inr(v);
     const d = el('div.hero', el('h1.big.' + (words ? 'words' : (text.length > 9 ? 'long.' : '') + tone(v)), text), el('p.sub', sub));
     const old = Date.now() - data.at > 90_000 && data.refreshMs;
@@ -228,12 +249,12 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   };
   const tap = (key, b) => { b.type = 'button'; b.onclick = () => openTrade(key); return b; };
 
-  const drawDay = () => {
-    const { today, open, closest, recent, auto } = data;
+  const drawDay = (data) => {
+    const { today, open = [], closest, recent, auto } = data;
     const out = [
-      today.closed
-        ? hero(today.net, '', many(today.closed, 'trade') + ' closed, after charges')
-        : hero(0, open.length ? many(open.length, 'open trade') : 'No trades' + (data.refreshMs ? ' yet' : ''), auto.tone === 'on' ? 'Watching the market' : auto.text === 'Market closed' ? 'The market is closed' : auto.text),
+      data.sub ? hero(today.net, data.title, data.sub, data) : today.closed
+        ? hero(today.net, '', many(today.closed, 'trade') + ' closed, after charges', data)
+        : hero(0, open.length ? many(open.length, 'open trade') : 'No trades' + (data.refreshMs ? ' yet' : ''), auto.tone === 'on' ? 'Watching the market' : auto.text === 'Market closed' ? 'The market is closed' : auto.text, data),
       ...open.map(openCard),
     ];
     if (closest) {
@@ -241,15 +262,15 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       out.push(el('div.card.pair', el('div', el('div.name', closest.name + ' is closest'), el('div.small', closest.done + ' of ' + closest.of + ' steps done')), steps));
     }
     for (const d of recent) {
-      if (d.day !== data.day) out.push(el('div.day.small', el('span', dayName(d.day)), el('span', inr(d.net))));
+      if (d.day !== data.day) out.push(el('div.day.small', el('span', dayName(d.day, data.sub && deltaDay())), el('span', inr(d.net))));
       for (const t of d.trades) { const p = pair('', named(t), t.text, inr(t.net), t.net), b = el('button.row.pair.tap'); b.append(...p.childNodes); out.push(tap(t.key, b)); }
     }
     return out;
   };
 
-  const drawMonth = () => {
+  const drawMonth = (data) => {
     const m = data.month, days = m.days.slice().reverse();
-    const out = [m.trades ? hero(m.net, '', many(m.trades, 'trade') + ' closed, after charges') : hero(0, 'No trades yet', 'This month')];
+    const out = [m.trades ? hero(m.net, '', data.sub ? many(m.trades, 'test trade') : many(m.trades, 'trade') + ' closed, after charges', data) : hero(0, 'No trades yet', 'This month', data)];
     if (days.length > 1) {
       const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
       const hi = Math.max(0, ...days.map((d) => d.net)), lo = Math.min(0, ...days.map((d) => d.net)), k = 126 / (hi - lo || 1), zero = 2 + hi * k, w = 350 / days.length;
@@ -334,48 +355,55 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   const stepRow = (s) => { const n = el('div.step', el('span', el('b', s.name), el('span.small', s.text))); const i = document.createElement('span'); i.innerHTML = `<svg width="22" height="22" viewBox="0 0 22 22" fill="none" role="img" aria-label="${SAID[s.state]}">${ICON[s.state]}</svg>`; n.prepend(i); return n; };
 
   // ---- one trade
+  const TRADE_H = 'clamp(260px, calc(var(--full) - 400px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 460px)';
   let trade = null, cameFrom = 'day';
   const openTrade = (key) => { cameFrom = view; trade = key; history.pushState({ sub: 1 }, ''); show('trade'); };
   const drawTrade = () => {
     const t = got['trade:' + trade], out = [button('button.back', '‹ Back', () => history.back())];
     if (!t) return [...out, loading('the trade')];
-    out.push(el('div.head', el('div', el('h1', named(t)), el('p.small', t.text)), el('div', el('div.amount.' + tone(t.net ?? t.open ?? 0), t.net != null ? inr(t.net) : t.open != null ? inr(t.open) : '—'), el('p.small', t.net != null ? 'after ₹' + Math.round(t.charges).toLocaleString('en-IN') + ' charges' : 'before charges'))));
+    const p = (v) => px(v, t.unit);
+    out.push(el('div.head', el('div', el('h1', named(t)), el('p.small', t.text)), el('div', el('div.amount.' + tone(t.net ?? t.open ?? 0), t.net != null ? inr(t.net) : t.open != null ? inr(t.open) : '—'), t.net == null ? el('p.small', 'before charges') : null)));
     if (t.bars.length) {
       const a = barAt(t.bars, t.entryTime), b = t.exitTime == null ? t.bars.length - 1 : barAt(t.bars, t.exitTime);
-      const end = Math.min(t.bars.length - 1, b + 10), from = Math.max(0, Math.min(a - 24, end - 44)), cv = canvas('264px', `${t.name} 5 minute chart: entry ${px(t.entry)}, stop ${px(t.stop)}, target ${px(t.target)}${t.exit == null ? '' : ', exit ' + px(t.exit)}`);
+      const end = Math.min(t.bars.length - 1, b + 10), from = Math.max(0, Math.min(a - 24, end - 44)), cv = canvas(TRADE_H, `${t.name} 5 minute chart: entry ${p(t.entry)}, stop ${p(t.stop)}, target ${p(t.target)}${t.exit == null ? '' : ', exit ' + p(t.exit)}`);
       const band = (p, q, color) => ({ from: a, to: b, hi: Math.max(p, q), lo: Math.min(p, q), color });
       paint = () => drawChart(cv, { bars: t.bars, end, count: end - from + 1, fit: [t.stop, t.entry, t.target], boxes: [band(t.entry, t.stop, css('--down')), band(t.entry, t.target, css('--up'))], marks: [{ from: a, entry: t.entry, to: b, exit: t.exit }], lines: [{ price: t.stop, color: css('--down'), name: 'Stop' }, { price: t.entry, color: css('--text'), name: 'Entry' }, { price: t.target, color: css('--up'), name: 'Target' }] });
       out.push(cv);
     } else out.push(el('p.hint', 'The candles of this trade could not be loaded.'));
     const [first, second] = t.dir === 'long' ? ['Bought', 'Sold'] : ['Sold', 'Bought'];
     const fact = (name, v) => el('div', el('span.small', name), el('b', v));
-    out.push(el('div.facts', fact(first + ' ' + clock(t.entryAt), px(t.entry)), t.exit == null ? fact('Target', px(t.target)) : fact(second + ' ' + clock(t.exitAt), px(t.exit)), fact('Risked', '₹' + Math.round(t.risk).toLocaleString('en-IN'))));
-    if (t.steps.length) out.push(el('h2', 'Why it traded'), ...t.steps.map(stepRow));
+    out.push(el('div.facts', fact(first + ' ' + clock(t.entryAt), p(t.entry)), t.exit == null ? fact('Target', p(t.target)) : fact(second + ' ' + clock(t.exitAt), p(t.exit))));
+    if (t.steps.length) { const b = button('button.card.pair.tap.why', '', () => openSheet('Why it traded', ...t.steps.map(stepRow))); b.setAttribute('aria-haspopup', 'dialog'); b.append(el('span.name', 'Why it traded'), chevron()); out.push(b); }
     return out;
   };
 
   // ---- charts
   const MARKETS = ['NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'ICICIBANK', 'INFY', 'TCS', 'SBIN', 'AXISBANK', 'HINDALCO', 'DIVISLAB', 'BHARTIARTL'];
-  let market = MARKETS.includes(localStorage.getItem('ar-market')) ? localStorage.getItem('ar-market') : 'NIFTY', frame = '5m', win = null, paint = null, held = false;
+  const DELTA = { BTCUSD: 'Bitcoin', ETHUSD: 'Ether', XAUTUSD: 'Gold' };
+  let market = [...Object.keys(DELTA), ...MARKETS].includes(localStorage.getItem('ar-market')) ? localStorage.getItem('ar-market') : 'NIFTY', frame = '5m', win = null, paint = null, held = false;
   const chartKey = () => 'chart:' + market + ':' + frame;
   const setMarket = (m) => { market = m; localStorage.setItem('ar-market', m); win = null; };
   const sheet = $('sheet');
   sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
   // opens the sheet with its title focused, so no button looks chosen
-  const openSheet = (title, ...kids) => { const h = el('h2', title); h.tabIndex = -1; sheet.replaceChildren(h, ...kids); sheet.showModal(); h.focus(); sheet.scrollTop = 0; };
+  const openSheet = (title, ...kids) => { const h = el('h2', title); h.tabIndex = -1; sheet.replaceChildren(kids.some((k) => k.classList.contains('main')) ? h : el('div.done', h, button('button', 'Done', () => sheet.close())), ...kids); sheet.showModal(); h.focus(); sheet.scrollTop = 0; };
   const pickMarket = () => {
-    const prices = Object.fromEntries((got.strategy ? got.strategy.futures : []).map((f) => [f.name, f.price]));
-    openSheet('Futures', ...MARKETS.map((m) => { const b = button('button.row.pair.tap', '', () => { sheet.close(); setMarket(m); show('charts'); }); b.append(el('span.name', m), el('span', prices[m] == null ? '' : px(prices[m]))); return b; }));
+    const prices = Object.fromEntries((got.strategy ? got.strategy.futures : []).map((f) => [f.name, f.price])), coins = () => (got.prices ? got.prices.prices : {});
+    const row = (m, name, price) => { const b = button('button.row.pair.tap', '', () => { sheet.close(); setMarket(m); show('charts'); }); b.append(el('span.name', name), price); return b; };
+    const at = Object.fromEntries(Object.keys(DELTA).map((m) => [m, el('span', coins()[m] == null ? '' : px(coins()[m], '$'))]));
+    openSheet('Crypto & gold', ...Object.entries(DELTA).map(([m, name]) => row(m, name, at[m])), el('h2.more', 'Futures'), ...MARKETS.map((m) => row(m, m, el('span', prices[m] == null ? '' : px(prices[m])))));
+    // the last known prices at once, then the new ones in their place
+    fetch('/api/phone/prices', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!v) return; got.prices = v; for (const m of Object.keys(DELTA)) if (v.prices[m] != null) at[m].textContent = px(v.prices[m], '$'); }, () => {});
   };
   const CHART_H = 'max(260px, calc(var(--full) - 250px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))';
   const drawCharts = () => {
     const c = got[chartKey()];
-    const name = button('button.pick', market, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
-    const out = [el('div.head', el('h1', name), el('div.side', c && el('div', el('div.name', px(c.last)), el('div.small.' + (c.change == null ? '' : tone(c.change * 100)), c.change == null ? '' : (c.change >= 0 ? '+' : '−') + Math.abs(c.change).toFixed(2) + '%')), again()))];
+    const title = DELTA[market] || market, name = button('button.pick', title, pickMarket); name.setAttribute('aria-haspopup', 'dialog');
+    const out = [el('div.head', el('h1', name), el('div.side', c && el('div', el('div.name', px(c.last, c.unit)), el('div.small.' + (c.change == null ? '' : tone(c.change * 100)), c.change == null ? '' : (c.change >= 0 ? '+' : '−') + Math.abs(c.change).toFixed(2) + '%')), again()))];
     if (c) {
       const n = c.bars.length;
       if (!win) win = { count: Math.min(60, n), back: 0 };
-      const cv = canvas(CHART_H, `${market} ${frame} candles, last price ${px(c.last)}`);
+      const cv = canvas(CHART_H, `${title} ${frame} candles, last price ${px(c.last, c.unit)}`);
       cv.className = 'move';
       const marks = c.trades.map((t) => ({ from: barAt(c.bars, t.entryTime), entry: t.entry, to: t.exitTime == null ? n - 1 : barAt(c.bars, t.exitTime), exit: t.exit }));
       paint = () => drawChart(cv, { bars: c.bars, end: n - 1 - win.back, count: win.count, days: frame === '1D', dated: frame === '1h' || frame === '15m', marks, boxes: c.zone ? [{ ...c.zone, color: css('--warn'), name: c.zone.side === 'long' ? 'Buy zone' : c.zone.side === 'short' ? 'Sell zone' : 'Key price' }] : [], lines: [{ price: c.last, color: css('--muted'), tag: short(c.last) }] });
@@ -431,7 +459,10 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   // ---- presets: the list, one preset, how it trades. All three draw from one answer, so opening one waits for nothing.
   const FEW = 20; // the website's SMALL_SAMPLE
   let preset = null, presetFrom = 'presets', allChanges = false;
-  const openPreset = (id) => { presetFrom = view; preset = id; allChanges = false; history.pushState({ sub: 1 }, ''); show('preset'); };
+  // when a preset was opened, and when each answer last came: a list kept from before may not have it yet
+  let openedAt = 0;
+  const cameAt = {};
+  const openPreset = (id) => { openedAt = Date.now(); presetFrom = view; preset = id; allChanges = false; history.pushState({ sub: 1 }, ''); show('preset'); };
   const theDay = (d) => date(d, { day: 'numeric', month: 'long' });
   const won = (t) => t.won + ' won';
   const setLive = act0(async (p, on) => {
@@ -454,14 +485,24 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   };
   // offline or old numbers, or a replay still being worked out
   const presetsNote = () => {
-    const d = got.presets;
+    const d = got[presetsKey()];
     if (note) return el('p.sub', note);
     if (failed) return el('p.sub', failed + ' Last updated ' + clock(d.at));
-    return d.pending && d.presets.every((p) => p.run) ? el('p.sub', 'Updating the replays…') : null;
+    return d.pending && d.presets.every((p) => p.run) ? el('p.sub', side === 'crypto' ? 'Updating the replays…' : `Showing the last results while the replays update: ${d.presets.length - d.pending} of ${d.presets.length} done.`) : null;
   };
   const drawPresets = () => {
-    const d = got.presets, out = [halves()];
+    const d = got[presetsKey()], out = [halves(), which()];
     if (!d) return [...out, loading('your presets')];
+    if (side === 'crypto') {
+      const say = d.presets.length && presetsNote(); if (say) out.push(say);
+      for (const p of d.presets) {
+        const t = p.run, b = button('button.row.pair.tap', '', () => openPreset(p.id));
+        b.append(el('div', el('div.name', p.name), el('div.small', !t || !t.trades ? 'No test trades yet' : many(t.trades, 'test trade'))), t && t.trades ? el('div.val.' + (t.trades < FEW ? 'few' : tone(t.net)), inr(t.net)) : chevron());
+        out.push(b);
+      }
+      if (out.length > 2) out[2].style.marginTop = '14px';
+      return d.presets.length ? out : [...out, el('p.hint', 'No presets yet. Save one in AR Strategy on the website.')];
+    }
     const say = presetsNote(); if (say) out.push(say);
     for (const p of d.presets.filter((x) => x.live)) {
       const b = button('button.card.tap', '', () => openPreset(p.id));
@@ -502,25 +543,34 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return svg;
   };
   const drawPreset = () => {
-    const back = button('button.back', presetFrom === 'presets' ? '‹ Presets' : '‹ Now', () => history.back()), d = got.presets;
+    const back = button('button.back', presetFrom === 'presets' ? '‹ Presets' : '‹ Now', () => history.back()), d = got[presetsKey()];
     if (!d) return [back, loading('the preset')];
     const p = d.presets.find((x) => x.id === preset);
-    if (!p) return [back, el('p.sub', 'This preset is no longer saved.')];
+    if (!p) return [back, failed || cameAt[presetsKey()] > openedAt ? el('p.sub', failed || 'This preset is no longer saved.') : loading('the preset')];
+    if (side === 'crypto') {
+      const t = p.run, b = button('button.card.pair.tap.why', '', () => { history.pushState({ sub: 1 }, ''); show('rules'); });
+      b.append(el('span.name', 'How it trades'), chevron());
+      const has = t && t.trades > 0, say = presetsNote(), top = el('div.preset', el('h1', p.name));
+      return [back, top, say, el('div.hero', el('h2.big.' + (has ? 'mid.' + tone(t.net) : 'words'), has ? inr(t.net) : 'No trades yet'), el('p.sub', has ? `${many(t.trades, 'test trade')}, ${won(t)}` : 'Test trades show here')),
+        ...(has ? t.markets.map((m) => pair('.row', m.name, '', m.trades ? inr(m.net) : 'No trades', m.trades ? m.net : null)) : []), b].filter(Boolean);
+    }
+    // its settings were changed while it was already trading
+    const renewed = p.live && p.paper && p.paper.since < p.since;
     const t = p.run, n = t ? t.days.length : 0, few = (x) => x.trades && x.trades < FEW && el('p.small.warned', `${many(x.trades, 'trade')}. Under ${FEW} is too few to judge.`);
-    const out = [back, el('div.switch.top.preset', el('span', el('h1', p.name), el('p.sub', !p.live ? 'Not trading' : d.enabled ? 'Trading since ' + theDay(p.since) : 'Chosen, but auto is off')), toggle(p.live, p.name + ' paper trading', (on) => askLive(p, on)))];
+    const out = [back, el('div.switch.top.preset', el('span', el('h1', p.name), el('p.sub', !p.live ? 'Not trading' : d.enabled ? (renewed ? 'Trading, new settings from ' : 'Trading since ') + theDay(p.since) : 'Chosen, but auto is off')), toggle(p.live, p.name + ' paper trading', (on) => askLive(p, on)))];
     const say = presetsNote(); if (say) out.push(say);
     const head = (net, sub) => el('div.hero', el('h2.big.mid.' + tone(net), inr(net)), el('p.sub', sub));
     const none = (text, sub) => el('div.hero', el('h2.big.words', text), el('p.sub', sub));
     const rules = button('button.' + (p.live ? 'card' : 'row') + '.pair.tap', '', () => { history.pushState({ sub: 1 }, ''); show('rules'); });
     rules.append(el('div', el('div.name', 'How it trades'), p.changes.length ? el('div.small.warned', p.changes.length === 1 ? '1 saved change is not live yet' : p.changes.length + ' saved changes are not live yet') : null), chevron());
     if (p.live) {
-      out.push(p.paper ? head(p.paper.net, `${many(p.paper.trades, 'paper trade')}, ${won(p.paper)}, after charges`) : none('No trades yet', 'Paper trades show here, after charges'), rules);
+      out.push(p.paper ? head(p.paper.net, `${many(p.paper.trades, 'paper trade')} since ${theDay(p.paper.since)}, ${won(p.paper)}, after charges.${p.paper.earlier ? ' All with the earlier settings.' : ''}`) : none('No trades yet', 'Paper trades show here, after charges'), rules);
       if (!t) return [...out, el('h2', 'If it had run on the recorded days'), el('p.sub', 'Working it out…')];
       out.push(el('h2', `If it had run for ${many(n, 'day')}`));
       if (!t.trades) return [...out, el('p.sub', 'It would have taken no trades.')];
       out.push(runChart(t.days, p.since));
       const side = (name, x) => el('div', el('div.small', name), el('b.' + tone(x.net), x.trades ? inr(x.net) : 'No trades'), x.trades ? el('div.small', `${x.won} of ${many(x.trades, 'trade')} won`) : null);
-      if (t.before) out.push(el('div.two', side('Before it went live', t.before), side('Since', t.after)), el('p.small', 'The earlier days were already recorded when you built it, so the days since count for more.'));
+      if (t.before) out.push(el('div.two', side(renewed ? 'Before the new settings' : 'Before it went live', t.before), side('Since', t.after)), el('p.small', 'The earlier days were already recorded when you built it, so the days since count for more.'));
       else out.push(el('p.sub', `${inr(t.net)}, ${t.won} of ${many(t.trades, 'trade')} won`));
     } else {
       if (!t) return [...out, none('Working it out', 'Replaying the recorded days'), rules];
@@ -533,7 +583,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
   const drawRules = () => {
-    const d = got.presets, p = d && d.presets.find((x) => x.id === preset), out = [button('button.back', '‹ ' + (p ? p.name : 'Back'), () => history.back()), el('h1.title', 'How it trades')];
+    const d = got[presetsKey()], p = d && d.presets.find((x) => x.id === preset), out = [button('button.back', '‹ ' + (p ? p.name : 'Back'), () => history.back()), el('h1.title', 'How it trades')];
     if (!p) return [...out, d ? el('p.sub', 'This preset is no longer saved.') : loading('the rules')];
     if (note || failed) out.push(presetsNote());
     for (const r of p.rules) out.push(el('div.rule', el('b.named', r.name, ...(r.tags || []).map(pill)), el('div.small', r.text)));
@@ -550,12 +600,33 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
 
+  // crypto and gold: auto does not trade them, so there is no switch, only what makes the test trades and the prices
+  const drawTests = () => {
+    const d = got['now:crypto'], out = [halves(), which()];
+    if (!d) return [...out, failed ? el('p.sub', failed) : loading('the strategy')];
+    const top = el('span', el('h1.title', 'Test trades'), el('p.sub', failed ? failed + ' Last updated ' + clock(d.at) : 'Day and night. Auto does not trade these.'));
+    out.push(el('div.switch.top', top));
+    if (d.preset) {
+      const b = button('button.row.pair.tap', '', () => openPreset(d.preset.id));
+      b.append(el('div', el('div.small', 'Testing with'), el('div.name', d.preset.name)), chevron());
+      b.style.marginBottom = '18px';
+      out.push(b);
+    } else out.push(el('p.hint', 'No preset yet. Save one in AR Strategy on the website.'));
+    out.push(el('h2', 'Markets it watches'));
+    for (const [m, name] of Object.entries(DELTA)) {
+      const b = button('button.row.slim.pair.tap', '', () => { setMarket(m); show('charts'); });
+      b.append(el('span.name', name), el('span', d.prices[m] == null ? '' : px(d.prices[m], '$')));
+      out.push(b);
+    }
+    return out;
+  };
   const drawStrategy = () => {
+    if (side === 'crypto') return drawTests();
     const s = got.strategy;
-    if (!s) return [halves(), loading('the strategy')];
+    if (!s) return [halves(), which(), loading('the strategy')];
     const box = toggle(s.enabled, 'Auto trading', askAuto);
     const old = s.refreshMs && Date.now() - s.at > 90_000;
-    const out = [halves(), el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
+    const out = [halves(), which(), el('div.switch.top', el('span', el('h1.title', s.title), el('p.sub', note || (failed || old ? (failed ? failed + ' ' : '') + 'Last updated ' + clock(s.at) : s.note))), box)];
     // which preset takes the trades; more than one: the list
     if (s.trading && s.trading.length) {
       const one = s.trading.length === 1, b = button('button.row.pair.tap', '', () => { if (one) openPreset(s.trading[0].toLowerCase()); else show('presets'); });
@@ -587,6 +658,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     ['opened', 'Trade opened', 'And when its stop moves to breakeven'],
     ['started', 'Auto started', 'Each trading morning'],
     ['day', 'Day result', 'After the market closes'],
+    ['crypto', 'Crypto & gold', 'When a test trade closes, day and night'],
   ];
   const ON = 'ar-alerts-v1', SEEN = 'ar-alerts-seen';
   const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -645,7 +717,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
 
   function button(sel, text, fn) { const b = el(sel, text); b.type = 'button'; b.disabled = working; b.onclick = fn; return b; }
   function show(v) { if (view !== v) failed = ''; view = v; note = ''; if (v === 'alerts') localStorage.setItem(SEEN, '1'); draw(); scrollTo(0, 0); load(); swap(); }
-  window.onpopstate = () => { if (view === 'alerts') show('day'); else if (view === 'trade') show(cameFrom); else if (view === 'rules') show('preset'); else if (view === 'preset') show(presetFrom); };
+  window.onpopstate = () => { if (view === 'alerts' || view === 'zerodha') show('day'); else if (view === 'trade') show(cameFrom); else if (view === 'rules') show('preset'); else if (view === 'preset') show(presetFrom); };
   $('nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
   const alertsLink = (sel, name, right) => { const b = button(sel, '', () => { history.pushState({ sub: 1 }, ''); show('alerts'); if (canPush && !vapid) api('GET').then((x) => { vapid = x.key; }, () => {}); }); b.replaceChildren(el('span.name', name), el('span.small', right)); return b; };
 
@@ -665,8 +737,39 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return out;
   };
 
+  // ---- Zerodha: the login for the day, on their own page (/api/phone/zerodha)
+  const kite = async (method, body) => {
+    const r = await fetch('/api/phone/zerodha', { method, cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sign in again first.' : v.error || 'That did not work. Try again.');
+    got.zerodha = v;
+    localStorage.setItem('ar:zerodha', JSON.stringify(v));
+  };
+  // a kept answer from before 6:00 says nothing about today
+  const zerodha = () => { const z = got.zerodha; return z && z.state === 'in' && Date.now() >= z.until ? { ...z, state: 'out', text: 'Not logged in today', account: null } : z; };
+  const openZerodha = () => { if (view !== 'zerodha') { history.pushState({ sub: 1 }, ''); show('zerodha'); } };
+  const zerodhaLink = () => { const z = zerodha(), b = button('button.link.next', '', openZerodha); b.replaceChildren(el('span.name', 'Zerodha'), el('span.small', !z ? '' : z.state === 'in' ? 'Logged in' : z.state === 'out' ? 'Not logged in' : 'Not set up')); return b; };
+  const askLogOut = () => openSheet('Log out of Zerodha?', el('p.sub', 'You can log in again at any time.'), button('button.main', 'Log out', () => { sheet.close(); act(() => kite('DELETE'))(); }), button('button.quiet.tap', 'Cancel', () => sheet.close()));
+  const drawZerodha = () => {
+    const z = zerodha(), out = [button('button.back', '‹ Back', () => history.back()), el('h1.title', 'Zerodha')];
+    if (!z) return [...out, failed ? el('p.sub', failed + ' Trying again.') : loading('the login')];
+    const status = el('p.sub' + (z.state === 'in' ? '.up' : z.state === 'out' ? '.warned' : ''), z.text + (z.account ? ', account ' + z.account : ''));
+    status.setAttribute('role', 'status');
+    out.push(status);
+    if (note || failed) out.push(el('p.sub', note || failed + ' Last checked ' + clock(z.at)));
+    if (z.state === 'setup') return [...out, el('p.sub', 'The website needs the keys of your Kite Connect app first.')];
+    if (z.state === 'out') out.push(button('button.main', working ? 'Opening Zerodha…' : 'Log in to Zerodha', () => { working = true; note = ''; draw(); location.href = '/api/phone/zerodha/login'; setTimeout(() => { if (working && view === 'zerodha') { working = false; draw(); } }, 15_000); }));
+    const fact = (name, text) => el('div.fact', el('div.name', name), el('div.small', text));
+    out.push(el('div.list', fact('Your password stays with Zerodha', 'You log in on their own page. The app never sees it.'), fact('Once each trading day', 'Zerodha ends every login at about 6 in the morning.'), z.real ? fact('Real orders are on', 'Auto needs this login to send and close them.') : fact('Still paper money', 'Logging in here does not place real orders.')));
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: z.remind, disabled: working, onchange: () => act(() => kite('POST', { remind: !z.remind }))() });
+    box.setAttribute('role', 'switch');
+    out.push(el('label.switch', el('span', el('div.name', 'Remind me at 8:45'), el('div.small', prefs ? 'Trading days, if not logged in' : 'Needs alerts, which are off on this phone')), box));
+    if (z.state === 'in' && !z.real) out.push(button('button.quiet', 'Log out of Zerodha', askLogOut));
+    return out;
+  };
+
   // opened from another screen, with a way back instead of the menu
-  const SUBS = ['alerts', 'trade', 'preset', 'rules'];
+  const SUBS = ['alerts', 'zerodha', 'trade', 'preset', 'rules'];
   const draw = () => {
     if (!data) return;
     paint = null;
@@ -675,38 +778,45 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     $('nav').hidden = sub;
     for (const b of $('nav').children) { if (b.dataset.tab === (view === 'month' ? 'day' : view === 'presets' ? 'strategy' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
     if (!home) {
-      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : view === 'presets' ? drawPresets() : view === 'preset' ? drawPreset() : view === 'rules' ? drawRules() : drawStrategy()));
+      $('view').replaceChildren(...(view === 'alerts' ? drawAlerts() : view === 'zerodha' ? drawZerodha() : view === 'trade' ? drawTrade() : view === 'charts' ? drawCharts() : view === 'presets' ? drawPresets() : view === 'preset' ? drawPreset() : view === 'rules' ? drawRules() : drawStrategy()));
       if (paint) paint();
       return;
     }
     $('login').hidden = true;
     $('app').hidden = false;
     $('again').replaceChildren(again());
-    $('t-day').textContent = dayName(data.day);
-    $('t-month').textContent = date(data.day, { month: 'long' });
+    const d = side === 'crypto' ? got.crypto : data;
+    $('t-day').textContent = side === 'crypto' ? (d ? dayName(d.day, deltaDay()) : 'Today') : dayName(data.day);
+    $('t-month').textContent = date(d ? d.day : deltaDay(), { month: 'long' });
     $('t-day').setAttribute('aria-pressed', view === 'day');
     $('t-month').setAttribute('aria-pressed', view === 'month');
     // saved numbers from earlier say nothing about whether auto runs now
     const fresh = !data.refreshMs ? data.day === istDay(Date.now()) : Date.now() - data.at < 90_000;
-    $('auto').textContent = fresh ? data.auto.text : 'Checking';
-    $('auto').className = 'auto ' + (fresh ? data.auto.tone : 'off');
-    const out = view === 'day' ? drawDay() : drawMonth();
+    const auto = side === 'crypto' ? d && d.auto : fresh ? data.auto : { text: 'Checking', tone: 'off' };
+    $('auto').hidden = !auto;
+    if (auto) { $('auto').textContent = auto.text; $('auto').className = 'auto ' + auto.tone; }
+    const alerts = () => alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off');
+    if (side === 'crypto') { $('view').replaceChildren(which(), ...(!d ? [el('div.hero', loading('the trades'))] : [...(view === 'day' ? drawDay(d) : drawMonth(d)), alerts()])); return; }
+    const out = view === 'day' ? drawDay(data) : drawMonth(data);
     // offered once under the headline, then only as a line at the end
     if (view === 'day' && !prefs && !localStorage.getItem(SEEN) && navigator.standalone !== false && canPush) out.splice(1, 0, alertsLink('button.card.link', 'Get trade alerts', 'Set up'));
-    out.push(alertsLink('button.link', 'Alerts', prefs ? 'On' : 'Off'));
-    $('view').replaceChildren(...out);
+    out.push(alerts(), zerodhaLink());
+    $('view').replaceChildren(which(), ...out);
   };
 
   // ---- loading: the screen on show, only while it is visible, as often as its answer asks (never after the session)
   const later = (ms) => { clearTimeout(timer); if (ms && !document.hidden) timer = setTimeout(load, ms); };
   const source = () => view === 'alerts' ? null
+    : view === 'zerodha' ? ['zerodha', '/api/phone/zerodha']
     : view === 'trade' ? ['trade:' + trade, '/api/phone/trade?key=' + encodeURIComponent(trade)]
     : view === 'charts' ? [chartKey(), '/api/phone/chart?market=' + encodeURIComponent(market) + '&tf=' + frame]
-    : view === 'strategy' ? ['strategy', '/api/phone/strategy']
+    : view === 'strategy' ? (side === 'crypto' ? ['now:crypto', '/api/phone/prices?preset=1'] : ['strategy', '/api/phone/strategy'])
     // the kept replays at once, then the server works on the ones that are missing or old
-    : ['presets', 'preset', 'rules'].includes(view) ? ['presets', '/api/phone/presets' + (got.presets && got.presets.pending ? '?run=1' : '')]
+    : ['presets', 'preset', 'rules'].includes(view) ? [presetsKey(), '/api/phone/presets?market=' + side + (got[presetsKey()] && got[presetsKey()].pending ? '&run=1' : '')]
+    // without the futures' answer it is not known whether anyone is signed in
+    : side === 'crypto' && data ? ['crypto', '/api/phone/crypto' + (got.crypto && got.crypto.pending ? '?run=1' : '')]
     : ['home', '/api/phone/home'];
-  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'presets' || k.startsWith('chart:');
+  const keepable = (k) => k === 'home' || k === 'strategy' || k === 'now:crypto' || k.startsWith('presets') || k === 'crypto' || k === 'zerodha' || k.startsWith('chart:');
   const signedOut = () => {
     data = null;
     for (const k of Object.keys(got)) delete got[k];
@@ -726,7 +836,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     return (mine.done = ask(mine, name, url));
   }
   async function ask(mine, name, url) {
-    const cut = setTimeout(() => mine.ctl.abort(), url.endsWith('?run=1') ? 65_000 : 25_000);
+    const cut = setTimeout(() => mine.ctl.abort(), url.endsWith('run=1') ? 65_000 : 25_000);
     let next = 30_000;
     try {
       const r = await fetch(url, { cache: 'no-store', signal: mine.ctl.signal });
@@ -735,9 +845,10 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       const v = await r.json();
       if (asking !== mine) return;
       got[name] = v;
+      cameAt[name] = Date.now();
       failed = '';
       next = v.refreshMs;
-      if (name === 'home') data = v;
+      if (name === 'home') { data = v; next ??= side === 'crypto' ? 1 : null; }
       if (keepable(name)) try { localStorage.setItem(name === 'home' ? KEY : 'ar:' + name, JSON.stringify(v)); } catch { /* storage full or off: it still works */ }
       if (!held) draw();
     } catch (e) {
@@ -747,7 +858,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       else { $('app').hidden = false; $('view').replaceChildren(el('div.hero', el('h1.big.words', 'No connection'), el('p.sub', failed + ' Trying again.'))); }
     } finally {
       clearTimeout(cut);
-      if (asking === mine) { asking = null; later(next); }
+      // the answer may be for the futures, only to know who is signed in, with the crypto side on show
+      if (asking === mine) { asking = null; const now = next && source(); later(now && now[0] !== name ? 1 : next); }
     }
   }
   // the round arrow at the top of every tab: this screen's numbers again now, and a newer version of the app if there is one
@@ -763,7 +875,7 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
     turning = true;
     // not the answer already on its way, and the list of presets before any replay is worked on
     if (asking) { asking.ctl.abort(); asking = null; }
-    if (got.presets) got.presets.pending = 0;
+    for (const k of ['presets', 'presets:crypto', 'crypto']) if (got[k]) got[k].pending = 0;
     draw();
     await Promise.all([load(), new Promise((done) => setTimeout(done, 600))]);
     turning = false;
@@ -795,8 +907,8 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
       $('google').disabled = false;
     }
   };
-  // back from Google with the page restored as it was left
-  window.addEventListener('pageshow', () => { $('google').disabled = false; });
+  // back from Google or Zerodha with the page restored as it was left
+  window.addEventListener('pageshow', (e) => { $('google').disabled = false; if (e.persisted && view === 'zerodha') { working = false; draw(); load(); } });
 
   // ---- a new version of this page: looked for at opening and on coming back, then shown by itself. The service worker
   // alone would show it only after the app is closed and opened twice.
@@ -833,8 +945,19 @@ dialog .row { min-height: 52px; border-color: #2a3734; }
   const resume = sessionStorage.getItem(RESUME);
   sessionStorage.removeItem(RESUME);
   if (data && resume) { let v; [v, frame] = JSON.parse(resume); show(v); }
+  // back from Zerodha's page (?zerodha=ok or failed), or opened from its reminder (?open=zerodha)
+  const asked = new URLSearchParams(location.search), how = asked.get('zerodha');
+  if (location.search) history.replaceState(null, '', '/m');
+  const arrive = () => {
+    openZerodha();
+    if (how === 'failed') { note = 'The login was not completed. Try again.'; draw(); }
+  };
+  const coming = !!how || asked.get('open') === 'zerodha';
+  if (coming && data) arrive();
+  // the reminder, or a crypto alert, was tapped while the app was open
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (!e.data || !data || working || sheet.open) return; if (e.data.open === 'zerodha') openZerodha(); else if (e.data.open === 'crypto') { setSide('crypto'); show('day'); } });
   $('install').hidden = navigator.standalone !== false; // false only in Safari on an iPhone or iPad
-  load().then(() => data && renewAlerts());
+  load().then(async () => { if (!data && coming) { view = 'day'; await load(); } if (data && coming && view !== 'zerodha') arrive(); if (data) renewAlerts(); });
   checkPage();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m' }).catch(() => {});
 })();

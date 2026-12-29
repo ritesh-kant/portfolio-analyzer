@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { ArStore } from '../../ar-trader/store';
 import type { ArStrategyCfg } from '../tv/ar-strategy';
-import { codeVersion, listRecordedFutures, streamRecordedComparisons } from '../tv/recorded-futures.server';
-import type { RecordedComparison } from '../tv/recorded-futures';
-import { DEFAULT_RANGE, sessionsIn } from '../tv/recorded-run';
-import { type KeptRun, missing, runOfKept, withAnswers } from './kept-run';
+import type { PresetMarket } from '../tv/ar-presets';
+import { codeVersion, listRecordedDelta, listRecordedFutures, streamRecordedComparisons } from '../tv/recorded-futures.server';
+import type { RecordedComparison, RecordedSession } from '../tv/recorded-futures';
+import { DEFAULT_RANGE, isLiveSession, sessionsIn } from '../tv/recorded-run';
+import { liveDue } from './crypto';
+import { type KeptRun, missing, runOfKept, sessionKey, withAnswers } from './kept-run';
 import type { Run } from './presets';
 
 /**
@@ -13,6 +15,7 @@ import type { Run } from './presets';
  * the phone has the last one at once, and only sessions not in it yet are replayed (or read from the replay cache). The deployed site manages about
  * two sessions a second, so everything over again (191 sessions, 9 presets) takes minutes: that happens only when the
  * strategy's own code changed and no local server has replayed them with it yet.
+ * Bitcoin, Ether and gold have a day running at any time: it is replayed again every few minutes in its hours (`liveDue`).
  */
 
 const deployed = !!process.env.VERCEL;
@@ -29,9 +32,9 @@ export interface Wanted {
  * The kept replay of each preset, and how many still miss sessions. With `budgetMs`, works on those first, for about
  * that long: what is finished is kept, and a pair cut short carries on from its finished sessions the next time.
  */
-export async function presetRuns(store: ArStore, wanted: Wanted[], budgetMs = 0): Promise<{ runs: Map<string, Run>; pending: number }> {
+export async function presetRuns(store: ArStore, wanted: Wanted[], budgetMs = 0, market: Extract<PresetMarket, 'futures' | 'crypto'> = 'futures'): Promise<{ runs: Map<string, Run>; pending: number }> {
   const [inventory, version, rows] = await Promise.all([
-    listRecordedFutures(),
+    market === 'crypto' ? listRecordedDelta() : listRecordedFutures(),
     strategyVersion(),
     store.compareCache.find({ _id: { $in: wanted.map((w) => idOf(w.cfg)) } }).toArray(),
   ]);
@@ -41,19 +44,25 @@ export async function presetRuns(store: ArStore, wanted: Wanted[], budgetMs = 0)
     pending,
   });
   // the list of recorded sessions could not be read: the kept results stand
-  if (inventory.traderUnavailable) return answer(0);
-  const sessions = sessionsIn(inventory.sessions, DEFAULT_RANGE);
-  const open = () => wanted.filter((w) => missing(kept.get(idOf(w.cfg)), sessions, version, Date.now()).length > 0);
+  if (market === 'crypto' ? inventory.recorderUnavailable : inventory.traderUnavailable) return answer(0);
+  const sessions = sessionsIn(inventory.sessions, { ...DEFAULT_RANGE, live: market === 'crypto' });
+  const running = (s: RecordedSession) => isLiveSession(s, Date.now());
+  const todoOf = ({ cfg }: Wanted) => {
+    const run = kept.get(idOf(cfg)), now = Date.now();
+    return missing(run, sessions, version, now).filter((s) => !running(s) || liveDue(s.day, cfg, run?.version === version ? run.live?.[sessionKey(s)] : undefined, now));
+  };
+  const open = () => wanted.filter((w) => todoOf(w).length > 0);
 
   const old = open(), end = Date.now() + budgetMs;
   // two at a time: one replay answers for two settings
   for (let i = 0; i < old.length && Date.now() < end; i += 2) {
     const pair = old.slice(i, i + 2);
-    const todo = new Set(pair.flatMap((w) => missing(kept.get(idOf(w.cfg)), sessions, version, Date.now())));
-    const lines = await replayed(sessions.filter((s) => todo.has(s)), pair[0]!.cfg, pair.at(-1)!.cfg, end - Date.now());
+    const todo = new Set(pair.flatMap(todoOf));
+    const asked = sessions.filter((s) => todo.has(s)), live = new Set(asked.filter(running).map(sessionKey));
+    const lines = await replayed(asked, pair[0]!.cfg, pair.at(-1)!.cfg, end - Date.now());
     if (!lines) break;
     for (const [n, w] of pair.entries()) {
-      const _id = idOf(w.cfg), run = withAnswers(kept.get(_id), sessions, lines, n ? 'b' : 'a', version, Date.now());
+      const _id = idOf(w.cfg), run = withAnswers(kept.get(_id), sessions, lines, n ? 'b' : 'a', version, Date.now(), live);
       await store.compareCache.replaceOne({ _id }, { at: new Date(), result: run }, { upsert: true });
       kept.set(_id, run);
     }

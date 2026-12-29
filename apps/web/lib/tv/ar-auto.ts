@@ -31,6 +31,21 @@ export interface ArTradesResponse {
   trades: BookedTrade[];
 }
 
+/** The last price the trader saw of one market. */
+export interface ArPrice {
+  price: number;
+  /** When it traded, unix ms. */
+  at: number;
+  /** The trader is running, so this is the price now; false = the last one before it stopped. */
+  live: boolean;
+}
+
+/** GET /api/chart/ar-auto/prices, by market ("AXISBANK"). */
+export interface ArPricesResponse {
+  account: string;
+  prices: Record<string, ArPrice>;
+}
+
 /** GET /api/chart/ar-auto/trade-chart: one trade's review chart, rebuilt from its recorded session. */
 export interface ArTradeChartResponse {
   trade: BookedTrade;

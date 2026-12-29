@@ -1,4 +1,6 @@
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS } from './ar-strategy.ts';
+import type { PresetMarket } from './ar-presets.ts';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, LEGACY_LOCATIONS, LOCATION_TURN_KEYS, arStrategyDefaults, migrateLocations } from './ar-strategy.ts';
+import { DELTA_HOURS, NEW_YORK } from './delta-market.ts';
 
 /**
  * AR Strategy settings shared by every chart (every pane of a layout, and other tabs): change one on any chart and
@@ -28,6 +30,31 @@ export function sharedPart(cfg: Cfg | undefined): Cfg {
   return out as Cfg;
 }
 
+/** The clock a market's trade window and flat time are on: New York for Bitcoin, Ether and gold, as the course trades. */
+export const arTimeZone = (market: PresetMarket) => (market === 'crypto' ? NEW_YORK : 'Asia/Kolkata');
+
+/**
+ * A market's default settings. Bitcoin, Ether and gold trade their whole day, as they never close (the operator's
+ * choice, 2026-12-27; his own hours are 9:30 to 16:00 New York), and breakeven is in R as on NSE: his "25 points" on NQ
+ * is a tenth of a percent, on gold it would be seven times that.
+ */
+export const arDefaults = (market: PresetMarket): ArStrategyCfg =>
+  market === 'crypto' ? { ...arStrategyDefaults(NEW_YORK), ...DELTA_HOURS, breakeven: 0.6, breakevenUnit: 'R' } : arStrategyDefaults(arTimeZone(market));
+
+/** A saved preset's settings in full, as it is replayed. */
+export const savedCfg = (market: PresetMarket, saved: Cfg): ArStrategyCfg => ({ ...arDefaults(market), ...migrateLocations(dropGamma(saved)), footprint: 'ticks' });
+
+/**
+ * Settings taken to another market: between two clocks the hours start from its defaults. Breakeven goes along when it
+ * is off or in R; a distance in points means nothing at another price.
+ */
+export function cfgFor(cfg: Cfg, from: PresetMarket, to: PresetMarket): Cfg {
+  if (arTimeZone(from) === arTimeZone(to)) return cfg;
+  const { breakeven, breakevenUnit } = { ...arDefaults(from), ...cfg };
+  const own = Object.fromEntries(AR_PER_MARKET.map((k) => [k, arDefaults(to)[k]])) as Cfg;
+  return { ...own, ...sharedPart(cfg), ...(breakeven === 0 || breakevenUnit === 'R' ? { breakeven, breakevenUnit } : {}) };
+}
+
 /** Order-flow rules the AR auto trader confirms with; others (e.g. 'range', 2026-12-02) are chart-only tests. */
 export const TRADER_FLOW_RULES: readonly string[] = ['tree', 'video', 'ours'];
 
@@ -41,7 +68,7 @@ export function traderPart(cfg: Cfg | undefined): Cfg {
 }
 
 /** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
-export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
+export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'usSessionLevels', 'oldLevels', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
 
 /**
  * The settings of a preset the trader has not run live before (chart-only tests set to something other than their

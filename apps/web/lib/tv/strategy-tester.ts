@@ -7,6 +7,7 @@
  * the levies on the trade's value (STT, exchange, SEBI, stamp duty, GST). US defaults approximate IBKR's all-in
  * futures fees; NSE rates are those in force since 1 April 2026 (`NSE_FUT_LEVIES`). All editable in the tester.
  */
+import { deltaBySymbol } from './delta-market.ts';
 
 /** Taxes and exchange fees charged as a fraction of the traded value (Indian derivatives). */
 export interface Levies {
@@ -35,6 +36,13 @@ export const NSE_FUT_LEVIES: Levies = { sttSell: 0.0005, exchange: 0.0000183, se
 export const MCX_FUT_LEVIES: Levies = { sttSell: 0.0001, exchange: 0.000021, sebi: 0.000001, stampBuy: 0.00002, gst: 0.18 };
 /** NSE cash stocks bought and sold the same day (MIS): STT 0.025% on the sell, NSE transaction charge 0.00297%, stamp 0.003% on the buy. */
 export const NSE_EQ_INTRADAY_LEVIES: Levies = { sttSell: 0.00025, exchange: 0.0000297, sebi: 0.000001, stampBuy: 0.00003, gst: 0.18 };
+
+/**
+ * Delta Exchange India perpetual futures: a fee on the trade's value each side, for an order that takes the price on
+ * offer (0.05 % on Bitcoin and Ether, 0.01 % on gold; a waiting order pays less on the coins), and 18 % GST on it.
+ * Product list of 2026-12-27. The funding payment (every 4 or 8 hours, either way) is not counted.
+ */
+const deltaFee = (rate: number): Levies => ({ sttSell: 0, exchange: rate, sebi: 0, stampBuy: 0, gst: 0.18 });
 
 export interface Instrument {
   id: string;
@@ -88,6 +96,8 @@ export const INSTRUMENTS: Instrument[] = [
     perOrder: true,
     levies: NSE_EQ_INTRADAY_LEVIES,
   },
+  { id: 'DELTACRYPTO', label: 'Delta · Bitcoin, Ether (1 coin)', pointValue: 1, tick: 0.5, commission: 0, currency: 'USD', levies: deltaFee(0.0005) },
+  { id: 'DELTAGOLD', label: 'Delta · Gold (1 ounce)', pointValue: 1, tick: 0.01, commission: 0, currency: 'USD', levies: deltaFee(0.0001) },
   { id: 'custom', label: 'Other (1 unit = 1 point)', pointValue: 1, tick: 0.01, commission: 0, currency: '' },
 ];
 
@@ -115,6 +125,8 @@ const byId = (id: string) => INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS
 
 /** The instrument a chart symbol trades: `NQ=F` → NQ, `NIFTY1!.NFO` → NSE futures …, anything else → custom. */
 export function instrumentFor(symbol: string): Instrument {
+  const delta = deltaBySymbol(symbol);
+  if (delta) return byId(delta.costs);
   if (/\.MCX$/i.test(symbol)) return byId('MCXFUT');
   if (/\.NFO$|1!$/i.test(symbol)) return byId('NSEFUT');
   const root = /^([A-Z]+)=F$/i.exec(symbol)?.[1]?.toUpperCase();
@@ -128,7 +140,7 @@ export function instrumentOf(cfg: CostCfg): Instrument {
 /** The instrument with the contract's own lot and tick filled in, and the settings' overrides applied. */
 export function contractSpec(cfg: CostCfg, contract?: ContractInfo) {
   const ins = instrumentOf(cfg);
-  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ' || ins.id === 'MCXFUT';
+  const nse = ins.id === 'NSEFUT' || ins.id === 'NSEEQ' || ins.id === 'MCXFUT' || ins.id === 'DELTACRYPTO' || ins.id === 'DELTAGOLD';
   const sized = nse || ins.id === 'custom';
   const pointValue = sized ? (cfg.lot ?? (nse ? contract?.lotSize : undefined) ?? ins.pointValue) : ins.pointValue;
   const tick = nse ? (contract?.tickSize ?? ins.tick) : ins.tick;

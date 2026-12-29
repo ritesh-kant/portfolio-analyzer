@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, migrateLocations, runArStrategy } from './ar-strategy.ts';
+import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, migrateLocations, runArStrategy, tradeClock } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
 
@@ -295,6 +295,71 @@ test('a confirmation outside the time window is skipped with the reason', () => 
   const { trades, skips } = run(segments(50, UP), { entry: 'close', windowStart: 0, windowEnd: 1 });
   assert.equal(trades.length, 0);
   assert.ok(skips.some((s) => s.step === 'confirmation' && /outside/.test(s.reason)));
+});
+
+test('hours over midnight: the evening starts the day, the flat time comes the next afternoon', () => {
+  const bars = segments(50, UP);
+  const ref = run(bars, { entry: 'close' }).trades[0];
+  const m = nyMinute(bars[ref.confirmIndex].time);
+  assert.ok(m >= 60 && m <= 1200, `minute ${m}`);
+  // confirmed by the day's first candle: a whole day is left before the flat time
+  const first = run(bars, { entry: 'close', windowStart: m, windowEnd: m - 60, flatAt: m - 60 }).trades[0];
+  assert.deepEqual([first.confirmIndex, first.exitIndex, first.outcome], [ref.confirmIndex, ref.exitIndex, 'target']);
+  // confirmed in the hour between two days: no trade
+  const pause = run(bars, { entry: 'close', windowStart: m + 60, windowEnd: m, flatAt: m });
+  assert.equal(pause.trades.length, 0);
+  assert.ok(pause.skips.some((s) => s.index === ref.confirmIndex && /outside/.test(s.reason)));
+  // confirmed after midnight, near the end of the day: closed at the flat time
+  const last = run(bars, { entry: 'close', windowStart: m + 180, windowEnd: m + 120, flatAt: m + 120 }).trades[0];
+  assert.equal(last.outcome, 'time');
+  assert.equal(nyMinute(bars[last.exitIndex].time) + 60, m + 120);
+});
+
+test('trade hours that cross midnight are one stretch, for the entry and for the flat time', () => {
+  const bars = segments(50, UP);
+  const at = (i) => nyMinute(bars[i].time);
+  const plain = run(bars, { entry: 'close' });
+  const [t0] = plain.trades;
+  const [confirm, held] = [at(t0.confirmIndex), t0.exitIndex - t0.entryIndex];
+  const m = (x) => ((x % 1440) + 1440) % 1440;
+  // hours starting `before` minutes before the confirmation, for `long` minutes, flat `flat` minutes after they start
+  const go = (before, long, flat, cfg) => run(bars, { entry: 'close', windowStart: m(confirm - before), windowEnd: m(confirm - before + long), flatAt: m(confirm - before + flat), ...cfg });
+  let crossed = 0;
+  for (let before = 0; before < 23 * 60; before += 60) {
+    const r = go(before, 23 * 60, 23 * 60);
+    if (m(confirm - before) > m(confirm - before + 23 * 60)) crossed += 1;
+    const left = 23 - before / 60 - 1; // candles between the confirming one and the flat time
+    if (left < 1) assert.equal(r.trades.length, 0, 'confirmed by the candle that closes at the flat time');
+    else {
+      assert.equal(r.trades[0]?.confirmIndex, t0.confirmIndex, `hours starting ${before} min before`);
+      assert.equal(r.trades[0].exitIndex - r.trades[0].entryIndex, Math.min(left, held));
+      assert.equal(r.trades[0].outcome, left < held ? 'time' : t0.outcome);
+    }
+  }
+  assert.ok(crossed > 5, 'most of these hours cross midnight');
+  // outside them it is still refused, on either side
+  for (const r of [go(-60, 20 * 60, 20 * 60), go(21 * 60, 20 * 60, 22 * 60 + 59)]) {
+    assert.equal(r.trades.length, 0);
+    assert.ok(r.skips.some((s) => s.index === t0.confirmIndex && /outside/.test(s.reason)), JSON.stringify(r.skips));
+  }
+});
+
+test('trade hours: only the flat time after midnight, never flat, and a flat time equal to the start', () => {
+  const at = (h) => h * 60;
+  const evening = tradeClock({ windowStart: at(20), windowEnd: at(23), flatAt: at(2) });
+  assert.deepEqual([evening.open(at(20)), evening.open(at(22) + 59), evening.open(at(23)), evening.open(at(1)), evening.open(at(19))], [true, true, false, false, false]);
+  assert.deepEqual([evening.flat - evening.at(at(23)), evening.flat - evening.at(at(1))], [180, 60]);
+  const night = tradeClock({ windowStart: at(18), windowEnd: at(17), flatAt: at(17) });
+  assert.deepEqual([night.open(at(18)), night.open(0), night.open(at(16) + 55), night.open(at(17)), night.open(at(17) + 30)], [true, true, true, false, false]);
+  assert.equal(night.flat - night.at(at(16) + 55), 5);
+  assert.equal(tradeClock({ windowStart: at(18), windowEnd: at(17), flatAt: 99999 }).flat, 99999, 'never');
+  assert.equal(tradeClock({ windowStart: at(18), windowEnd: at(17), flatAt: at(18) }).flat, 1440, 'a whole day later, not at once');
+  // hours inside one day are left exactly as they are
+  for (const h of [[570, 960, 960], [555, 915, 915], [0, 1440, 99999], [0, 1, 700], [600, 900, 700]]) {
+    const c = tradeClock({ windowStart: h[0], windowEnd: h[1], flatAt: h[2] });
+    assert.equal(c.flat, h[2]);
+    for (let x = 0; x < 1440; x += 1) assert.deepEqual([c.at(x), c.open(x)], [x, x >= h[0] && x < h[1]]);
+  }
 });
 
 test('funnel: a setup ends as a trade, or as an end that says whether the footprint had confirmed it', () => {
@@ -826,6 +891,17 @@ test('course rule (2026-11-30): only the day\'s key levels (gammaPlan) are locat
   const two = runL(bars, snaps, { gammaPlan: 2 }).trades;
   assert.deepEqual(two.map((t) => t.gamma.at), ['HVL'], 'two key levels: 230 and the HVL (nearest to price)');
   assert.equal(two[0].target, 120, 'targets still use every level');
+});
+
+test('Delta (2026-12-29): the key levels are picked again once the options they came from have expired', () => {
+  const bars = segments(200, HVL_FAIL);
+  const early = tanuki(T0 + 1 * H, { flip: 180, calls: [230], puts: [120], stacks: [{ strike: 230, labels: ['Ab1', 'C1', 'CV'] }] });
+  const later = tanuki(T0 + 8 * H, { flip: 180, calls: [240], puts: [120], stacks: [{ strike: 240, labels: ['Ab1', 'C1', 'CV'] }] });
+  const names = (snaps) => [...new Set(runL(bars, snaps, { gammaPlan: 1 }).reads.filter((r) => r?.keyLevels).map((r) => r.keyLevels.names[0]))];
+  assert.deepEqual(names([early, later]), ['C1 230.00'], 'NSE: one pick a day');
+  const front = T0 + 5 * H;
+  assert.deepEqual(names([{ ...early, frontExpiry: front }, { ...later, frontExpiry: front + 24 * H }]), ['C1 230.00', 'C1 240.00']);
+  assert.deepEqual(names([{ ...early, frontExpiry: T0 + 9 * H }, { ...later, frontExpiry: T0 + 9 * H }]), ['C1 230.00'], 'not before they expire');
 });
 
 test('course rule (2026-11-30): positive gamma takes profit at the first level past the entry (gammaPositiveTarget)', () => {

@@ -70,11 +70,20 @@ test('totalsByPreset: open trades, wins after costs and net, per preset; sumTota
     { id: 'stocks:a', at: 3, open: false, net: 0 },
     { id: 'b', at: 2, open: false, net: null }, // cancelled: no result, not open
   ]);
-  assert.deepEqual(by.get('a'), { open: 1, trades: 2, wins: 1, net: 60, last: 9 });
-  assert.deepEqual(by.get('stocks:a'), { open: 0, trades: 1, wins: 0, net: 0, last: 3 });
-  assert.deepEqual(by.get('b'), { open: 0, trades: 0, wins: 0, net: 0, last: 2 });
-  assert.deepEqual(sumTotals(by.values()), { open: 1, trades: 3, wins: 1, net: 60, last: 9 });
-  assert.deepEqual(sumTotals([]), { open: 0, trades: 0, wins: 0, net: 0, last: 0 });
+  assert.deepEqual(by.get('a'), { open: 1, unrealized: null, trades: 2, wins: 1, net: 60, last: 9 });
+  assert.deepEqual(by.get('stocks:a'), { open: 0, unrealized: 0, trades: 1, wins: 0, net: 0, last: 3 });
+  assert.deepEqual(by.get('b'), { open: 0, unrealized: 0, trades: 0, wins: 0, net: 0, last: 2 });
+  assert.deepEqual(sumTotals(by.values()), { open: 1, unrealized: null, trades: 3, wins: 1, net: 60, last: 9 });
+  assert.deepEqual(sumTotals([]), { open: 0, unrealized: 0, trades: 0, wins: 0, net: 0, last: 0 });
+});
+
+test('totalsByPreset: unrealized adds up apart from net, and is unknown while one open trade has no price', () => {
+  const open = (id, unrealized) => ({ id, at: 1, open: true, net: null, unrealized });
+  const by = totalsByPreset([open('a', 700), open('a', -200), { id: 'a', at: 2, open: false, net: 50 }, open('b', 300), open('b', null)]);
+  assert.deepEqual(by.get('a'), { open: 2, unrealized: 500, trades: 1, wins: 1, net: 50, last: 2 });
+  assert.equal(by.get('b').unrealized, null);
+  assert.equal(sumTotals([by.get('a')]).unrealized, 500);
+  assert.equal(sumTotals(by.values()).unrealized, null);
 });
 
 test('reviewStats: curve, lowest point, drawdown from a peak, win/loss sums and days', () => {

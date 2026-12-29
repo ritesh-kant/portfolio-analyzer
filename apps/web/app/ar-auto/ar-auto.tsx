@@ -9,7 +9,7 @@ import { RefreshButton, Switch, field, link, tone } from '../../components/ar/ui
 import { type Preset, idOf, useArPresets } from '../../components/ar/use-ar-presets';
 import { SOURCE_NAMES } from '../../components/tv/location-funnel';
 import { LocationTag, TurnTags } from '../../components/tv/location-tag';
-import type { ArTradesResponse } from '../../lib/tv/ar-auto';
+import type { ArPrice, ArPricesResponse, ArTradesResponse } from '../../lib/tv/ar-auto';
 import { tradeLocation } from '../../lib/tv/ar-location';
 import { sumMoney, tradeMoney } from '../../lib/tv/ar-money';
 import type { PresetMarket } from '../../lib/tv/ar-presets';
@@ -36,7 +36,7 @@ import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { EquityCurve, PnlCalendar } from './overview';
 import { ReplayBar } from './replay-bar';
 import { TradeDetail } from './trade-detail';
-import { CHART, UNKNOWN, cash, groupOf, marketTypeOf, outcomeOf, presetName, timeOf, whenOf } from './trade-text';
+import { CHART, type Running, UNKNOWN, cash, groupOf, marketTypeOf, outcomeOf, presetName, priceTime, runningOf, timeOf, whenOf } from './trade-text';
 
 /**
  * AR auto: what the live presets are doing. One row per preset with its switch and its result for the chosen period;
@@ -44,6 +44,8 @@ import { CHART, UNKNOWN, cash, groupOf, marketTypeOf, outcomeOf, presetName, tim
  */
 
 const REFRESH_MS = 30_000;
+/** How often the prices of open trades are read. */
+const PRICES_MS = 5000;
 const PERIODS: [PeriodMode, string][] = [['week', 'This week'], ['month', 'This month'], ['all', 'All time'], ['custom', 'Choose dates']];
 const MARKETS: ['all' | PresetMarket, string][] = [['all', 'All'], ['futures', 'Futures'], ['stocks', 'Stocks']];
 const ACCOUNTS: Record<string, string> = { live: 'Live paper', 'nq-paper': 'NQ paper', replay: 'Replay test' };
@@ -54,6 +56,8 @@ const shortDay = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day:
 const wide = 'hidden sm:table-cell';
 const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
 const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
+/** The result column stays in view when the list is wider than its place. */
+const pinned = 'sticky right-0';
 const focus = 'rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7ea4ff]';
 const toggle = (on: boolean) => `min-h-8 rounded px-3 text-[13px] font-semibold ${on ? 'bg-[#2a2e39] text-white' : 'text-[#9598a1] hover:text-white'} ${focus}`;
 
@@ -73,6 +77,7 @@ export function ArAuto() {
   const { presets, live, error: presetError, reload, setLive } = useArPresets();
   const [account, setAccount] = useState<string | null>(null);
   const [res, setRes] = useState<ArTradesResponse | null>(null);
+  const [prices, setPrices] = useState<Record<string, ArPrice>>({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -130,6 +135,30 @@ export function ArAuto() {
     return () => clearInterval(timer);
   }, [refresh, reload]);
 
+  // prices only matter while something is open
+  const anyOpen = res?.trades.some((t) => t.status === 'open') ?? false;
+  useEffect(() => {
+    if (!account || !anyOpen) return;
+    const ctl = new AbortController();
+    const read = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const r = await fetch(`/api/chart/ar-auto/prices?account=${encodeURIComponent(account)}`, { cache: 'no-store', signal: ctl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        setPrices(((await r.json()) as ArPricesResponse).prices);
+      } catch {
+        // keep the last ones, shown with their time instead of as live
+        if (!ctl.signal.aborted) setPrices((old) => Object.fromEntries(Object.entries(old).map(([m, p]) => [m, { ...p, live: false }])));
+      }
+    };
+    void read();
+    const timer = setInterval(() => void read(), PRICES_MS);
+    return () => {
+      ctl.abort();
+      clearInterval(timer);
+    };
+  }, [account, anyOpen]);
+
   const setPeriod = (p: Period) => {
     setPeriodState(p);
     setDay('');
@@ -148,27 +177,35 @@ export function ArAuto() {
     return all.filter((t) => inRange(t, range) && (market === 'all' || marketTypeOf(t) === market));
   }, [all, period, market]);
 
+  /** The open trades whose price is known, by key. */
+  const running = useMemo(() => new Map(inPeriod.flatMap((t) => { const r = runningOf(t, prices); return r ? [[t.key, r] as const] : []; })), [inPeriod, prices]);
+
   const rows = useMemo<Row[]>(() => {
-    const totals = totalsByPreset(inPeriod.map((t) => ({ id: groupOf(t), at: tradeTimeMs(t), open: t.status === 'open', net: tradeMoney(t)?.net ?? null })));
+    const totals = totalsByPreset(inPeriod.map((t) => ({ id: groupOf(t), at: tradeTimeMs(t), open: t.status === 'open', net: tradeMoney(t)?.net ?? null, unrealized: running.get(t.key)?.money.net ?? null })));
     const saved = new Map((presets ?? []).map((p) => [idOf(p), p]));
     const lives = isLive ? (live?.lives ?? []).filter((l) => market === 'all' || l.market === market) : [];
-    const running = lives.map((l): Row => ({ id: idOf(l), name: l.name, market: l.market, since: l.appliedAt, totals: totals.get(idOf(l)) ?? NO_TOTALS, preset: saved.get(idOf(l)) }));
+    const liveRows = lives.map((l): Row => ({ id: idOf(l), name: l.name, market: l.market, since: l.appliedAt, totals: totals.get(idOf(l)) ?? NO_TOTALS, preset: saved.get(idOf(l)) }));
     const past = [...totals]
-      .filter(([id]) => !running.some((r) => r.id === id))
+      .filter(([id]) => !liveRows.some((r) => r.id === id))
       .sort(([, a], [, b]) => b.last - a.last)
       .map(([id, sums]): Row => {
         const t = inPeriod.find((x) => groupOf(x) === id)!;
         const name = id === UNKNOWN ? 'Preset not recorded' : id === CHART ? 'The chart’s settings' : t.preset!;
         return { id, name, market: marketTypeOf(t), since: null, totals: sums, preset: isLive ? saved.get(id) : undefined };
       });
-    return [...running, ...past];
-  }, [inPeriod, presets, live, isLive, market]);
+    return [...liveRows, ...past];
+  }, [inPeriod, running, presets, live, isLive, market]);
   const row = rows.find((r) => r.id === picked) ?? null;
 
   const mine = useMemo(() => (row ? inPeriod.filter((t) => groupOf(t) === row.id) : inPeriod), [inPeriod, row]);
   const currency = mine.find((t) => t.currency)?.currency;
   const closed = useMemo(() => mine.flatMap((t) => { const m = tradeMoney(t); return m ? [{ t, m }] : []; }), [mine]);
   const sum = useMemo(() => sumMoney(closed.map((c) => c.m)), [closed]);
+  const openTrades = useMemo(() => mine.filter((t) => t.status === 'open'), [mine]);
+  const openNow = openTrades.flatMap((t) => running.get(t.key) ?? []);
+  // unknown while one of them has no price: a part would read as the whole
+  const unrealized = openNow.length === openTrades.length ? openNow.reduce((a, r) => a + r.money.net, 0) : null;
+  const oldPrice = openNow.filter((r) => !r.price.live).sort((a, b) => a.price.at - b.price.at)[0]?.price;
   const stats = useMemo(() => reviewStats(closed.map(({ t, m }) => ({ key: t.key, day: t.day, at: tradeTimeMs(t), net: m.net }))), [closed]);
   const labels = useMemo(() => new Map(mine.map((t) => [t.key, `${t.market} ${t.dir}`])), [mine]);
 
@@ -283,17 +320,23 @@ export function ArAuto() {
           />
           {isLive && <div className="mt-3"><ArLivePanel /></div>}
 
-          {closed.length > 0 && (
+          {(closed.length > 0 || openTrades.length > 0) && (
             <section aria-label="Result" className="mt-5 grid rounded-lg border border-[#2a2e39] bg-[#171b26] md:grid-cols-[minmax(240px,28%)_minmax(0,1fr)]">
               <div className="border-b border-[#2a2e39] p-4 md:border-b-0 md:border-r">
                 <p className="truncate text-[12px] text-[#9598a1]">{row?.name ?? 'All presets'}</p>
                 <p className={`text-[28px] font-bold leading-9 tabular-nums ${tone(sum.net)}`}>{cash(sum.net, currency)}</p>
-                <p className="text-[12px] text-[#9598a1]">net after costs</p>
+                <p className="text-[12px] text-[#9598a1]">realized, net after costs</p>
+                {openTrades.length > 0 && (
+                  <p className="mt-2" title="What the open trades would make if closed at the last price, after costs">
+                    <span className={`text-[18px] font-bold tabular-nums ${unrealized == null ? 'text-[#9598a1]' : tone(unrealized)}`}>{unrealized == null ? '–' : cash(unrealized, currency)}</span>
+                    <span className="ml-2 text-[12px] text-[#9598a1]">unrealized, {openTrades.length} open{unrealized == null ? ', no price yet' : oldPrice ? `, price at ${priceTime(oldPrice)}` : ''}</span>
+                  </p>
+                )}
                 <dl className="mt-2">
                   {([
                     ['Before costs', cash(sum.gross, currency)],
                     ['Costs', cash(-sum.charges, currency)],
-                    ['Win rate', `${Math.round((100 * stats.wins) / closed.length)}% of ${closed.length}`],
+                    ['Win rate', closed.length ? `${Math.round((100 * stats.wins) / closed.length)}% of ${closed.length}` : '–'],
                     ['Largest fall', cash(stats.maxDrawdown, currency)],
                   ] as const).map(([label, value]) => (
                     <div key={label} className="flex justify-between gap-3 border-t border-[#2a2e39] py-2" title={label === 'Largest fall' ? 'From the highest running net to the lowest point after it' : undefined}>
@@ -312,7 +355,9 @@ export function ArAuto() {
                     ))}
                   </div>
                 </div>
-                {view === 'curve' ? (
+                {!closed.length ? (
+                  <p className="text-[#9598a1]">No closed trades yet.</p>
+                ) : view === 'curve' ? (
                   <EquityCurve stats={stats} cur={currency} labels={labels} selected={trade?.key ?? null} onSelect={open} />
                 ) : (
                   <PnlCalendar month={calendarMonth} onMonth={setMonth} days={stats.days} cur={currency} day={day} onDay={setDay} />
@@ -328,7 +373,7 @@ export function ArAuto() {
                 {day && <button type="button" onClick={() => setDay('')} className={link}>Only {shortDay(Date.parse(`${day}T12:00:00+05:30`))} · show all</button>}
               </div>
               {listed.length ? (
-                <TradeTable trades={listed} selected={trade?.key ?? null} onOpen={open} />
+                <TradeTable trades={listed} running={running} selected={trade?.key ?? null} onOpen={open} />
               ) : (
                 <p className="mt-2 text-[#9598a1]">{!all.length ? 'No trades yet.' : market === 'all' && !row ? 'No trades in this period.' : 'None in this period.'}</p>
               )}
@@ -343,7 +388,7 @@ export function ArAuto() {
             </section>
             {trade && (
               <aside ref={detail} aria-label="Selected trade" className="min-w-0 scroll-mt-20 rounded-lg border border-[#2a2e39] bg-[#171b26] p-4">
-                <TradeDetail key={trade.key} trade={trade} onOpen={showOnChart} />
+                <TradeDetail key={trade.key} trade={trade} running={running.get(trade.key) ?? null} onOpen={showOnChart} />
               </aside>
             )}
           </div>
@@ -385,6 +430,7 @@ function PresetTable({ rows, market, total, picked, currency, live, canTrade, bu
   const cells = (t: PresetTotals) => (
     <>
       <td className={`${td} ${wide} text-right`}>{t.open || '–'}</td>
+      <td className={`${td} ${wide} text-right ${t.open && t.unrealized != null ? tone(t.unrealized) : ''}`}>{t.open && t.unrealized != null ? cash(t.unrealized, currency) : '–'}</td>
       <td className={`${td} text-right`}>{t.trades}</td>
       <td className={`${td} ${wide} text-right`}>{share(t)}</td>
       <td className={`${td} text-right font-semibold ${t.trades ? tone(t.net) : ''}`}>{t.trades ? cash(t.net, currency) : '–'}</td>
@@ -401,6 +447,7 @@ function PresetTable({ rows, market, total, picked, currency, live, canTrade, bu
             <th scope="col" className={`${th} ${wide}`}>Market</th>
             {live && <th scope="col" className={`${th} ${wide}`}>Live since</th>}
             <th scope="col" className={`${th} ${wide} text-right`}>Open</th>
+            <th scope="col" className={`${th} ${wide} text-right`} title="What the open trades would make if closed at the last price, after costs">Unrealized</th>
             <th scope="col" className={`${th} text-right`}>Trades</th>
             <th scope="col" className={`${th} ${wide} text-right`}>Win rate</th>
             <th scope="col" className={`${th} text-right`}>Net<span className="hidden sm:inline"> after costs</span></th>
@@ -420,7 +467,7 @@ function PresetTable({ rows, market, total, picked, currency, live, canTrade, bu
               <th scope="row" className={`${td} max-w-[150px] truncate sm:max-w-[320px] text-left font-semibold ${live && r.since == null ? 'text-[#9598a1]' : 'text-[#d1d4dc]'}`}>
                 <button type="button" aria-current={picked === r.id ? 'true' : undefined} className={focus} title={r.name}>{r.name}</button>
               </th>
-              <td className={`${td} ${wide} text-[#9598a1]`}>{r.market === 'stocks' ? 'Stocks' : 'Futures'}</td>
+              <td className={`${td} ${wide} text-[#9598a1]`}>{MARKETS.find(([id]) => id === r.market)?.[1] ?? 'Crypto & gold'}</td>
               {live && <td className={`${td} ${wide} text-[#9598a1]`}>{r.since != null ? shortDay(r.since) : `Off, last trade ${shortDay(r.totals.last)}`}</td>}
               {cells(r.totals)}
               {live && (
@@ -445,7 +492,7 @@ function PresetTable({ rows, market, total, picked, currency, live, canTrade, bu
   );
 }
 
-function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selected: string | null; onOpen: (key: string) => void }) {
+function TradeTable({ trades, running, selected, onOpen }: { trades: BookedTrade[]; running: Map<string, Running>; selected: string | null; onOpen: (key: string) => void }) {
   return (
     <div className="mt-1 max-h-[780px] overflow-auto">
       <table className="w-full tabular-nums">
@@ -457,25 +504,26 @@ function TradeTable({ trades, selected, onOpen }: { trades: BookedTrade[]; selec
             <th scope="col" className={`${th} ${wide}`}>Side</th>
             <th scope="col" className={`${th} ${wide}`}>Location</th>
             <th scope="col" className={th}>Exit</th>
-            <th scope="col" className={`${th} text-right`}>Net</th>
+            <th scope="col" className={`${th} ${pinned} bg-[#131722] text-right`}>Net</th>
           </tr>
         </thead>
         <tbody>
           {trades.map((t) => {
-            const m = tradeMoney(t);
+            const open = running.get(t.key);
+            const m = open?.money ?? tradeMoney(t);
             const on = t.key === selected;
             const at = tradeLocation(t);
             return (
-              <tr key={t.key} onClick={() => onOpen(t.key)} className={`cursor-pointer border-b border-[#1f2430] ${on ? 'bg-[#1e2a4a]' : 'hover:bg-[#1e222d]'}`}>
+              <tr key={t.key} onClick={() => onOpen(t.key)} className={`cursor-pointer border-b border-[#1f2430] ${on ? 'bg-[#1e2a4a]' : 'bg-[#131722] hover:bg-[#1e222d]'}`}>
                 <td className={`${td} text-[#9598a1]`}>{whenOf(t)}</td>
                 <th scope="row" className={`${td} text-left font-semibold`}>
                   <button type="button" aria-current={on ? 'true' : undefined} aria-label={`${t.market}, show this trade`} className={focus}>{t.market}</button>
                 </th>
                 <td className={`${td} ${wide} max-w-[180px] truncate text-[#9598a1]`} title={presetName(t)}>{t.preset === undefined ? '–' : presetName(t)}</td>
                 <td className={`${td} ${wide}`}>{t.dir === 'long' ? 'Long' : 'Short'}</td>
-                <td className={`${td} ${wide}`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}<TurnTags trade={t} /></td>
+                <td className={`${td} ${wide} !whitespace-normal`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}<TurnTags trade={t} /></td>
                 <td className={td}>{outcomeOf(t)}</td>
-                <td className={`${td} text-right ${m ? tone(m.net) : 'text-[#9598a1]'}`}>{m ? cash(m.net, t.currency) : '–'}</td>
+                <td className={`${td} ${pinned} bg-inherit text-right ${m ? tone(m.net) : 'text-[#9598a1]'}`}>{m ? cash(m.net, t.currency) : '–'}{open && <span className="block text-[11px] text-[#9598a1]">unrealized{open.price.live ? '' : ` at ${priceTime(open.price)}`}</span>}</td>
               </tr>
             );
           })}

@@ -2,6 +2,7 @@ import type { ArStrategyCfg } from './ar-strategy.ts';
 import type { PresetMarket } from './ar-presets.ts';
 import type { ConfirmedLocation, RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade } from './recorded-futures.ts';
 import { tradeLevel } from './ar-location.ts';
+import { deltaByKey, deltaChartSymbol, deltaWindow, isDeltaKey } from './delta-market.ts';
 import type { TradeFocus } from './trade-focus.ts';
 
 /**
@@ -15,12 +16,14 @@ type Settings = Partial<ArStrategyCfg>;
 /** Days replayed by default. */
 export const DEFAULT_DAYS = 60;
 
-/** The days to replay: the last 60, everything, or two dates. `today` adds the session still running. */
+/** The days to replay: the last 60, everything, two dates, or only those downloaded from the exchange. `today` adds the session still running. */
 export interface DayRange {
-  mode: 'recent' | 'today' | 'all' | 'dates';
+  mode: 'recent' | 'today' | 'all' | 'dates' | 'downloaded';
   /** YYYY-MM-DD, inclusive ('' = open); used by 'dates'. */
   from: string;
   to: string;
+  /** Count sessions still running too, whatever the mode (the crypto tab: there is always one). */
+  live?: boolean;
 }
 
 export const DEFAULT_RANGE: DayRange = { mode: 'recent', from: '', to: '' };
@@ -28,24 +31,38 @@ export const DEFAULT_RANGE: DayRange = { mode: 'recent', from: '', to: '' };
 const istDay = (ms: number) => new Date(ms + 19_800_000).toISOString().slice(0, 10);
 
 /**
- * A session still running, or closed under 10 minutes ago (15:40 IST): its data keeps growing, so the server cannot
- * cache it and each run reloads it (~40 s per session). Left out unless asked for.
+ * A session still running, or closed under 10 minutes ago (15:40 IST; Delta: its own day): its data keeps growing, so
+ * the server cannot cache it and each run reloads it (~40 s per session). Left out unless asked for.
  */
-export function isLiveDay(day: string, now = Date.now()): boolean {
+export function isLiveSession({ day, key }: Pick<RecordedSession, 'day' | 'key'>, now = Date.now()): boolean {
+  if (isDeltaKey(key)) return deltaWindow(day).close + 600 > now / 1000;
   const ist = new Date(now + 19_800_000);
   return day === istDay(now) && ist.getUTCHours() * 60 + ist.getUTCMinutes() < 15 * 60 + 40;
 }
 
 /** The range as two dates ('' = open) and whether a running session counts. */
 export function rangeDays(range: DayRange, now = Date.now()): { from: string; to: string; live: boolean } {
-  if (range.mode === 'dates') return { from: range.from, to: range.to, live: !!range.to && range.to >= istDay(now) };
-  if (range.mode === 'all') return { from: '', to: '', live: false };
-  return { from: istDay(now - DEFAULT_DAYS * 86_400_000), to: '', live: range.mode === 'today' };
+  if (range.mode === 'dates') return { from: range.from, to: range.to, live: range.live || (!!range.to && range.to >= istDay(now)) };
+  if (range.mode === 'downloaded') return { from: '', to: '', live: false }; // finished days, whatever else is running
+  if (range.mode === 'all') return { from: '', to: '', live: !!range.live };
+  return { from: istDay(now - DEFAULT_DAYS * 86_400_000), to: '', live: range.live || range.mode === 'today' };
 }
 
 export function sessionsIn(sessions: RecordedSession[], range: DayRange, now = Date.now()): RecordedSession[] {
   const { from, to, live } = rangeDays(range, now);
-  return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (live || !isLiveDay(s.day, now)));
+  return sessions.filter((s) => (!from || s.day >= from) && (!to || s.day <= to) && (range.mode !== 'downloaded' || !!s.downloaded) && (live || !isLiveSession(s, now)));
+}
+
+/** What was downloaded, in words: "Gold 2 Jul – 11 Dec 2026, Bitcoin 11 Dec 2026"; null when nothing was. */
+export function downloadedText(sessions: RecordedSession[]): string | null {
+  const byMarket = new Map<string, string[]>();
+  for (const s of sessions) if (s.downloaded) byMarket.set(s.market, [...(byMarket.get(s.market) ?? []), s.day]);
+  const text = (day: string, year: boolean) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
+  const parts = [...byMarket].map(([market, days]) => {
+    const [first, last] = [days.sort()[0]!, days.at(-1)!];
+    return `${market} ${first === last ? '' : `${text(first, first.slice(0, 4) !== last.slice(0, 4))} – `}${text(last, true)}`;
+  });
+  return parts.join(', ') || null;
 }
 
 /** Changes when a total worked out from `sessions` would: another session, another day, or other strategy code. */
@@ -53,8 +70,8 @@ export const sessionsStamp = (sessions: RecordedSession[], version: string | nul
   `${sessions.length}.${sessions.reduce((last, s) => (s.day > last ? s.day : last), '')}.${(version ?? '').slice(-10)}`;
 
 export async function recordedInventory(market: PresetMarket, signal?: AbortSignal): Promise<RecordedInventory> {
-  const r = await fetch(market === 'stocks' ? `${ENDPOINT}?kind=stocks` : ENDPOINT, { signal });
-  if (!r.ok) throw new Error(`Could not list the recorded ${market}.`);
+  const r = await fetch(market === 'futures' ? ENDPOINT : `${ENDPOINT}?kind=${market}`, { signal });
+  if (!r.ok) throw new Error(`Could not list the recorded ${market === 'crypto' ? 'crypto and gold' : market}.`);
   return (await r.json()) as RecordedInventory;
 }
 
@@ -132,9 +149,12 @@ async function replayBatch(sessions: RecordedSession[], a: Settings, b: Settings
 
 // ── a result on the chart ──────────────────────────────────────────────────
 
-/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it, or the NSE stock. */
-export const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key'>) =>
-  session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : `${session.market}1!.NFO`;
+/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it, the NSE stock, or Delta's contract. */
+export const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key'>) => {
+  const delta = deltaByKey(session.key);
+  if (delta) return deltaChartSymbol(delta);
+  return session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : `${session.market}1!.NFO`;
+};
 
 const istClock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** "17 Dec 11:05", IST. */

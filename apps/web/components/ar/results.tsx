@@ -2,11 +2,14 @@
 
 import { useState } from 'react';
 import type { ArStrategyCfg, LocationSource, RefusalKey } from '../../lib/tv/ar-strategy';
+import { marginRate, peakMargin } from '../../lib/tv/recorded-capital';
 import {
   type ConfirmedLocation,
   DROP_STEPS,
   type FunnelRow,
   type RecordedComparison,
+  type RecordedSession,
+  type RecordedTrade,
   overlapOf,
   recordedFunnel,
   recordedLocations,
@@ -31,8 +34,65 @@ export const FIRST_TRADES = 50;
 export const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
 /** Columns a phone leaves out, so the result always fits. */
 export const wide = 'hidden sm:table-cell';
-export const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
-export const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
+export const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] font-normal text-[#9598a1]';
+export const td = 'whitespace-nowrap px-2 py-2.5';
+/** The labels in it wrap, so a narrow table keeps its last columns in sight. */
+export const placeCell = `px-2 py-2.5 ${wide}`;
+/** Units bought or sold: a Delta trade is a part of a coin or ounce. */
+const lot = (t: RecordedTrade) => (t.size ?? t.qty)?.toLocaleString('en-IN') ?? '–';
+/** "₹5.68 L": lakhs, short enough for a column. */
+const lakh = (n: number | null) => (n == null ? '–' : `₹${(n / 100_000).toFixed(2)} L`);
+const lotPrice = (t: RecordedTrade) => (t.entryPrice == null || t.qty == null ? null : t.entryPrice * t.qty);
+/** The deposit (margin) of the trade; the "Money needed" card is the most of these open at one time. */
+const deposit = (session: RecordedSession, t: RecordedTrade) => {
+  const [price, rate] = [lotPrice(t), marginRate(session)];
+  return price == null || rate == null ? null : price * rate;
+};
+const charges = (t: RecordedTrade) => (t.cost == null ? '–' : money(t.cost));
+
+/** Around a trade table: its width decides whether the lot's price and deposit are columns or lines in other cells. */
+export const tableBox = 'overflow-x-auto [container-type:inline-size]';
+const line = 'block text-[12px] font-normal text-[#9598a1]';
+/** The width the table needs for those two columns: more with one more column (compared, or the preset). */
+export const ROOM = {
+  usual: { cell: 'hidden [@container_(min-width:760px)]:table-cell', line: `${line} [@container_(min-width:760px)]:hidden` },
+  extra: { cell: 'hidden [@container_(min-width:840px)]:table-cell', line: `${line} [@container_(min-width:840px)]:hidden` },
+};
+type Room = (typeof ROOM)[keyof typeof ROOM];
+
+export function SizeHeads({ room }: { room: Room }) {
+  return (
+    <>
+      <th scope="col" className={`${th} ${wide} text-right`} title="Units in one lot: what each trade bought or sold">Lot size</th>
+      <th scope="col" className={`${th} ${room.cell} text-right`} title="The full price of one lot: entry price × lot size (1 L = ₹1,00,000)">Lot price</th>
+      <th scope="col" className={`${th} ${room.cell} text-right`} title="The deposit (margin) for one lot, estimated from typical rates. It is locked while the trade is open and freed when it closes. Your broker shows the exact amount">You pay</th>
+      <th scope="col" className={`${th} ${wide} text-right`} title="Brokerage, taxes and exchange fees for the buy and the sell, plus one tick of slippage on each. Already taken off the net">Charges</th>
+    </>
+  );
+}
+
+export function SizeCells({ session, trade, room }: { session: RecordedSession; trade: RecordedTrade; room: Room }) {
+  return (
+    <>
+      <td className={`${td} ${wide} text-right`}>{lot(trade)}</td>
+      <td className={`${td} ${room.cell} text-right`}>{lakh(lotPrice(trade))}</td>
+      <td className={`${td} ${room.cell} text-right`}>{lakh(deposit(session, trade))}</td>
+      <td className={`${td} ${wide} text-right`}>{charges(trade)}</td>
+    </>
+  );
+}
+
+const small = `${line} sm:hidden`;
+/** These columns where they do not fit: lines under the symbol, the exit and the net (named in the net's heading). */
+export const LotLines = ({ trade, room }: { trade: RecordedTrade; room: Room }) => (
+  <>
+    <span className={small}>Lot {lot(trade)}</span>
+    <span className={room.line}>Price {lakh(lotPrice(trade))}</span>
+  </>
+);
+export const DepositLine = ({ session, trade, room }: { session: RecordedSession; trade: RecordedTrade; room: Room }) => <span className={room.line}>Pay {lakh(deposit(session, trade))}</span>;
+export const PhoneCharges = ({ trade }: { trade: RecordedTrade }) => <span className={small}>{charges(trade)}</span>;
+export const NetHead = () => <th scope="col" className={`${th} text-right`}>Net<span className="block sm:hidden">Charges</span></th>;
 const chip = (on: boolean) =>
   `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
@@ -87,8 +147,21 @@ export function Results({ items, preset, compared, was, onOpen }: {
   const pct = (n: number) => `${Math.round(100 * n)}%`;
   const won = covered.flatMap((i) => i.b).filter((t) => t.net > 0).length;
   const lost = covered.flatMap((i) => i.b).filter((t) => t.net < 0).length;
+  // what the account had to hold, and the net as a share of it
+  const capital = (side: 'a' | 'b', net: number) => {
+    const peak = peakMargin(covered.map((i) => ({ session: i.session, trades: i[side] })));
+    return { value: peak ? money(Math.round(peak / 1000) * 1000) : '–', back: peak ? `${net < 0 ? '−' : ''}${Math.abs((100 * net) / peak).toFixed(1)}%` : '' };
+  };
+  const [capitalWas, capitalNow] = [capital('a', a.net), capital('b', b.net)];
   const cards: { name: string; value: string; note?: string; was: string; color?: string; hint?: string }[] = [
     { name: 'Net after costs', value: money(b.net), was: money(a.net), color: tone(b.net), hint: b.gross != null && b.costs != null ? `${money(b.gross)} before costs, ${money(b.costs)} costs` : undefined },
+    {
+      name: 'Money needed (est.)',
+      value: capitalNow.value,
+      note: capitalNow.back && `${capitalNow.back} return`,
+      was: capitalWas.back ? `${capitalWas.value} · ${capitalWas.back}` : '–',
+      hint: 'The deposit (margin) your account needs for the trades open at the same time, at its highest, one lot each. It is locked while a trade is open and freed when it closes. The return is the net as a share of it. Uses typical margin rates: check the current one with your broker',
+    },
     { name: 'Trades', value: String(b.count), was: String(a.count) },
     { name: 'Median per trade', value: b.count ? money(b.median) : '–', was: a.count ? money(a.median) : '–', color: b.count ? tone(b.median) : undefined, hint: 'Half the trades made more than this, half made less' },
     { name: 'Win rate', value: b.count ? pct(b.winRate) : '–', note: b.count ? `${won} won · ${lost} lost` : undefined, was: a.count ? pct(a.winRate) : '–' },
@@ -108,16 +181,15 @@ export function Results({ items, preset, compared, was, onOpen }: {
   const only = kinds.some((k) => k.kind === change) ? change : null;
   const listed = trades.filter((t) => (!at || t.trade.source === at) && (!only || changeOf(t) === only));
   const shown = all ? listed : listed.slice(0, FIRST_TRADES);
+  const room = compared ? ROOM.extra : ROOM.usual;
   return (
     <>
-      <dl className="mt-4 grid grid-cols-2 gap-y-4 rounded-lg border border-[#2a2e39] bg-[#171b26] px-4 py-3 sm:grid-cols-4">
+      <dl className="mt-4 grid grid-cols-2 gap-y-4 rounded-lg border border-[#2a2e39] bg-[#171b26] px-4 py-3 sm:grid-cols-5">
         {cards.map((c) => (
           <div key={c.name} title={c.hint}>
             <dt className="text-[12px] text-[#9598a1]">{c.name}</dt>
-            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>
-              {c.value}
-              {c.note && <span className="ml-2 inline-block text-[12px] font-normal leading-4 text-[#9598a1]">{c.note}</span>}
-            </dd>
+            <dd className={`text-[22px] font-bold leading-8 tabular-nums ${c.color ?? 'text-[#d1d4dc]'}`}>{c.value}</dd>
+            {c.note && <dd className="text-[12px] tabular-nums text-[#9598a1]">{c.note}</dd>}
             {compared && <dd className="text-[12px] tabular-nums text-[#9598a1]">{was}: {c.was}</dd>}
           </div>
         ))}
@@ -148,12 +220,13 @@ export function Results({ items, preset, compared, was, onOpen }: {
             )}
           </div>
           <LocationChips trades={own} picked={at} onPick={setPlace} />
-          <div className="overflow-x-auto">
+          <div className={tableBox}>
             <table className="w-full text-[13px] tabular-nums sm:min-w-[640px]">
               <thead>
                 <tr className="border-b border-[#363a45]">
                   {['Time', 'Symbol', 'Side', 'Location', 'Exit'].map((h) => <th key={h} scope="col" className={h === 'Side' || h === 'Location' ? `${th} ${wide}` : th}>{h}</th>)}
-                  <th scope="col" className={`${th} text-right`}>Net</th>
+                  <SizeHeads room={room} />
+                  <NetHead />
                   {compared && <th scope="col" className={`${th} ${wide} text-right`}>Compared</th>}
                 </tr>
               </thead>
@@ -168,9 +241,9 @@ export function Results({ items, preset, compared, was, onOpen }: {
                           {whenIst(trade.entry)}
                         </button>
                       </td>
-                      <td className={`${td} font-semibold`}>{session.market}</td>
+                      <td className={`${td} font-semibold`}>{session.market}<LotLines trade={trade} room={room} /></td>
                       <td className={`${td} ${wide}`}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
-                      <td className={`${td} ${wide}`} title={trade.location}>
+                      <td className={placeCell} title={trade.location}>
                         {trade.source ? SOURCE_NAMES[trade.source] : '–'}
                         <CounterTag against={trade.against} />
                         <ValueBiasTag bias={trade.valueBias} />
@@ -178,8 +251,9 @@ export function Results({ items, preset, compared, was, onOpen }: {
                         <TurnTags trade={trade} />
                         {overlap && <span className="ml-1"><OverlapTag kind={overlap} /></span>}
                       </td>
-                      <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}</td>
-                      <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}</td>
+                      <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}<DepositLine session={session} trade={trade} room={room} /></td>
+                      <SizeCells session={session} trade={trade} room={room} />
+                      <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}<PhoneCharges trade={trade} /></td>
                       {compared && (
                         <td className={`${td} ${wide} text-right ${!chart ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}`}>
                           {!chart ? 'New' : !variant ? 'Not taken' : same ? 'Same' : `Was ${money(chart.net)}`}
