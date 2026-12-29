@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type PresetMarket, isPresetMarket, presetId } from '../../lib/tv/ar-presets';
 import { arDefaults, arTimeZone, cfgFor, dropGamma, onShared, readShared, sameCfg, writeShared } from '../../lib/tv/ar-shared';
 import { type ArStrategyCfg, migrateLocations } from '../../lib/tv/ar-strategy';
@@ -71,12 +71,12 @@ const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> 
   },
 };
 
-/** The name offered for a copy: its own for crypto and gold, as a site without that tab lists them all under Futures. */
-const copyName = (name: string, to: PresetMarket) => (to === 'crypto' && !name.startsWith('crypto-') ? `crypto-${name}` : name);
+/** The name offered for a copy: "stocks-fib" from "fib", "futures-fib", "stock_fib" or "crypto-fib". */
+const copyName = (name: string, to: PresetMarket) => `${to}-${name.replace(/^(futures?|stocks?|crypto)[-_]/, '')}`;
 const COPY = Object.fromEntries(MARKETS.map((m) => [m.id, m.copy])) as Record<PresetMarket, string>;
 
 type Ask =
-  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset }
+  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset; /** Asked from the list: what is open stays open. */ stay?: boolean }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'update'; preset: Preset }
   | { kind: 'delete'; preset: Preset };
@@ -104,6 +104,10 @@ export function ArStrategyPage() {
   const [brokers, setBrokers] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [chartCfg, setChartCfg] = useState<Settings | null>(null);
+  /** The menu of a preset in the list, and where it opens. */
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The preset whose settings are shown while another one stays open: nothing is replayed for it. */
+  const [aside, setAside] = useState<string | null>(null);
   /** What an unsaved preset is compared with, when that was picked while editing it: else its own saved version. */
   const [against, setAgainst] = useState<{ id: string; pick: string } | null>(null);
   const setView = (patch: Partial<View> | ((v: View) => Partial<View>)) =>
@@ -140,9 +144,11 @@ export function ArStrategyPage() {
   const liveOf = (p: Pick<Preset, 'name' | 'market'>) => live?.lives.find((l) => presetId(l.name, l.market) === idOf(p));
   const canTrade = live?.traded.includes(market) ?? false;
   const selected = mine.find((p) => idOf(p) === view?.open[market]) ?? mine.find((p) => liveOf(p)) ?? mine[0] ?? null;
-  const draft = selected ? view?.drafts[idOf(selected)] : undefined;
-  const settings = draft ?? selected?.settings ?? null;
-  const unsaved = !!selected && !!draft && !sameCfg(full(draft), full(selected.settings));
+  /** A preset's settings with the edits not saved yet. */
+  const editedOf = (p: Preset): Settings => view?.drafts[idOf(p)] ?? p.settings;
+  const unsavedOf = (p: Preset) => !!view?.drafts[idOf(p)] && !sameCfg(full(editedOf(p)), full(p.settings));
+  const settings = selected && editedOf(selected);
+  const unsaved = !!selected && unsavedOf(selected);
 
   // compared with: an edited preset's own saved version, so the page shows what the edit did; otherwise what was picked,
   // else another preset that is live, else nothing
@@ -214,9 +220,21 @@ export function ArStrategyPage() {
     const [failed] = await Promise.all([store$.reload(), refresh().catch(() => setMessage({ text: 'The recorded sessions could not be read again.', bad: true }))]);
     if (failed) setMessage({ text: `The presets could not be refreshed: ${failed}`, bad: true });
   };
-  const open = (id: string) => setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
+  const open = (id: string) => {
+    setAside(null);
+    setView((v) => ({ open: { ...v.open, [market]: id }, together: { ...v.together, [market]: false } }));
+  };
+  /** Its settings, without opening it: what is on the right stays, and nothing is replayed. */
+  const showSettings = (p: Preset) => {
+    setAside(p === selected && !together ? null : idOf(p));
+    setView({ settings: true });
+  };
+  const closeSettings = () => {
+    setAside(null);
+    setView({ settings: false });
+  };
   const dropDraft = (id: string) => setView((v) => ({ drafts: Object.fromEntries(Object.entries(v.drafts).filter(([k]) => k !== id)) }));
-  const edit = (next: Settings) => selected && setView((v) => ({ drafts: { ...v.drafts, [idOf(selected)]: next } }));
+  const edit = (p: Preset, next: Settings) => setView((v) => ({ drafts: { ...v.drafts, [idOf(p)]: next } }));
   const resetToSaved = (p: Preset) => {
     dropDraft(idOf(p));
     setMessage({ text: `“${p.name}” is back to its saved settings.` });
@@ -233,11 +251,11 @@ export function ArStrategyPage() {
     } else if (openOnChart(focus)) setMessage(null);
     else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
-  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset } = {}) =>
+  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset; stay?: boolean } = {}) =>
     setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, ...more });
   const submitName = (name: string) => {
     if (ask?.kind !== 'name') return;
-    const { rename, from } = ask;
+    const { rename, from, stay } = ask;
     const next = { name, market: ask.market, settings: rename ? rename.settings : fullOf(ask.market, ask.settings) };
     void act(async () => {
       await store$.save(next, rename?.name);
@@ -246,15 +264,20 @@ export function ArStrategyPage() {
         const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
         if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
         if (from) delete drafts[idOf(from)]; // its unsaved changes are the new preset's now
+        if (rename) {
+          const renamed = (id: string | undefined) => (id === idOf(rename) ? idOf(next) : id);
+          return { open: { ...v.open, [market]: selected === rename ? idOf(next) : v.open[market] }, compare: { ...v.compare, [market]: renamed(v.compare[market]) }, drafts };
+        }
+        if (stay) return { drafts };
         return { market: next.market, open: { ...v.open, [next.market]: idOf(next) }, together: { ...v.together, [next.market]: false }, drafts };
       });
-    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”.`);
+      if (!stay) setAside(null);
+      else if (rename) setAside((id) => (id === idOf(rename) ? idOf(next) : id));
+    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”${next.market === market ? '' : ` in ${COPY[next.market]}`}.`);
   };
   const toggleLive = (p: Preset, on: boolean) => {
-    if (on) {
-      const d = view.drafts[idOf(p)];
-      setAsk({ kind: 'live', preset: p, settings: d ?? p.settings, unsaved: !!d && !sameCfg(full(d), full(p.settings)) });
-    } else void act(() => store$.setLive(p, false), offNote(live, p));
+    if (on) setAsk({ kind: 'live', preset: p, settings: editedOf(p), unsaved: unsavedOf(p) });
+    else void act(() => store$.setLive(p, false), offNote(live, p));
   };
 
   const liveCount = live?.lives.length ?? 0;
@@ -263,6 +286,35 @@ export function ArStrategyPage() {
   const diff = side && compared ? changes(arDefaults(market), compared.cfg, side.cfg) : [];
   const symbols = replay.items ? new Set(replay.items.map((i) => i.session.market)).size : 0;
   const livesFutures = live?.lives.filter((l) => l.market === 'futures') ?? [];
+
+  /** What can be done with a preset; from the list (`stay`) without opening it, or what comes of it. */
+  const actionsOf = (p: Preset, stay = false): MenuItem[] => {
+    const [on, edited, dirty] = [liveOf(p), editedOf(p), unsavedOf(p)];
+    const shown = p === selected && !together;
+    return [
+      ...(stay ? [['Settings', () => showSettings(p)] as const] : []),
+      ...(dirty ? [['Reset to saved', () => resetToSaved(p)] as const] : []),
+      // beside the open preset's name this has its own button, once nothing is left to save
+      ...(on?.outdated && (stay || dirty) ? [[dirty ? 'Make saved version live…' : 'Update live…', () => setAsk({ kind: 'update', preset: p })] as const] : []),
+      ['Save as new', () => askName('Save as a new preset', 'Save', `${p.name} 2`, edited, market, { from: p, stay })],
+      ['Rename', on ? null : () => askName('Rename preset', 'Rename', p.name, p.settings, market, { rename: p, stay })],
+      ...MARKETS.filter((m) => m.id !== market).map((m) => [`Copy to ${m.copy}`, () => askName(`Copy to ${m.copy}`, 'Copy', copyName(p.name, m.id), cfgFor(edited, market, m.id), m.id, { stay })] as const),
+      ['Use on the chart', () => {
+        writeShared(full(edited));
+        setChartCfg(readShared());
+        setMessage({ text: 'The chart’s AR Strategy now uses these settings.' });
+      }],
+      ...(shown ? [['Run again', () => runAgain(true)] as const] : []),
+      ['Delete', on ? null : () => setAsk({ kind: 'delete', preset: p })],
+    ];
+  };
+  const noteOf = (p: Preset) => (liveOf(p) ? 'Switch it off to rename or delete it.' : undefined);
+  const menuOf = menu && mine.find((p) => idOf(p) === menu.id);
+
+  // the settings on the right: of a preset picked in the list's menu, else of the open one
+  const beside = mine.find((p) => idOf(p) === aside);
+  const target = beside ?? (together ? null : selected);
+  const besideLive = beside && liveOf(beside);
 
   /** The days to replay, and how far that is. */
   const days = (
@@ -301,6 +353,7 @@ export function ArStrategyPage() {
               aria-current={m.id === market ? 'page' : undefined}
               onClick={() => {
                 setMessage(null);
+                setAside(null);
                 setView({ market: m.id });
               }}
               className={`min-h-11 whitespace-nowrap border-b-2 px-3 text-[14px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff] ${m.id === market ? 'border-[#2962ff] text-white' : 'border-transparent text-[#9598a1] hover:text-white'}`}
@@ -321,7 +374,7 @@ export function ArStrategyPage() {
       </div>
 
       <div className="flex flex-1 flex-col lg:flex-row">
-        <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[264px] lg:border-b-0 lg:border-r">
+        <aside aria-label={`${market} presets`} className="shrink-0 border-b border-[#2a2e39] py-3 lg:w-[288px] lg:border-b-0 lg:border-r">
           {market === 'crypto' && <DeltaRecorder />}
           <div className="flex items-center justify-between px-3.5">
             <h2 className="text-[14px] font-semibold text-white">{presetsOf} presets</h2>
@@ -333,7 +386,7 @@ export function ArStrategyPage() {
           <ul className="mt-1 max-h-[40vh] overflow-auto lg:max-h-none">
             {liveSides.length > 1 && (
               <li className={`border-b border-[#2a2e39] ${together ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
-                <button type="button" aria-current={together ? 'true' : undefined} onClick={() => setView((v) => ({ together: { ...v.together, [market]: true } }))} className="w-full px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                <button type="button" aria-current={together ? 'true' : undefined} onClick={() => { setAside(null); setView((v) => ({ together: { ...v.together, [market]: true } })); }} className="w-full px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
                   <span className="block text-[13px] font-semibold text-[#d1d4dc]">All live presets</span>
                   <TallyLine tally={sumTallies(liveSides.map((s) => tallyOf(s.cfg)))} />
                 </button>
@@ -344,10 +397,34 @@ export function ArStrategyPage() {
               const t = tallyOf(full(p.settings));
               const on = !!liveOf(p);
               return (
-                <li key={idOf(p)} className={`flex items-center gap-2 pr-3.5 ${shownHere ? 'bg-[#1e2a4a]' : 'hover:bg-[#1a1e29]'}`}>
-                  <button type="button" aria-current={shownHere ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 px-3.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
-                    <span className="block truncate text-[13px] font-semibold text-[#d1d4dc]" title={p.name}>{p.name}</span>
+                <li
+                  key={idOf(p)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenu({ id: idOf(p), x: e.clientX, y: e.clientY });
+                  }}
+                  className={`flex items-center gap-1.5 pr-3.5 ${shownHere ? 'bg-[#1e2a4a]' : menuOf === p ? 'bg-[#1a1e29]' : 'hover:bg-[#1a1e29]'}`}
+                >
+                  <button type="button" aria-current={shownHere ? 'true' : undefined} onClick={() => open(idOf(p))} className="min-w-0 flex-1 py-2 pl-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#7ea4ff]">
+                    <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[#d1d4dc]">
+                      <span className="truncate" title={p.name}>{p.name}</span>
+                      {unsavedOf(p) && <span role="img" aria-label="Changes not saved" title="Changes not saved" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5a623]" />}
+                    </span>
                     <TallyLine tally={t} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${p.name}: settings and more`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOf === p}
+                    title="Settings and more (or right-click)"
+                    onClick={(e) => {
+                      const at = e.currentTarget.getBoundingClientRect();
+                      setMenu(menuOf === p ? null : { id: idOf(p), x: at.left, y: at.bottom + 4 });
+                    }}
+                    className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-[#9598a1] hover:bg-[#2a2e39] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff]"
+                  >
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="8" cy="13" r="1.4" /></svg>
                   </button>
                   <Switch
                     on={on}
@@ -423,24 +500,8 @@ export function ArStrategyPage() {
                       Update live…
                     </button>
                   )}
-                  <button type="button" aria-pressed={view.settings} onClick={() => setView({ settings: !view.settings })} className={`${button} ${view.settings ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
-                  <More
-                    items={[
-                      ...(unsaved ? [['Reset to saved', () => resetToSaved(selected)] as const] : []),
-                      ...(unsaved && outdated ? [['Make saved version live…', () => setAsk({ kind: 'update', preset: selected })] as const] : []),
-                      ['Save as new', () => askName('Save as a new preset', 'Save', `${selected.name} 2`, settings, market, { from: selected })],
-                      ['Rename', liveHere ? null : () => askName('Rename preset', 'Rename', selected.name, selected.settings, market, { rename: selected })],
-                      ...MARKETS.filter((m) => m.id !== market).map((m) => [`Copy to ${m.copy}`, () => askName(`Copy to ${m.copy}`, 'Copy', copyName(selected.name, m.id), cfgFor(settings, market, m.id), m.id)] as const),
-                      ['Use on the chart', () => {
-                        writeShared(full(settings));
-                        setChartCfg(readShared());
-                        setMessage({ text: 'The chart’s AR Strategy now uses these settings.' });
-                      }],
-                      ['Run again', () => runAgain(true)],
-                      ['Delete', liveHere ? null : () => setAsk({ kind: 'delete', preset: selected })],
-                    ]}
-                    note={liveHere ? 'Switch it off to rename or delete it.' : undefined}
-                  />
+                  <button type="button" aria-pressed={view.settings && !beside} onClick={() => (view.settings && !beside ? closeSettings() : showSettings(selected))} className={`${button} ${view.settings && !beside ? 'bg-[#2a2e39]' : ''}`}>Settings</button>
+                  <More items={actionsOf(selected)} note={noteOf(selected)} />
                 </div>
               </div>
 
@@ -475,35 +536,43 @@ export function ArStrategyPage() {
           )}
         </div>
 
-        {view.settings && selected && settings && !together && (
+        {view.settings && target && (
           <aside aria-label="Settings" className="fixed inset-y-0 right-0 z-30 flex w-[min(420px,100vw)] flex-col border-l border-[#2a2e39] bg-[#131722] shadow-2xl xl:sticky xl:inset-auto xl:top-16 xl:z-0 xl:h-[calc(100vh-4rem)] xl:shrink-0 xl:shadow-none">
             <div className="flex items-center justify-between border-b border-[#2a2e39] px-4 py-2.5">
-              <h2 className="text-[14px] font-semibold text-white">Settings</h2>
-              <label className="ml-auto mr-3 flex cursor-pointer items-center gap-1.5 text-[12px] text-[#9598a1]">
+              <h2 className="min-w-0 truncate text-[14px] font-semibold text-white" title={beside?.name}>{beside ? beside.name : 'Settings'}</h2>
+              <label className="ml-auto mr-3 flex shrink-0 pl-3 cursor-pointer items-center gap-1.5 text-[12px] text-[#9598a1]">
                 <input type="checkbox" checked={view.explain} onChange={(e) => setView({ explain: e.target.checked })} className="accent-[#2962ff]" />
                 Explain each setting
               </label>
-              <button type="button" aria-label="Close settings" onClick={() => setView({ settings: false })} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
+              <button type="button" aria-label="Close settings" onClick={closeSettings} className="min-h-8 rounded px-2 text-[18px] text-[#b2b5be] hover:text-white">×</button>
             </div>
-            {unsaved && (
-              <div className="flex items-center justify-between gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#f5a623]">
-                Changes not saved
-                <button type="button" disabled={busy} onClick={() => resetToSaved(selected)} className={`${link} min-h-8 px-1`}>Reset to saved</button>
+            {unsavedOf(target) ? (
+              <div className="flex items-center gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#f5a623]">
+                <span className="mr-auto">Changes not saved</span>
+                <button type="button" disabled={busy} onClick={() => resetToSaved(target)} className={`${link} min-h-8 px-1`}>Reset to saved</button>
+                {/* the open preset is saved beside its name */}
+                {beside && <button type="button" disabled={busy} onClick={() => void act(() => saveNow(beside, editedOf(beside)), `Saved “${beside.name}”.`)} className={primary}>Save</button>}
+              </div>
+            ) : beside && besideLive?.outdated && (
+              <div className="flex items-center justify-between gap-3 border-b border-[#2a2e39] px-4 py-2 text-[13px] text-[#9598a1]">
+                Live: {appliedOn(besideLive.appliedAt)} version
+                <button type="button" disabled={busy} onClick={() => setAsk({ kind: 'update', preset: beside })} className={goLive}>Update live…</button>
               </div>
             )}
             <div className={`min-h-0 flex-1 overflow-auto px-4 py-2 ${view.explain ? '' : 'ar-brief'}`} data-tv-ui>
               <ArStrategyFields
-                key={idOf(selected)}
-                cfg={{ ...makeIndicator('arstrat', []), arStrat: settings }}
+                key={idOf(target)}
+                cfg={{ ...makeIndicator('arstrat', []), arStrat: editedOf(target) }}
                 timeZone={arTimeZone(market)}
-                baseline={compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: selected.settings, label: 'changed' }}
-                onChange={(c) => edit({ ...(c.arStrat ?? {}) })}
+                baseline={!beside && compared && compareId !== 'saved' ? { cfg: compared.cfg, label: 'different' } : { cfg: target.settings, label: 'changed' }}
+                onChange={(c) => edit(target, { ...(c.arStrat ?? {}) })}
               />
             </div>
           </aside>
         )}
       </div>
 
+      {menu && menuOf && <PresetMenu key={`${menu.id}:${menu.x}:${menu.y}`} name={menuOf.name} x={menu.x} y={menu.y} items={actionsOf(menuOf, true)} note={noteOf(menuOf)} onClose={() => setMenu(null)} />}
       {brokers && <Brokers onClose={() => setBrokers(false)} />}
       {ask?.kind === 'name' && (
         <NameDialog
@@ -535,7 +604,7 @@ export function ArStrategyPage() {
           preset={ask.preset}
           running={liveOf(ask.preset)}
           changed={changes(arDefaults(market), full(liveOf(ask.preset)?.cfg ?? {}), full(ask.preset.settings))}
-          unsaved={!!view.drafts[idOf(ask.preset)] && !sameCfg(full(view.drafts[idOf(ask.preset)]!), full(ask.preset.settings))}
+          unsaved={unsavedOf(ask.preset)}
           live={live}
           busy={busy}
           onClose={() => setAsk(null)}
@@ -611,7 +680,73 @@ function Empty({ market, futures, onNew, onCopy }: { market: PresetMarket; futur
   );
 }
 
-function More({ items, note }: { items: readonly (readonly [string, (() => void) | null])[]; note?: string }) {
+/** A label and what it does; null = not now. */
+type MenuItem = readonly [string, (() => void) | null];
+const menuBox = 'w-52 rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[13px] shadow-xl';
+const menuItem = 'block min-h-9 w-full px-3 text-left hover:bg-[#2a2e39] disabled:text-[#5d606b] disabled:hover:bg-transparent';
+
+/** The menu of a preset in the list, at the pointer or under its button: over the page, as the list itself scrolls. */
+function PresetMenu({ name, x, y, items, note, onClose }: { name: string; x: number; y: number; items: MenuItem[]; note?: string; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const before = document.activeElement;
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)), top: Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)) });
+    el.focus({ preventScroll: true });
+    const away = (e: Event) => {
+      const on = e.target instanceof Element ? e.target : null;
+      // its own button closes it by itself
+      if (!on || !(el.contains(on) || on.closest('[aria-haspopup="menu"]'))) close.current();
+    };
+    const gone = () => close.current();
+    document.addEventListener('mousedown', away);
+    window.addEventListener('scroll', away, true);
+    window.addEventListener('resize', gone);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      window.removeEventListener('scroll', away, true);
+      window.removeEventListener('resize', gone);
+      if (el.contains(document.activeElement) && before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
+  }, [x, y]);
+  const keys = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      return onClose();
+    }
+    const all = [...ref.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const now = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = { ArrowDown: now + 1, ArrowUp: now < 0 ? all.length - 1 : now - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    all[(next + all.length) % all.length]?.focus();
+  };
+  return (
+    <div ref={ref} role="menu" aria-label={name} tabIndex={-1} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()} style={at} className={`fixed z-40 outline-none ${menuBox}`}>
+      {items.map(([label, run]) => (
+        <button
+          key={label}
+          type="button"
+          role="menuitem"
+          disabled={!run}
+          onClick={() => {
+            onClose();
+            run?.();
+          }}
+          className={`${menuItem} focus-visible:bg-[#2a2e39] focus-visible:outline-none`}
+        >
+          {label}
+        </button>
+      ))}
+      {note && <p className="px-3 py-1.5 text-[12px] text-[#9598a1]">{note}</p>}
+    </div>
+  );
+}
+
+function More({ items, note }: { items: MenuItem[]; note?: string }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (e: Event) => {
@@ -629,7 +764,7 @@ function More({ items, note }: { items: readonly (readonly [string, (() => void)
   return (
     <details ref={ref} className="relative">
       <summary aria-label="More" className={`${button} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>•••</summary>
-      <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[13px] shadow-xl">
+      <div className={`absolute right-0 top-full z-20 mt-1 ${menuBox}`}>
         {items.map(([label, run]) => (
           <button
             key={label}
@@ -639,7 +774,7 @@ function More({ items, note }: { items: readonly (readonly [string, (() => void)
               if (ref.current) ref.current.open = false;
               run?.();
             }}
-            className="block min-h-9 w-full px-3 text-left hover:bg-[#2a2e39] disabled:text-[#5d606b] disabled:hover:bg-transparent"
+            className={menuItem}
           >
             {label}
           </button>
