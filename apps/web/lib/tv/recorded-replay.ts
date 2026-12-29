@@ -39,7 +39,7 @@ export function replayRecorded(
 ): Replayed {
   const costs = costsOf(key);
   const priced = inRupees(contract);
-  const result = run(cfg, (price) => costPoints(costs, price, priced), prior);
+  const result = run(cfg, (price) => costPoints(costs, price, priced), prior, true);
   const inSession = result.trades.filter((trade) => trade.entryIndex >= firstToday);
   // one location counts once however often price tested it that session: reached, and confirmed if any test was
   const seen = new Map<string, { source: LocationSource; dir: 'long' | 'short'; where: string; confirmed: boolean; traded: boolean; net: number; tradeAt: number; against?: string; valueBias?: 'with' | 'against'; mtfBias?: 'with' | 'against' | 'mixed'; trendUsed?: number; wrongVwap?: number; why?: RefusalKey; note?: string; whyAt: number }>();

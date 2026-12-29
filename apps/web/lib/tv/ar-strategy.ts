@@ -11,11 +11,11 @@ import {
   type ChopRead,
   arMarket,
   candlesPerDay,
-  chopReads,
+  chopReader,
   choppiness,
   dayRangeRatio,
   RANGE_ROWS,
-  relativeVolume,
+  relativeVolumeReader,
   environment,
   sessionAnchoredFrom,
   structureLeg,
@@ -1876,6 +1876,9 @@ export function growRangeProfile(bars: Bar[], a: number, b: number, rows: number
   return p;
 }
 
+/** `rangeValueAt`: the value area of candles a…b, by a and b, for the side-by-side runs that follow the same legs. */
+type RangeValues = Map<number, { val: number; vah: number }>;
+
 /** Where a leg's location starts: past value inside the zone (`touchEdge`, `fibValue: 'range'`), else its 0.705. */
 const nearEdge = (l: Leg): number => l.touchEdge ?? l.zoneNear;
 
@@ -1884,17 +1887,23 @@ const nearEdge = (l: Leg): number => l.touchEdge ?? l.zoneNear;
  * swing to then, never less than the leg itself), and with it `insideValue` and, under `requireOutsideValue`, the
  * price at which the zone counts as reached. A touched leg keeps what it had at the touch.
  */
-export function rangeValueAt(leg: Leg, bars: Bar[], i: number, cfg: Pick<ArStrategyCfg, 'valueRows' | 'requireOutsideValue'>) {
+export function rangeValueAt(leg: Leg, bars: Bar[], i: number, cfg: Pick<ArStrategyCfg, 'valueRows' | 'requireOutsideValue'>, seen?: RangeValues) {
   if (leg.touchIndex != null || leg.dead) return;
   const a = Math.min(leg.from.index, leg.to.index);
   const b = Math.max(leg.from.index, leg.to.index, Math.min(i - 1, bars.length - 1));
-  const p = growRangeProfile(bars, a, b, Math.max(cfg.valueRows, RANGE_ROWS), leg.rangeProfile);
-  if (!p) return;
-  leg.rangeProfile = p;
-  const { vaLo, vaHi } = valueAreaOf(p.vol);
+  const key = a * bars.length + b;
+  let area = seen?.get(key);
+  if (!area) {
+    // a profile left behind by an edge read from `seen` catches up here, candle by candle: the same sums either way
+    const p = growRangeProfile(bars, a, b, Math.max(cfg.valueRows, RANGE_ROWS), leg.rangeProfile);
+    if (!p) return;
+    leg.rangeProfile = p;
+    const { vaLo, vaHi } = valueAreaOf(p.vol);
+    area = { val: p.lo + vaLo * p.step, vah: p.lo + (vaHi + 1) * p.step };
+    seen?.set(key, area);
+  }
+  const { val, vah } = area;
   const up = leg.dir === 'up';
-  const val = p.lo + vaLo * p.step;
-  const vah = p.lo + (vaHi + 1) * p.step;
   const edge = up ? val : vah;
   leg.valueEdge = edge;
   // the part of the zone past value: below VAL for a discount (long) zone, above VAH for a premium (short) zone
@@ -2200,9 +2209,11 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   const failure = c.levelFailure && (gammaOn || sessOrWeek);
   if (failure) sources.push({ ...only(false, gammaOn, sessOrWeek), valueMigration: false, valueStack: false, levelFailure: true });
   if (sources.length < 2) return runArStrategyOne(bars, opts);
+  // the sources differ only in which locations they trade: the trend, the swings and the profiles are the same for all of them
+  const shared = new Map<string, unknown>();
   return mergeZoneRuns(
     bars,
-    sources.map((p, k) => runArStrategyOne(bars, { ...opts, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1, compositeNote: c.compositeLevels === true })),
+    sources.map((p, k) => runArStrategyOne(bars, { ...opts, shared, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1, compositeNote: c.compositeLevels === true })),
     { allowOverlap: c.allowOverlap === true },
   );
 }
@@ -2291,6 +2302,9 @@ export function mergeZoneRuns(bars: Bar[], runs: ArStrategyResult[], opts: { all
   return { reads, trades, skips, pending, ends };
 }
 
+/** A check nobody asked for (`decisionsOnly`). */
+const UNREAD: Check = { state: 'wait', text: '' };
+
 function runArStrategyOne(
   bars: Bar[],
   opts: {
@@ -2305,6 +2319,13 @@ function runArStrategyOne(
      * another location's setup.
      */
     failureOnly?: boolean;
+    /**
+     * Trades, skips and ends only, exactly as without it: `reads` stays empty, and a candle's checklist is built only
+     * when an entry is decided on it. For replays, which show no checklists.
+     */
+    decisionsOnly?: boolean;
+    /** Side by side: what the runs read alike (swings, trend, profiles), worked out by the first that asks. Set by `runArStrategy`. */
+    shared?: Map<string, unknown>;
     /** Side by side: write the 30-day composite on this run's location line though another run trades it (`compositeLevels`). */
     compositeNote?: boolean;
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
@@ -2383,39 +2404,46 @@ function runArStrategyOne(
   const locName = (l: Leg): string => (l.level ? `${nounOf(l)} ${levelName(l.level)}${l.fail ? ' (failed defence)' : ''}` : legName(l, { bars, tz: shownTz, sessionStart: 0 }));
   if (bars.length < 3) return { reads, trades, skips };
 
-  const pivots = swings(bars, cfg.swingMult).pivots;
-  const bias = biasAsOf(bars, chartSecs, timeZone, cfg.swingMult, cfg.trendRule);
+  const shared = opts.shared ?? new Map<string, unknown>();
+  /** A read every side-by-side run makes alike: it may not depend on a setting `only` changes, and nothing may edit it. */
+  const once = <T>(key: string, make: () => T): T => {
+    if (!shared.has(key)) shared.set(key, make());
+    return shared.get(key) as T;
+  };
+  const rangeValues = once<RangeValues>('rangeValues', () => new Map());
+  const pivots = once('pivots', () => swings(bars, cfg.swingMult).pivots);
+  const bias = once('bias', () => biasAsOf(bars, chartSecs, timeZone, cfg.swingMult, cfg.trendRule));
   // his week range at each candle (null with range: 'swing')
-  const weeks = cfg.range !== 'swing' ? weekRanges(bars, cfg.rangeDays, cfg.rangeAnchor === 'swing') : null;
+  const weeks = cfg.range !== 'swing' ? once('weeks', () => weekRanges(bars, cfg.rangeDays, cfg.rangeAnchor === 'swing')) : null;
   const swingLegs = cfg.range !== 'week';
   const structural = cfg.envRule === 'structure';
-  const envs1h = structural ? null : envAsOf(bars, chartSecs, timeZone, 3600, cfg.envWindow);
-  const envs4h = structural ? null : envAsOf(bars, chartSecs, timeZone, 14400, cfg.envWindow4h);
+  const env1hAt = (i: number) => (structural ? null : once('env1h', () => envAsOf(bars, chartSecs, timeZone, 3600, cfg.envWindow))[i]!);
+  const env4hAt = (i: number) => (structural ? null : once('env4h', () => envAsOf(bars, chartSecs, timeZone, 14400, cfg.envWindow4h))[i]!);
   const structOn = (mult: number) => (tf: Bar[]) =>
     structureReads(tf, swings(tf, mult).pivots, 0.25, 14, { hold: cfg.breakHolds, equalMult: cfg.equalSwings });
   // the structure timeframe: 4h (his) unless `structTf` says otherwise; the 1h is shown beside it when it is another one
   const structSecs = cfg.structTf > 0 ? cfg.structTf : 14400;
   const tf = tfName(structSecs);
-  const struct4h = structural ? tfAsOf(bars, chartSecs, timeZone, structSecs, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult)) : null;
+  const struct4h = structural ? once('struct', () => tfAsOf(bars, chartSecs, timeZone, structSecs, structOn(cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult))) : null;
   // `…TrendUsed`: the structure timeframe's last confirmed move, read only when a location asks for it
   const usedOn = LOCATION_SOURCES.some((s) => turnModesOf(cfg, s).used !== 'off');
-  const moves4h = structural && usedOn ? tfAsOf(bars, chartSecs, timeZone, structSecs, (b) => trendMoves(b, swings(b, cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult).pivots)) : null;
-  const struct1h = structural && structSecs !== 3600 ? tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)) : null;
-  const dayRange =
+  const moves4h = structural && usedOn ? once('moves', () => tfAsOf(bars, chartSecs, timeZone, structSecs, (b) => trendMoves(b, swings(b, cfg.swing4hMult > 0 ? cfg.swing4hMult : cfg.swingMult).pivots))) : null;
+  const struct1hAt = (i: number) => (structural && structSecs !== 3600 ? (once('struct1h', () => tfAsOf(bars, chartSecs, timeZone, 3600, structOn(cfg.swingMult)))[i] ?? null) : null);
+  const dayRangeAt = (i: number) =>
     structural && cfg.chopRule === 'day'
-      ? tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone)))
+      ? (once('dayRange', () => tfAsOf(bars, chartSecs, timeZone, 3600, (tf) => dayRangeRatio(tf, candlesPerDay(tf, timeZone))))[i] ?? null)
       : null;
-  const chop = structural && cfg.chopRule === 'hour' ? chopReads(bars, tz, chartSecs, 3600, 20, 5, opts.volumeSince ?? 0) : null;
+  const chop = structural && cfg.chopRule === 'hour' ? once('chop', () => chopReader(bars, tz, chartSecs, 3600, 20, 5, opts.volumeSince ?? 0)) : null;
   /** Structure rule: why candle i is choppy (no trade), or null. */
-  const chopIx = structural && cfg.chopRule === 'index' ? choppiness(bars, 14, Math.max(3600, chartSecs)) : null;
+  const chopIx = structural && cfg.chopRule === 'index' ? once('chopIndex', () => choppiness(bars, 14, Math.max(3600, chartSecs))) : null;
   const chopNote = (i: number): string | null =>
     chop
-      ? hourChop(chop[i] ?? null, cfg, bars[i]!.time, chartSecs, shownTz)
+      ? hourChop(chop(i), cfg, bars[i]!.time, chartSecs, shownTz)
       : chopIx
         ? indexChop(chopIx[i] ?? null, cfg)
-        : dayChop(dayRange?.[i] ?? null, cfg);
-  const a14 = atr(bars, 14);
-  const rvol = cfg.minVolume > 0 ? relativeVolume(bars, tz, chartSecs, 1800, 20, 5, opts.volumeSince ?? 0) : null;
+        : dayChop(dayRangeAt(i), cfg);
+  const a14 = once('atr', () => atr(bars, 14));
+  const rvol = cfg.minVolume > 0 ? once('volume', () => relativeVolumeReader(bars, tz, chartSecs, 1800, 20, 5, opts.volumeSince ?? 0)) : null;
   const legs = new Map<string, Leg>();
   let known = 0; // pivots confirmed so far
   let active: Leg | null = null;
@@ -2486,8 +2514,17 @@ function runArStrategyOne(
   /** `sessionLevels`: the previous session's levels, by the start of the session they apply to; their zones by level and side. */
   const sLevels = new Map<number, SessionLevel[]>();
   const sLegs = new Map<string, Leg>();
+  /** A level's two keys in `sLegs`, written once: a level object belongs to one session, and is looked up at every candle of it. */
+  const levelKeys = new Map<object, { up: string; down: string }>();
+  const levelKey = (l: { name: string }, start: string, at: number, dir: 'up' | 'down') => {
+    let k = levelKeys.get(l);
+    if (!k) levelKeys.set(l, (k = { up: `${start}${at}|${l.name}|up`, down: `${start}${at}|${l.name}|down` }));
+    return k[dir];
+  };
   /** `levelFailure`: the mirror zones, by the key of the level zone they came from. */
   const failLegs = new Map<string, Leg>();
+  /** Those of `failLegs` still alive (a level's zone never comes back to life), oldest first. */
+  let liveFails: Leg[] = [];
   /** `levelFailureKey`: the zone that first touched each level in a session. */
   const firstTouch = new Map<string, string>();
   /** `ibLevels`: the zones on today's first-hour range, by session and setup. */
@@ -2600,19 +2637,19 @@ function runArStrategyOne(
           break;
         }
       }
-      lv = from >= 0 ? previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows, cfg.sessionProfile === 'ticks' ? profileTape() : undefined, cfg.sessionLvn === true) : [];
+      lv = from >= 0 ? once(`session ${ss}`, () => previousSessionLevels(bars, opts.fineBars ?? null, chartSecs, from, to, cfg.valueRows, cfg.sessionProfile === 'ticks' ? profileTape() : undefined, cfg.sessionLvn === true)) : [];
       sLevels.set(ss, lv);
     }
     return lv;
   };
   const mtfMode = mtfBiasMode(cfg);
   /** `mtfBias`: the read at a candle's close (closed candles of every timeframe only). */
-  const mtfAt = mtfMode === 'off' ? null : mtfReader(bars, chartSecs, timeZone);
+  const mtfAt = mtfMode === 'off' ? null : (i: number) => once('mtf', () => mtfReader(bars, chartSecs, timeZone))(i);
   const vmOn = cfg.valueMigration === true;
   /** `valueMigration`: the read for the session starting at `ss`, from the finished sessions before it (memoised). */
   const migrations = new Map<number, ValueMigration | null>();
   const migrationAt = (ss: number): ValueMigration | null => {
-    if (!migrations.has(ss)) migrations.set(ss, valueMigrationAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows));
+    if (!migrations.has(ss)) migrations.set(ss, once(`migration ${ss}`, () => valueMigrationAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows)));
     return migrations.get(ss)!;
   };
   const vsOn = cfg.valueStack === true;
@@ -2646,7 +2683,7 @@ function runArStrategyOne(
   const weekVas = new Map<number, WeeklyLevels | null>();
   const weekAt = (ss: number, asOf: number): WeeklyLevels | null => {
     if (!weekVas.has(asOf))
-      weekVas.set(asOf, wkOn ? weeklyLevelsAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, RANGE_ROWS), wkMode, asOf) : null);
+      weekVas.set(asOf, wkOn ? once(`week ${asOf}`, () => weeklyLevelsAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, RANGE_ROWS), wkMode, asOf)) : null);
     return weekVas.get(asOf)!;
   };
   /**
@@ -2666,7 +2703,7 @@ function runArStrategyOne(
   /** `compositeLevels`: the composite as read at candle `asOf` of the session starting at `ss`, finished candles only (memoised). */
   const composites = new Map<number, CompositeRead>();
   const compositeAt = (ss: number, asOf: number): CompositeRead => {
-    if (!composites.has(asOf)) composites.set(asOf, compositeLevelsAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, COMPOSITE_ROWS), asOf));
+    if (!composites.has(asOf)) composites.set(asOf, once(`composite ${asOf}`, () => compositeLevelsAt(bars, opts.fineBars ?? null, chartSecs, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, COMPOSITE_ROWS), asOf)));
     return composites.get(asOf)!;
   };
   /**
@@ -2769,7 +2806,7 @@ function runArStrategyOne(
   const devPocAt = (i: number): number | null => {
     if (!devPocs.has(i)) {
       const long = bars[i]!.time + chartSecs - bars[sessionStart]!.time >= VM_FLIP_MINUTES * 60;
-      const p = long ? profileOver(bars, opts.fineBars ?? null, chartSecs, sessionStart, i, cfg.valueRows, VALUE_AREA) : null;
+      const p = long ? once(`day ${i}`, () => profileOver(bars, opts.fineBars ?? null, chartSecs, sessionStart, i, cfg.valueRows, VALUE_AREA)) : null;
       devPocs.set(i, p ? p.pocPrice : null);
     }
     return devPocs.get(i)!;
@@ -3020,7 +3057,7 @@ function runArStrategyOne(
         const wasDead = l.dead != null;
         const fvgUntouched = l.fvg != null && !wasDead && l.touchIndex == null;
         // his range profile grows with every candle until the zone is reached (`fibValue: 'range'`)
-        if (cfg.fibValue === 'range' && (l.noun === 'swing' || l.noun === 'week range') && !l.level) rangeValueAt(l, bars, j, cfg);
+        if (cfg.fibValue === 'range' && (l.noun === 'swing' || l.noun === 'week range') && !l.level) rangeValueAt(l, bars, j, cfg, rangeValues);
         stepLeg(l, bars, j);
         if (l.fvg && !wasDead) {
           // "checking whether this area is actually inefficient or if price already traded heavily there" (34Mh 9:25):
@@ -3086,7 +3123,7 @@ function runArStrategyOne(
           const [from, to] = weekPivots(bars, r, i);
           weekLeg = makeLeg(bars, from, to, cfg.valueRows, cfg.zone, 'week range');
           weekLeg.knownAt = to.confirmedAt;
-          if (cfg.fibValue === 'range') rangeValueAt(weekLeg, bars, weekLeg.seen + 1, cfg);
+          if (cfg.fibValue === 'range') rangeValueAt(weekLeg, bars, weekLeg.seen + 1, cfg, rangeValues);
           legs.set(key, weekLeg);
         }
       }
@@ -3109,9 +3146,12 @@ function runArStrategyOne(
         const memoKey = `${dir}|${sessionStart}|${prevSessionStart}|${known}`;
         if (memoKey !== structMemo.key) {
           structMemo.key = memoKey;
-          structMemo.pair =
-            structureLeg(inRange(sessionStart, Infinity), dir) ??
-            (sessionStart > 0 ? structureLeg(inRange(prevSessionStart, sessionStart), dir) : null);
+          structMemo.pair = once(
+            `leg ${memoKey}`,
+            () =>
+              structureLeg(inRange(sessionStart, Infinity), dir) ??
+              (sessionStart > 0 ? structureLeg(inRange(prevSessionStart, sessionStart), dir) : null),
+          );
         }
         pair = structMemo.pair;
       } else {
@@ -3135,7 +3175,7 @@ function runArStrategyOne(
           l = makeLeg(bars, pair[0], pair[1], cfg.valueRows, cfg.zone);
           // known from its end swing's confirmation (it may be picked up later, e.g. when the trend turns)
           l.knownAt = Math.max(pair[0].confirmedAt, pair[1].confirmedAt);
-          if (cfg.fibValue === 'range') rangeValueAt(l, bars, l.seen + 1, cfg);
+          if (cfg.fibValue === 'range') rangeValueAt(l, bars, l.seen + 1, cfg, rangeValues);
           legs.set(key, l);
         }
         swingLeg = l;
@@ -3248,7 +3288,7 @@ function runArStrategyOne(
       for (const l of lv) {
         for (const dir of ['up', 'down'] as const) {
           if (cfg.sessionLevels !== 'on' && !isVm(l.name, dir)) continue;
-          const key = `s${sessionStart}|${l.name}|${dir}`;
+          const key = levelKey(l, 's', sessionStart, dir);
           let s = sLegs.get(key) ?? null;
           const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
           if ((!s || again) && side(l.price) === dir) {
@@ -3331,7 +3371,7 @@ function runArStrategyOne(
       const side = (p: number) => (ref > p + sBand ? 'up' : ref < p - sBand ? 'down' : null);
       for (const l of wk.levels) {
         for (const dir of ['up', 'down'] as const) {
-          const key = `w${wkAsOf}|${l.name}|${dir}`;
+          const key = levelKey(l, 'w', wkAsOf, dir);
           let s = sLegs.get(key) ?? null;
           const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
           if ((!s || again) && side(l.price) === dir) {
@@ -3560,8 +3600,16 @@ function runArStrategyOne(
     const baseLevelLegs = [...gammaLegs, ...sessLegs, ...ibLegs, ...fvgLegs];
     // a failure-only run trades no level itself: its zones are followed to see which were closed through
     const allLevelLegs = opts.failureOnly ? [] : [...baseLevelLegs];
-    if (cfg.levelFailure) for (const m of failLegs.values()) if (!m.dead) allLevelLegs.push(m);
-    for (const l of new Set([keepActive ? active : null, weekLeg, swingLeg, ...baseLevelLegs, ...allLevelLegs])) if (l) bring(l);
+    if (liveFails.length) {
+      liveFails = liveFails.filter((m) => !m.dead);
+      allLevelLegs.push(...liveFails);
+    }
+    // one that is in two of these lists is brought twice, and the second time does nothing
+    if (keepActive) bring(active!);
+    if (weekLeg) bring(weekLeg);
+    if (swingLeg) bring(swingLeg);
+    for (const l of baseLevelLegs) bring(l);
+    for (const l of allLevelLegs) bring(l);
     // `levelFailure`: a level touched and closed through this candle, after at least one candle of defence, becomes
     // a location for the other side (the defenders failed)
     if (cfg.levelFailure) {
@@ -3578,6 +3626,7 @@ function runArStrategyOne(
         if (l.trades > 0 || !l.level || l.vm || l.vs || l.fvg || l.eq || l.cp || l.mk || l.fail || failLegs.has(`${l.key}|fail`)) continue;
         const m = makeFailureLeg({ ...l, touchIndex: touched, outsideTouch: undefined }, bars, i);
         failLegs.set(m.key, m);
+        liveFails.push(m);
         allLevelLegs.push(m);
       }
     }
@@ -3688,65 +3737,70 @@ function runArStrategyOne(
     else if (leg?.noun === 'week range' || (!leg && cfg.range === 'both')) trend = weekTrend;
     else if (structural) trend = legTrend;
 
-    // ── the four steps at this candle ──
-    // gamma notes for a Fib zone's location line: a major level inside the zone, and the nearest level being watched
-    let stacked: string | undefined;
-    let watching: string | undefined;
-    // gamma 'off' is context only: the same fresh snapshot names levels in the location line, and decides nothing
-    const ctxSnap = gSnap ?? (cfg.gamma === 'off' ? freshSnap(i) : null);
-    if (ctxSnap && leg && !leg.level && !leg.dead) {
-      const [lo, hi] = [Math.min(leg.zoneNear, leg.zoneFar), Math.max(leg.zoneNear, leg.zoneFar)];
-      const inside = levelsOf(ctxSnap).filter((l) => isMajor(l) && l.price >= lo && l.price <= hi);
-      if (inside.length) stacked = `${inside.map(levelName).join(', ')} inside the zone: his "location within location"`;
-    }
-    if (cfg.gamma === 'off' && ctxSnap) {
-      const near = levelsOf(ctxSnap)
-        .filter(isMajor)
-        .sort((x, y) => Math.abs(b.close - x.price) - Math.abs(b.close - y.price))[0];
-      if (near)
-        watching = `gamma context: ${levelName(near)} ${Math.abs(b.close - near.price).toFixed(2)} ${near.price >= b.close ? 'above' : 'below'}`;
-    }
-    if (levelLegs.length && !leg?.level) {
-      const g = levelLegs.filter((l) => !l.dead).sort((x, y) => Math.abs(b.close - x.zoneNear) - Math.abs(b.close - y.zoneNear))[0];
-      if (g?.level)
-        watching = `${nounOf(g)} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
-    }
-    const gammaEnv = (l: Leg): Check => {
-      const ext = extendedMove(l, movesNow(sessionStart > 0 ? bars[sessionStart - 1]!.close : null), dayMoves, cfg);
-      if (structural) {
-        const s4 = struct4h![i];
-        const choppy = chopNote(i);
-        return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `${tf} ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg, ext, s4 ?? null);
+    // ── the four steps at this candle ── (built now, or with `decisionsOnly` only once an entry is decided on it)
+    let mtf = null as MtfRead | null;
+    const buildChecks = (): Record<StepKey, Check> => {
+      // gamma notes for a Fib zone's location line: a major level inside the zone, and the nearest level being watched
+      let stacked: string | undefined;
+      let watching: string | undefined;
+      // gamma 'off' is context only: the same fresh snapshot names levels in the location line, and decides nothing
+      const ctxSnap = gSnap ?? (cfg.gamma === 'off' ? freshSnap(i) : null);
+      if (ctxSnap && leg && !leg.level && !leg.dead) {
+        const [lo, hi] = [Math.min(leg.zoneNear, leg.zoneFar), Math.max(leg.zoneNear, leg.zoneFar)];
+        const inside = levelsOf(ctxSnap).filter((l) => isMajor(l) && l.price >= lo && l.price <= hi);
+        if (inside.length) stacked = `${inside.map(levelName).join(', ')} inside the zone: his "location within location"`;
       }
-      const [e1, e4] = [envs1h![i], envs4h![i]];
-      const choppy = e1?.env === 'compression' || e4?.env === 'compression' ? 'choppy on the 1h/4h, no trade' : null;
-      return gammaEnvCheck(l, e1 && e4 ? trend : null, `1h trend ${trendWord[trend]}`, choppy, cfg, ext);
+      if (cfg.gamma === 'off' && ctxSnap) {
+        const near = levelsOf(ctxSnap)
+          .filter(isMajor)
+          .sort((x, y) => Math.abs(b.close - x.price) - Math.abs(b.close - y.price))[0];
+        if (near)
+          watching = `gamma context: ${levelName(near)} ${Math.abs(b.close - near.price).toFixed(2)} ${near.price >= b.close ? 'above' : 'below'}`;
+      }
+      if (levelLegs.length && !leg?.level) {
+        const g = levelLegs.filter((l) => !l.dead).sort((x, y) => Math.abs(b.close - x.zoneNear) - Math.abs(b.close - y.zoneNear))[0];
+        if (g?.level)
+          watching = `${nounOf(g)} ${levelName(g.level)}: ${g.dir === 'up' ? 'long if sellers' : 'short if buyers'} fail there, ${Math.abs(b.close - g.level.price).toFixed(2)} away`;
+      }
+      const gammaEnv = (l: Leg): Check => {
+        const ext = extendedMove(l, movesNow(sessionStart > 0 ? bars[sessionStart - 1]!.close : null), dayMoves, cfg);
+        if (structural) {
+          const s4 = struct4h![i];
+          const choppy = chopNote(i);
+          return gammaEnvCheck(l, s4 ? s4.dir : null, s4 ? `${tf} ${dirWord[s4.dir]} (${s4.why})` : '', choppy, cfg, ext, s4 ?? null);
+        }
+        const [e1, e4] = [env1hAt(i), env4hAt(i)];
+        const choppy = e1?.env === 'compression' || e4?.env === 'compression' ? 'choppy on the 1h/4h, no trade' : null;
+        return gammaEnvCheck(l, e1 && e4 ? trend : null, `1h trend ${trendWord[trend]}`, choppy, cfg, ext);
+      };
+      const checks: Record<StepKey, Check> = {
+        environment: leg?.level
+          ? gammaEnv(leg)
+          : structural
+            ? structureCheck(struct4h![i] ?? null, struct1hAt(i), chopNote(i), trend, leg, cfg, tf)
+            : envCheck(env1hAt(i)!, env4hAt(i)!, trend, leg, cfg),
+        location: alsoWatching(locationCheck(leg, b, cfg, { bars, tz: shownTz, sessionStart, stacked, watching }), leg, weekLeg, swingLeg),
+        path: pathCheck(leg, b.close, avrAt(avr, i), market),
+        confirmation: !leg
+          ? { state: 'wait', text: 'no zone yet' }
+          : leg.dead
+            ? { state: 'wait', text: 'no live zone (see Location)' }
+            : { state: 'wait', text: 'waiting for price to reach the zone' },
+      };
+      if (leg?.fibHost && !leg.dead) {
+        const where = `inside ${fibZoneText(leg.fibHost)}: his "location within location"`;
+        const c = checks.location;
+        checks.location = { ...c, text: `${c.text} · ${where}`, ...(c.lines ? { lines: [...c.lines, { state: 'pass' as CheckState, text: where }] } : {}) };
+      }
+      if (rvol) checks.environment = volumeCheck(checks.environment, rvol(i), cfg.minVolume, b.time, chartSecs, shownTz);
+      if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
+      mtf = mtfAt ? mtfAt(i) : null;
+      if (cpNote) checks.location = compositeNote(checks.location, sessionStart > 0 ? compositeAt(sessionStart, wkAsOf) : null, b.close);
+      if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close, cfg.valueMigrationFlip === true ? readAt(i, true) : null);
+      if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close, stackOptsOf(cfg));
+      return checks;
     };
-    const checks: Record<StepKey, Check> = {
-      environment: leg?.level
-        ? gammaEnv(leg)
-        : structural
-          ? structureCheck(struct4h![i] ?? null, struct1h?.[i] ?? null, chopNote(i), trend, leg, cfg, tf)
-          : envCheck(envs1h![i]!, envs4h![i]!, trend, leg, cfg),
-      location: alsoWatching(locationCheck(leg, b, cfg, { bars, tz: shownTz, sessionStart, stacked, watching }), leg, weekLeg, swingLeg),
-      path: pathCheck(leg, b.close, avrAt(avr, i), market),
-      confirmation: !leg
-        ? { state: 'wait', text: 'no zone yet' }
-        : leg.dead
-          ? { state: 'wait', text: 'no live zone (see Location)' }
-          : { state: 'wait', text: 'waiting for price to reach the zone' },
-    };
-    if (leg?.fibHost && !leg.dead) {
-      const where = `inside ${fibZoneText(leg.fibHost)}: his "location within location"`;
-      const c = checks.location;
-      checks.location = { ...c, text: `${c.text} · ${where}`, ...(c.lines ? { lines: [...c.lines, { state: 'pass' as CheckState, text: where }] } : {}) };
-    }
-    if (rvol) checks.environment = volumeCheck(checks.environment, rvol[i]!, cfg.minVolume, b.time, chartSecs, shownTz);
-    if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
-    const mtf = mtfAt ? mtfAt(i) : null;
-    if (cpNote) checks.location = compositeNote(checks.location, sessionStart > 0 ? compositeAt(sessionStart, wkAsOf) : null, b.close);
-    if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close, cfg.valueMigrationFlip === true ? readAt(i, true) : null);
-    if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close, stackOptsOf(cfg));
+    const checks: Record<StepKey, Check> = opts.decisionsOnly ? { environment: UNREAD, location: UNREAD, path: UNREAD, confirmation: UNREAD } : buildChecks();
     if (open) {
       checks.confirmation = { state: 'pass', text: `in a ${open.dir} from ${open.entry.toFixed(2)}` };
     } else if (pending) {
@@ -3787,6 +3841,7 @@ function runArStrategyOne(
         skips.push({ index: i, price: bars[i]!.close, dir: long ? 'long' : 'short', step: 'confirmation', reason: `confirmed at the ${hhmm(cfg.flatAt)} ${market.clock} flat time: no time left for the trade` });
         retire(leg, 'used', i);
       } else {
+        if (opts.decisionsOnly) Object.assign(checks, buildChecks());
         checks.confirmation = { state: 'pass', text: waitText };
         const decision = decide(checks, cfg);
         const dir = long ? 'long' : 'short';
@@ -3975,6 +4030,7 @@ function runArStrategyOne(
       }
     }
 
+    if (opts.decisionsOnly) continue;
     // written last, so another check's refusal never quotes it
     if (mtf) checks.environment = mtfNote(checks.environment, mtf, mtfMode);
     const planNow = cfg.gamma === 'levels' && cfg.gammaPlan > 0 ? gPlans.get(sessionStart) : undefined;
@@ -5406,12 +5462,8 @@ export function migrationBias(week: VaStep | null, session: VaStep | null): Valu
 }
 
 /** Monday-based week number of a unix time on `tz`'s calendar. */
-const weekFmt = new Map<string, Intl.DateTimeFormat>();
 function weekOf(t: number, tz: string): number {
-  let f = weekFmt.get(tz);
-  if (!f) weekFmt.set(tz, (f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })));
-  const [y, m, d] = f.format(new Date(t * 1000)).split('-').map(Number);
-  const day = Date.UTC(y!, m! - 1, d!) / 86400000;
+  const day = Math.floor(wallClock(t, tz) / 86400);
   // 1 Jan 1970 was a Thursday: +3 puts each Monday at the start of a week
   return Math.floor((day + 3) / 7);
 }

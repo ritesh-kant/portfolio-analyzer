@@ -241,10 +241,14 @@ export function prepareRun(
   // the trader books without slippage (a paper fill is at its price): charges only, as /ar-auto prices them
   const nse = data.contract.currency == null || data.contract.currency === '₹';
   const costCfg = { instrument: delta ? delta.costs : nse ? (isMcxKey(data.contract.key) ? 'MCXFUT' : 'NSEFUT') : 'NQ', contracts: 1, commission: null, slipTicks: 0, lot: nse ? data.contract.lotSize : null };
-  /** `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`). */
+  /**
+   * `prior`: the previous session's volume steps when the caller loaded them itself (defaults to `data.priorTicks`).
+   * `decisionsOnly`: the same trades without the per-candle checklists (`runArStrategy`).
+   */
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
-  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps']) => runArStrategy(bars, {
+  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => runArStrategy(bars, {
+    decisionsOnly,
     costPoints: priceCost,
     minutes: closedMinutes,
     timeZone,
