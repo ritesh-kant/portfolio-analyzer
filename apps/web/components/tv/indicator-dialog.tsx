@@ -669,7 +669,7 @@ const GROUP_KEYS = {
     ...LOCATION_TURN_KEYS,
     'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
   ],
-  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
+  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
   exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'],
@@ -949,7 +949,7 @@ export function ArStrategyFields({
       ].filter(Boolean).join(' · ');
   const flowName = {
     tree: 'His decision tree (aggression fails, delta flips)',
-    range: `Selling into the low fails, buying after it ≥ ${Math.round((v.rangeShare ?? 0.25) * 100)}% of it${v.rangePast ? ', close above the low candle' : ''} (test)`,
+    range: `Selling into the low fails, buying after it ≥ ${Math.round((v.rangeShare ?? 0.25) * 100)}% of it${v.rangePast ? ', close above the low candle' : ''}${v.rangeLeaves === true ? ', close out of the zone' : ''}${v.rangeEffort === true ? ', a hard push' : ''}${v.rangeWick === true ? ', selling read in the wicks' : ''}${v.rangeLastPush === true ? ', latest push only' : ''} (test)`,
     range2: `Selling that moved price ≤ ${r1(v.range2Move ?? 0.5)} × ATR holds the low, buying after it ≥ ${Math.round((v.range2Share ?? 0.25) * 100)}% of it closes above the low candle (v2, test)`,
     minute: `On 1-minute candles: selling that moved price ≤ ${r1(v.range2Move ?? 0.5)} × their ATR holds the low, buying ≥ ${Math.round((v.range2Share ?? 0.25) * 100)}% of it closes above that candle (test)`,
     video: 'One absorption candle (POC in the wick)',
@@ -2146,7 +2146,7 @@ export function ArStrategyFields({
         })}
       </Group>
       <Group title="Confirmation (footprint)" {...group('confirmation')} summary={confirmationPlan}>
-        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare'], <>
+        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Rule
           <select
@@ -2193,6 +2193,23 @@ export function ArStrategyFields({
               onChange={(n) => set({ rangeShare: Math.min(500, n) / 100 })}
             />
             <Check label="Also close above the low candle's high" changed={changed('rangePast')} checked={v.rangePast ?? false} onChange={(on) => set({ rangePast: on })} />
+            <Check label="Also close up and out of the zone" changed={changed('rangeLeaves')} checked={v.rangeLeaves === true} onChange={(on) => set({ rangeLeaves: on })} />
+            <Check label="Only after a hard push" changed={changed('rangeEffort')} checked={v.rangeEffort === true} onChange={(on) => set({ rangeEffort: on })} />
+            {v.rangeEffort === true && (
+              <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+                The candles of the failed push trade at least {r1(v.absorbVol)}× the usual volume on average, and at least{' '}
+                {Math.round(v.flipShare * 100)}% of it is net selling. Our numbers: he asks for effort, without one. They are the
+                same two as in the rule &quot;Our thresholds&quot;; choose that rule to change them.
+              </div>
+            )}
+            <Check label="Read the selling in the lower wicks" changed={changed('rangeWick')} checked={v.rangeWick === true} onChange={(on) => set({ rangeWick: on })} />
+            <Check label="Judge only the latest push" changed={changed('rangeLastPush')} checked={v.rangeLastPush === true} onChange={(on) => set({ rangeLastPush: on })} />
+            {v.rangeLastPush === true && (
+              <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+                When a whole candle stayed outside the zone and price then came back, the count starts again there. The stop
+                stays past the lowest low since the first touch.
+              </div>
+            )}
             <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
               Test rule, chart only: the AR auto trader keeps his decision tree. Absorption = the selling summed from the
               touch to the low; the shift = the buying summed from the candle after the low (mirror for shorts). Tested

@@ -637,6 +637,9 @@ then any single candle with delta our way and a green close. So a +910 candle af
 
 `flowRule: 'range'` (ours) reads both over stretches: selling summed from the touch to the low; buying summed from
 the candle after the low to now, ≥ `rangeShare` × that selling (optional `rangePast`: close above the low candle's high).
+Four more options, all off and chart only (2026-12-24, video-review findings F-025 to F-028): `rangeLeaves` (close our way and out of
+the zone), `rangeEffort` (the failed push was hard: `absorbVol`, `flipShare`), `rangeWick` (the push read from the wick rows),
+`rangeLastPush` (only the push since price last came back to the zone).
 21 recorded-tick sessions (30 Nov–2 Dec), `footprint: 'ticks'`:
 
 | Rule | Trades | Total R | Median | Stops | Breakevens |

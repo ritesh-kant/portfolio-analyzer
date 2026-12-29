@@ -370,6 +370,34 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   /** `flowRule: 'range'`: the confirming candle must also close past the low candle's high (the result). */
   rangePast: boolean;
   /**
+   * `flowRule: 'range'`, chart-only test, off by default (2026-12-24, F-025): the confirming candle must also have left
+   * the level: it closes our way (above its open for a long) and past the zone's near edge, the edge price reaches
+   * first. His "aggressive and gets a result" (`CG5Lf8MGjt0` 6:03, `eFWFD_fpW1Q` 17:44; the close back past the level:
+   * `CG5Lf8MGjt0` 3:20). OURS: that "the level" is the whole band, read at the candle's close; he gives no distance.
+   */
+  rangeLeaves: boolean;
+  /**
+   * `flowRule: 'range'`, chart-only test, off by default (2026-12-24, F-026): the failed push must have been hard. Its
+   * candles trade on average at least `absorbVol` × the usual volume before its first candle, and its net selling is at
+   * least `flipShare` of the volume it is measured on (`CG5Lf8MGjt0` 14:31, `WEHgjZhg5bI` 9:19: without heavy
+   * participation it is exhaustion, not absorption). Both numbers are OURS; he gives none.
+   */
+  rangeEffort: boolean;
+  /**
+   * `flowRule: 'range'`, chart-only test, off by default (2026-12-24, F-027): the push is the net selling in the
+   * footprint rows of the lower wicks (a row's middle below the candle's body) of the push's candles, not the candles'
+   * totals (`WEHgjZhg5bI` 10:11, `A9EfGw52UvI` 14:21). The turn is still read from the totals. OURS: that "the extreme"
+   * is everything past the body, and adding up the wicks of all the push's candles.
+   */
+  rangeWick: boolean;
+  /**
+   * `flowRule: 'range'`, chart-only test, off by default (2026-12-24, F-028): each push at the level is judged by itself.
+   * The push starts at the latest candle that came back to the zone after a candle that stayed wholly outside it; what
+   * came before is forgotten (`CG5Lf8MGjt0` 12:42, the drop back 2:05). `confirmWithin` still counts from the first
+   * touch, and the stop stays past the extreme since the first touch. OURS: that one candle outside is a "drop back".
+   */
+  rangeLastPush: boolean;
+  /**
    * `flowRule: 'range2'` (v2 of 'range', built 2026-12-20 after checking 'range' against [O 17:36–22:04]): both of his
    * conditions with the result measured. Absorption = the net selling of the candles ending at the low over which
    * price closed at most `range2Move` × ATR 14 lower (effort that got no result; selling on the way down that WAS
@@ -1189,6 +1217,10 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   flipPastAgg: false,
   rangeShare: 0.25,
   rangePast: false,
+  rangeLeaves: false,
+  rangeEffort: false,
+  rangeWick: false,
+  rangeLastPush: false,
   oneCandle: false,
   range2Share: 0.25,
   range2Move: 0.5,
@@ -4002,15 +4034,27 @@ function runArStrategyOne(
    * (highest high for a short), whose summed delta is selling: effort that ended without a lower low after it. The
    * shift = the candles after that low up to this one: summed delta on our side, at least `rangeShare` × that selling,
    * and (`rangePast`) this candle closes past the low candle's high: the other side is aggressive and gets a result.
+   * Tests, each off by default (see the settings): `rangeLastPush` moves the start from the touch to the latest return to
+   * the zone, `rangeWick` reads the push from the wick rows, `rangeEffort` asks that it was hard, `rangeLeaves` that this
+   * candle closed our way and out of the zone.
    */
   function rangeRead(i: number, leg: Leg, side: FlowSide): { flow: TradeFlow | null; text: string } {
     const long = side === 'long';
     const who = long ? 'selling' : 'buying';
     const t0 = leg.touchIndex!;
-    let e = t0;
+    const near = nearEdge(leg);
+    // `rangeLastPush`: the latest candle that reached the zone again after one since the touch wholly outside it
+    let s = t0;
+    if (cfg.rangeLastPush === true) {
+      for (let k = i; k > t0 + 1 && s === t0; k--) {
+        if (long ? bars[k]!.low <= near && bars[k - 1]!.low > near : bars[k]!.high >= near && bars[k - 1]!.high < near) s = k;
+      }
+    }
+    const wick = cfg.rangeWick === true;
+    let e = s;
     // a strictly lower low (higher high) moves the extreme: an equal low is the low holding, as in stepLeg and the tree
     // rule (2026-12-09: 23 Nov 5m, 11:00 and 11:05 both 25640.00 made the 11:05 recovery candle count as selling)
-    for (let k = t0 + 1; k <= i; k++) if (long ? bars[k]!.low < bars[e]!.low : bars[k]!.high > bars[e]!.high) e = k;
+    for (let k = s + 1; k <= i; k++) if (long ? bars[k]!.low < bars[e]!.low : bars[k]!.high > bars[e]!.high) e = k;
     let missing = 0;
     for (let k = t0; k <= i; k++) if (!fps?.[k]) missing++;
     if (missing) {
@@ -4020,16 +4064,43 @@ function runArStrategyOne(
     leg.flowNoData = false;
     let push = 0;
     let pushVol = 0;
-    for (let k = t0; k <= e; k++) {
-      push += long ? -fps![k]!.delta : fps![k]!.delta;
+    // the volume the push's delta was measured on: the candles' footprints, or (`rangeWick`) their wick rows
+    let measured = 0;
+    for (let k = s; k <= e; k++) {
+      const f = fps![k]!;
       pushVol += bars[k]!.volume;
+      if (!wick) {
+        push += long ? -f.delta : f.delta;
+        measured += f.total;
+        continue;
+      }
+      const body = long ? Math.min(bars[k]!.open, bars[k]!.close) : Math.max(bars[k]!.open, bars[k]!.close);
+      for (const r of f.levels) {
+        // a row's price is its bottom
+        const mid = r.price + f.step / 2;
+        if (long ? !(mid < body) : !(mid > body)) continue;
+        push += long ? r.bid - r.ask : r.ask - r.bid;
+        measured += r.bid + r.ask;
+      }
     }
     const sgn = (n: number) => `${n >= 0 ? '+' : '−'}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
     const span = (a: number, b: number) => (a === b ? fmtTime(bars[a]!.time, shownTz) : `${fmtTime(bars[a]!.time, shownTz)}–${fmtTime(bars[b]!.time, shownTz)}`);
     const extText = long ? 'low' : 'high';
-    if (!(push > 0)) return { flow: null, text: `in the zone; no net ${who} into the ${extText} (${span(t0, e)}: delta ${sgn(long ? -push : push)})` };
-    const aggText = `${who} ${span(t0, e)} (delta ${sgn(long ? -push : push)} on ${Math.round(pushVol).toLocaleString('en-US')}) held the ${extText} ${(long ? bars[e]!.low : bars[e]!.high).toFixed(2)}`;
-    if (i === e) return { flow: null, text: `in the zone; ${who} ${span(t0, e)} still making a new ${extText}` };
+    const inWicks = wick ? ` in the ${long ? 'lower' : 'upper'} wicks` : '';
+    const again = s > t0 ? `back in the zone since ${fmtTime(bars[s]!.time, shownTz)}, a new push` : 'in the zone';
+    if (!(push > 0)) return { flow: null, text: `${again}; no net ${who}${inWicks} into the ${extText} (${span(s, e)}: delta ${sgn(long ? -push : push)})` };
+    const aggText = `${s > t0 ? 'new push: ' : ''}${who}${inWicks} ${span(s, e)} (delta ${sgn(long ? -push : push)} on ${Math.round(wick ? measured : pushVol).toLocaleString('en-US')}) held the ${extText} ${(long ? bars[e]!.low : bars[e]!.high).toFixed(2)}`;
+    if (i === e) return { flow: null, text: `${again}; ${who} ${span(s, e)} still making a new ${extText}${s > t0 ? ' of this push' : ''}` };
+    if (cfg.rangeEffort === true) {
+      const before = usualVolume(bars, s);
+      const times = before > 0 ? pushVol / (e - s + 1) / before : 0;
+      const share = measured > 0 ? push / measured : 0;
+      const weak = [
+        times >= cfg.absorbVol ? null : `its candles traded ${times.toFixed(2)}× the usual volume, needs ${cfg.absorbVol}×`,
+        share >= cfg.flipShare ? null : `net ${who} was ${(share * 100).toFixed(1)}% of the volume${inWicks}, needs ${Math.round(cfg.flipShare * 1000) / 10}%`,
+      ].filter((x) => x != null);
+      if (weak.length) return { flow: null, text: `${aggText}, but the push was not hard enough: ${weak.join('; ')}` };
+    }
     let shift = 0;
     let total = 0;
     for (let k = e + 1; k <= i; k++) {
@@ -4043,6 +4114,14 @@ function runArStrategyOne(
     const lvl = long ? bars[e]!.high : bars[e]!.low;
     if (cfg.rangePast && (long ? !(bars[i]!.close > lvl) : !(bars[i]!.close < lvl))) {
       return { flow: null, text: `${aggText}; ${after} delta ${sgn(long ? shift : -shift)}, waiting for a close ${long ? 'above' : 'below'} ${lvl.toFixed(2)}` };
+    }
+    if (cfg.rangeLeaves === true) {
+      const c = bars[i]!;
+      const wants = [
+        (long ? c.close > c.open : c.close < c.open) ? null : `a candle that closes ${long ? 'up' : 'down'}`,
+        (long ? c.close > near : c.close < near) ? null : `a close ${long ? 'above' : 'below'} the zone's edge ${near.toFixed(2)}`,
+      ].filter((x) => x != null);
+      if (wants.length) return { flow: null, text: `${aggText}; ${after} delta ${sgn(long ? shift : -shift)}, but price has not left the level: waiting for ${wants.join(' and ')}` };
     }
     // "recorded ticks" only when every candle summed, from the touch to this one, had them (2026-12-09: it checked only
     // the low candle and this one)
