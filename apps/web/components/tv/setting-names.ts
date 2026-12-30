@@ -115,6 +115,7 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   sessionValueFlip: 'Previous-session: value read flips during the session',
   valueStackValueFlip: 'Stacked value-area highs: value read flips during the session',
   ibValueFlip: 'First-hour range: value read flips during the session',
+  valueWeeks: 'Value migration: how the weeks are read',
   valueMigrationFlip: 'Value migration: read flips during the session',
   valueMigration: 'Value migration: the edge of prior value as a location',
   valueStack: 'Stacked value-area highs as a location',

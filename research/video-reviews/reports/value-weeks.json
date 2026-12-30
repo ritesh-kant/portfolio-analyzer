@@ -1,0 +1,105 @@
+{
+ "at": "2026-12-30T10:46:21.400Z",
+ "change": {
+  "valueWeeks": "run"
+ },
+ "sessions": 239,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-30",
+ "basePreset": "imb_fixedR_against4h",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2026-12-30T10:44:28.651Z",
+ "engine": {
+  "base": "e7c1c7b6de6076957a2c6d2dca890d3ca41ef8b8",
+  "next": "e424f43172b1fb188da3faee33d6b7f99b640c12"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset imb_fixedR_against4h (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 27,
+    "winners": 21,
+    "net": 58703.494037848955,
+    "median": 1541.3493971300409,
+    "netWithoutBest": 45102.24837744895
+   },
+   "on": {
+    "trades": 27,
+    "winners": 20,
+    "net": 52540.60411176465,
+    "median": 1541.3493971300409,
+    "netWithoutBest": 38939.35845136465
+   },
+   "added": [
+    {
+     "day": "2026-12-15",
+     "symbol": "BANKNIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797309000,
+     "source": "value",
+     "location": "value migration pVAH 64583.10 (previous session)",
+     "entry": 64609.2,
+     "exit": 64490.95938624472,
+     "stop": 64490.95938624472,
+     "target": 64869.3293502616,
+     "outcome": "stop",
+     "net": -4700.752134347798,
+     "cost": 1153.533721689541
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-03",
+     "symbol": "RELIANCE26DECFUT.NFO",
+     "dir": "short",
+     "at": 1796287200,
+     "source": "value",
+     "location": "value migration pVAL 1351.15 (previous session)",
+     "entry": 1348.6,
+     "exit": 1344.618796675718,
+     "stop": 1350.4096378746735,
+     "target": 1344.618796675718,
+     "outcome": "target",
+     "net": 1462.1377917364853,
+     "cost": 528.4638704045036
+    }
+   ],
+   "chance": 0.49905,
+   "verdict": "not enough trades to tell (2 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

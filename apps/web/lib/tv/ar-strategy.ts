@@ -823,6 +823,19 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    */
   valueMigration: boolean;
   /**
+   * How the weekly value areas are read, wherever value migration is used (`valueMigration`, `…ValueBias`, `…ValueFlip`).
+   * 'pair' (default; absent or any odd value): the newest week against the one before it, and any shared price is
+   * sideways. That is his 26 Sep 2026 chart only. On two later charts his weeks overlap and he still calls value lower:
+   * `WEHgjZhg5bI` 21:37 (8 Nov; neighbours share 41 % and 25 % of the narrower week) and `4m4htKEe5jc` 3:10 (22 Nov;
+   * 92 % and 55 %). No percentage separates them from the sideways month (`eFWFD_fpW1Q` 11:13; 22 %, 50 %, 99 %).
+   * 'run': a newest week that shares no price with the one before it decides, as in 'pair' (`eFWFD_fpW1Q` 11:45: sideways
+   * weeks, then the week that makes the move up). When those two overlap, the last `VM_RUN_WEEKS` finished weeks do: both
+   * edges lower at every step = down, both higher = up, anything else = sideways (`weekRun`).
+   * OURS: the both-edges test and the three weeks (both charts show three finished weeks; he reads them by eye and gives
+   * no number). How sessions and weeks are combined is unchanged (`migrationBias`). Chart only.
+   */
+  valueWeeks: ValueWeeksMode;
+  /**
    * Value migration as a BIAS (2026-12-19), which is how he uses it: "understand value migration in higher time frame
    * bias" (`eFWFD_fpW1Q` 22:59), one read among the levels he stacks (14:51–15:05, 17:04). The same read as
    * `valueMigration` (weekly + session value areas, up / down / sideways), set per location, as the fill filters are:
@@ -1201,6 +1214,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   compositeRequireOutside: false,
   sessionLvn: false,
   valueMigration: false,
+  valueWeeks: 'pair',
   fibValueBias: 'off',
   gammaValueBias: 'off',
   sessionValueBias: 'off',
@@ -1622,6 +1636,8 @@ export interface ArStrategyResult {
 /** A location's value-migration bias (`fibValueBias` …). */
 export type ValueBiasMode = 'off' | 'tag' | 'block';
 
+/** `valueWeeks`: the weekly read, the newest pair of weeks or a run of finished weeks. */
+export type ValueWeeksMode = 'pair' | 'run';
 /** `mtfBias`: the multi-timeframe sentiment as a bias. */
 export type MtfBiasMode = 'off' | 'tag' | 'block';
 /** `mtfBias` as a mode: anything but 'tag' / 'block' (absent, an old preset) is 'off'. */
@@ -2681,7 +2697,7 @@ function runArStrategyOne(
   /** `valueMigration`: the read for the session starting at `ss`, from the finished sessions before it (memoised). */
   const migrations = new Map<number, ValueMigration | null>();
   const migrationAt = (ss: number): ValueMigration | null => {
-    if (!migrations.has(ss)) migrations.set(ss, once(`migration ${ss}`, () => valueMigrationAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows)));
+    if (!migrations.has(ss)) migrations.set(ss, once(`migration ${ss}`, () => valueMigrationAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, cfg.valueRows, cfg.valueWeeks === 'run')));
     return migrations.get(ss)!;
   };
   const vsOn = cfg.valueStack === true;
@@ -5501,6 +5517,8 @@ export function flipWords(r: ValueRead): string {
 const VM_WEEK_SESSIONS = 3;
 /** `valueMigration`: weekly value areas compared, newest last: the four he boxes, plus the week in progress. */
 const VM_WEEKS = 5;
+/** `valueWeeks: 'run'`: finished weeks that must all step the same way (OURS: what his two charts show). */
+const VM_RUN_WEEKS = 3;
 /** `valueMigration`: the composite profile's look-back, his "composite profile that looks over the past 30 days". */
 const VM_COMPOSITE_DAYS = 30;
 
@@ -5516,6 +5534,8 @@ export interface ValueMigration {
    * progress once it has a finished session (his chart shows the developing week's profile), else the last full week.
    */
   week: VaStep | null;
+  /** `valueWeeks: 'run'`, when the newest two weeks overlap: how the last finished weeks step (absent: not asked). */
+  run?: VaStep | null;
   /** Each weekly value area against the one before it, oldest first (up to `VM_WEEKS` weeks): all 'overlap' = his sideways month. */
   weeks: VaStep[];
   /** The last full session's value area against the one before it; null with fewer than two full sessions. */
@@ -5532,6 +5552,18 @@ export function vaStep(older: ValueArea, newer: ValueArea, overlap = VM_OVERLAP)
   if (shared > 0 && (narrower <= 0 || shared / narrower > overlap)) return 'overlap';
   const mid = (a: ValueArea) => (a.vah + a.val) / 2;
   return mid(newer) > mid(older) ? 'up' : mid(newer) < mid(older) ? 'down' : 'overlap';
+}
+
+/**
+ * `valueWeeks: 'run'`: the last `VM_RUN_WEEKS` finished weekly value areas, oldest first. Both edges lower at every step =
+ * down, both higher = up, else overlapping; null with fewer weeks. Overlap itself does not matter here.
+ */
+export function weekRun(weeks: (ValueArea | null)[]): VaStep | null {
+  const last = weeks.slice(-VM_RUN_WEEKS);
+  if (last.length < VM_RUN_WEEKS || last.some((w) => !w)) return null;
+  const all = (sign: 1 | -1) =>
+    last.every((w, k) => k === 0 || ((w!.vah - last[k - 1]!.vah) * sign > 0 && (w!.val - last[k - 1]!.val) * sign > 0));
+  return all(1) ? 'up' : all(-1) ? 'down' : 'overlap';
 }
 
 /** Combine the two steps into a bias (the sessions first, the weeks when the sessions overlap; disagreeing = balance). */
@@ -5569,6 +5601,8 @@ export function valueMigrationAt(
   starts: number[],
   ss: number,
   rows: number,
+  /** `valueWeeks: 'run'`. */
+  byRun = false,
 ): ValueMigration | null {
   const full: [number, number][] = [];
   for (let k = 0; k < starts.length; k++) {
@@ -5591,19 +5625,21 @@ export function valueMigrationAt(
     const w = tradingWeekOf(bars[s[0]]!.time, tz);
     byWeek.set(w, [...(byWeek.get(w) ?? []), s]);
   }
-  const weekVas = [...byWeek.entries()]
+  const compared = [...byWeek.entries()]
     .filter(([w, list]) => w === thisWeek || list.length >= VM_WEEK_SESSIONS)
     .sort((x, y) => x[0] - y[0])
-    .slice(-VM_WEEKS)
-    .map(([, list]) => va(list[0]![0], list[list.length - 1]![1]));
+    .slice(-VM_WEEKS);
+  const weekVas = compared.map(([, list]) => va(list[0]![0], list[list.length - 1]![1]));
   const weeks: VaStep[] = [];
   for (let k = 1; k < weekVas.length; k++) if (weekVas[k - 1] && weekVas[k]) weeks.push(vaStep(weekVas[k - 1]!, weekVas[k]!));
   const week = weeks.length ? weeks[weeks.length - 1]! : null;
+  // `valueWeeks: 'run'`: overlapping newest weeks leave it to the finished weeks (the week in progress is not one)
+  const run = byRun && week === 'overlap' ? weekRun(weekVas.filter((_, k) => compared[k]![0] !== thisWeek)) : undefined;
   // the composite: the full sessions that started in the last 30 days
   const since = bars[ss]!.time - VM_COMPOSITE_DAYS * 86400;
   const recent = full.filter((s) => bars[s[0]]!.time >= since);
   const c = recent.length ? va(recent[0]![0], recent[recent.length - 1]![1]) : null;
-  return { week, weeks, session, bias: migrationBias(week, session), composite: c ? { ...c, sessions: recent.length } : null };
+  return { week, weeks, ...(run !== undefined ? { run } : {}), session, bias: migrationBias(run ?? week, session), composite: c ? { ...c, sessions: recent.length } : null };
 }
 
 /** `weeklyLevels`: the week whose value area gives wVAH / wPOC / wVAL, as seen at a session's start. */
@@ -6227,7 +6263,8 @@ function migrationWords(vm: ValueMigration, price: number): string {
   const where = c ? (price > c.vah ? 'above' : price < c.val ? 'below' : 'inside') : null;
   const comp = c ? ` · ${c.sessions}-session composite POC ${c.poc.toFixed(2)}, price ${where} its value ${c.val.toFixed(2)}–${c.vah.toFixed(2)}` : '';
   const chain = vm.weeks.length > 1 ? ` (last ${vm.weeks.length + 1} weeks: ${vm.weeks.join(' → ')})` : '';
-  return `value migration: ${read}; weekly ${step(vm.week)}${chain}, sessions ${step(vm.session)}${comp}`;
+  const run = vm.run === undefined ? '' : vm.run == null ? `, fewer than ${VM_RUN_WEEKS} finished weeks to follow` : `, the last ${VM_RUN_WEEKS} finished weeks ${vm.run === 'overlap' ? 'without one direction' : `both edges ${vm.run === 'up' ? 'higher' : 'lower'} each week`}`;
+  return `value migration: ${read}; weekly ${step(vm.week)}${chain}${run}, sessions ${step(vm.session)}${comp}`;
 }
 
 /** `valueMigration`: write the read on the location line. Words only: the check's verdict is unchanged. */

@@ -2392,3 +2392,41 @@ are in `research/video-reviews/reports/F025-F028/plan.md`, every run and the ind
 **Not adopted, and no verdict:** no run changed the 30 trades one needs, and the presets were tuned on these same days, so a stricter rule
 must look worse here. Two limits: `rangeWick` leaves out his first step (does volume cluster in the wick?), and a setup a stricter rule
 refuses keeps its place for up to `confirmWithin` candles and can hide the next one. Fix the second before testing stricter rules again.
+
+## Weekly value read as a run of weeks — `valueWeeks` (built 2026-12-30, off by default, chart-only, not adopted)
+
+**The mismatch.** `vaStep` calls two weeks sideways when they share any price. That came from one chart (`eFWFD_fpW1Q` 11:13, 26 Sep
+2026). On two later charts his neighbouring weeks overlap and he still calls value lower. No percentage separates the three:
+
+| Video | Overlap of neighbouring finished weeks (share of the narrower) | He says | 'pair' (before) | 'run' |
+|---|---|---|---|---|
+| `WEHgjZhg5bI` 21:37 (8 Nov 2026) | 41 %, 25 % | lower | sideways | down |
+| `4m4htKEe5jc` 3:10 (22 Nov 2026) | 92 %, 55 % | lower | sideways | down |
+| `eFWFD_fpW1Q` 11:13 (26 Sep 2026) | 22 %, 50 %, 99 % | sideways | sideways | sideways |
+
+The 8 November boxes were checked on the chart; the prices of the other two come from the video notes.
+
+**`valueWeeks: 'run'`** (`weekRun`): a newest week that shares no price with the one before it decides, as before (`eFWFD_fpW1Q` 11:45:
+sideways weeks, then the move up). When they overlap, the last three **finished** weeks do: both edges lower at every step = down, both
+higher = up, else sideways. With fewer than three finished weeks the read stays as it was. It is one setting for everything that uses value migration. 'pair' (default, absent, odd value) = as before.
+
+**Ours, not his:** the both-edges test and the three weeks; he reads the weeks by eye and gives no number. The week in progress does not
+count in the run. **Not changed, still ours:** sessions decide first, disagreement with the weeks = sideways; only the last two
+sessions are read; the edge of prior value as a location.
+
+**Replay** (`compare.mjs`, live version of `imb_fixedR_against4h`, 239 recorded sessions, 30 Nov–30 Dec, net of charges; the rule was fixed
+before the first replay and is the only one tried):
+
+| | Trades | Winners | Net ₹ | Median ₹ | Net without the best |
+|---|---|---|---|---|---|
+| 'pair' | 27 | 21 | +58,703 | +1,541 | +45,102 |
+| 'run' | 27 | 20 | +52,541 | +1,541 | +38,939 |
+
+- Backward compatible: identical in 239 of 239 sessions, on the preset and on the defaults.
+- Added: BANKNIFTY long 15 Dec at pVAH, stopped, −₹4,701. Removed: RELIANCE short 3 Dec at pVAL, target, +₹1,462 (sessions down, weeks now
+  up, so our combination rule makes it sideways).
+- The read changes in 72 of 239 sessions: sideways → up 38, sideways → down 20, down → sideways 12, up → sideways 2. Sideways falls from 119 to 75.
+- The tool's verdict: **not enough trades to tell (2 changed; needs 30)**. The preset was also chosen on most of these days. The setting is
+  closer to his charts; nothing here says it earns more. Not adopted.
+
+Tests: `lib/tv/ar-value-weeks.test.mjs`. The settings screen was type-checked, not looked at in the browser.

@@ -114,6 +114,7 @@ export function plainRules(c: ArStrategyCfg, ahead = 0): PhoneRule[] {
 /** Shorter names than the website's, which have a whole column to themselves. */
 const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   valueMigration: 'Value migration levels',
+  valueWeeks: 'Weekly value read',
   weeklyLevels: 'Weekly value levels',
   weeklyRequireOutside: 'Weekly levels: outside value only',
   weeklyRequireStack: 'Weekly levels: stacked orders',
@@ -152,6 +153,7 @@ const WORDS: Partial<Record<keyof ArStrategyCfg, Record<string, string>>> = {
   rangeAnchor: { swing: 'the swing', window: 'a week back' },
   gammaNearLevel: { skip: 'skip it', refuse: 'no trade' },
   weeklyLevels: { developing: 'on', last: 'last week' },
+  valueWeeks: { pair: 'newest two weeks', run: 'run of three weeks' },
   fvg: { first: 'the first', all: 'all' },
   gammaCounter: { block: 'never', extremes: 'after a big move', warn: 'allowed' },
   sideways: { block: 'no trade', edges: 'at the edges', warn: 'allowed' },

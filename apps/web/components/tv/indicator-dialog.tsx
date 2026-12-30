@@ -660,7 +660,7 @@ const GROUP_KEYS = {
     // Fib zone, gamma levels, previous-session levels, zone filters (the sub-headings below)
     'fibZones', 'range', 'legRule', 'rangeDays', 'rangeAnchor', 'legTrades', 'zone', 'swingMult', 'sessionLegs',
     'gammaLocations', 'gammaScope', 'gammaBand', 'gammaFresh', 'gammaStack', 'gammaPlanHvl', 'gammaDeadShare',
-    'levelFailure', 'levelFailureKey', 'sessionLevels', 'sessionProfile', 'sessionLvn', 'valueMigration', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack',
+    'levelFailure', 'levelFailureKey', 'sessionLevels', 'sessionProfile', 'sessionLvn', 'valueMigration', 'valueWeeks', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack',
     'requireOutsideValue', 'fibValue', 'requireStack', 'gammaRequireOutside', 'gammaRequireStack', 'sessionRequireOutside', 'sessionRequireStack', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'parallelZones',
     'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib',
     'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'allowOverlap',
@@ -910,7 +910,7 @@ export function ArStrategyFields({
         !v.fibZones && nestedAny ? `levels inside the ${v.zone === 'fib' ? 'Fib 0.705–0.886' : 'decoder 0.62–0.81'} of the ${rangeName} (his location within location)` : null,
         v.gammaLocations ? `gamma levels (${v.gammaScope === 'nearest' ? 'nearest expiry' : 'every expiry'})${nested(v.gammaInsideFib)}` : null,
         v.sessionLevels === 'on' ? `previous-session levels${nested(v.sessionInsideFib)}` : null,
-        v.valueMigration === true ? `value migration (edge of prior value${v.valueMigrationFlip === true ? ', read flips in the session' : ''})${nested(v.valueMigrationInsideFib)}` : null,
+        v.valueMigration === true ? `value migration (edge of prior value${v.valueWeeks === 'run' ? ', weeks read as a run of three' : ''}${v.valueMigrationFlip === true ? ', read flips in the session' : ''})${nested(v.valueMigrationInsideFib)}` : null,
         ...([
           ['Fib', v.fibZones, v.fibValueBias, v.fibValueFlip],
           ['gamma', v.gammaLocations, v.gammaValueBias, v.gammaValueFlip],
@@ -1099,6 +1099,27 @@ export function ArStrategyFields({
       </>
     );
   };
+  /** `valueWeeks`: one read for every location, so the same setting shows wherever value migration is used. */
+  const weekRead = (
+    <>
+      <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+        How the weeks are read
+        <select
+          value={v.valueWeeks === 'run' ? 'run' : 'pair'}
+          onChange={(e) => set({ valueWeeks: e.target.value as ArStrategyCfg['valueWeeks'] })}
+          {...controlStyle('valueWeeks', 'w-40')}
+        >
+          <option value="pair">Newest two weeks</option>
+          <option value="run">Run of three weeks</option>
+        </select>
+      </label>
+      <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+        {v.valueWeeks === 'run'
+          ? 'When the newest two weeks overlap, the last three finished weeks decide: both edges of the value area lower each week is value down, both higher is value up, anything else sideways. On his charts of 8 and 22 November 2026 the weeks overlap and he still calls value lower. The three weeks and the both-edges test are ours: he reads them by eye. One setting for every location that uses value migration. Chart only.'
+          : 'Default: the newest week against the one before it; any shared price is sideways.'}
+      </div>
+    </>
+  );
   const zoneFilters = (
     outsideKey: 'requireOutsideValue' | 'gammaRequireOutside' | 'sessionRequireOutside' | 'valueMigrationRequireOutside' | 'valueStackRequireOutside' | null,
     stackKey: 'requireStack' | 'gammaRequireStack' | 'sessionRequireStack' | 'ibRequireStack' | 'valueMigrationRequireStack' | 'valueStackRequireStack',
@@ -1131,6 +1152,7 @@ export function ArStrategyFields({
                 nothing. This location&apos;s own setting: the others keep theirs. Chart only.
               </div>
             )}
+            {(v[biasKey] ?? 'off') !== 'off' && weekRead}
           </>
         )}
         {(!biasKey || (v[biasKey] ?? 'off') !== 'off') && (
@@ -1794,7 +1816,7 @@ export function ArStrategyFields({
           onChange: (on) => set({ levelFailure: on }),
           offNote: 'Off (default): a level price closed through is cancelled, as before.',
         })}
-        {sub('Value migration (test)', ['valueMigrationInsideFib', 'valueMigration', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueMigrationFillRatio', 'valueMigrationFlip', ...turnKeys('value')], <>
+        {sub('Value migration (test)', ['valueMigrationInsideFib', 'valueMigration', 'valueWeeks', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueMigrationFillRatio', 'valueMigrationFlip', ...turnKeys('value')], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           His read: is value stepping up, stepping down or moving sideways? Taken before each session from the weekly
           value areas (the last four weeks and the week in progress) and the last two sessions&apos;. Value areas that
@@ -1806,6 +1828,7 @@ export function ArStrategyFields({
           30-day composite profile are written on the Location line. His ceiling after a breakout is the stacked
           value-area location below.
         </div>
+        {weekRead}
         {insideFibCheck('valueMigrationInsideFib', 'the value-migration edge (pVAH / pVAL)')}
         {zoneFilters('valueMigrationRequireOutside', 'valueMigrationRequireStack', 'Zone must sit outside the 30-day composite’s value area', 'valueMigrationFillRatio', null, 'valueMigrationFlip')}
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
