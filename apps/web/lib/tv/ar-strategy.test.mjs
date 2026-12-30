@@ -1327,6 +1327,137 @@ test('runner: runnerExtendR raises the target when the run starts and exits ther
   assert.notEqual(run(bars, cfg).trades[0].outcome, 'target', 'default: no new target, the trade keeps running');
 });
 
+// ── after the target (`afterTarget`) ──
+const past = (candles, opts) => {
+  const t0 = run(afterLong(() => []).bars, { entry: 'close', breakeven: 0, trail: 'off' }).trades[0];
+  const [e, r] = [t0.entry, Math.abs(t0.entry - t0.stop)];
+  const { bars, entryIndex } = afterLong(() => candles.map((c) => c.map((x) => e + x * r)));
+  return { bars, entryIndex, e, r, take: (cfg) => runAr(bars, { timeZone: TZ, chartSecs: H, ...opts?.(bars, e, r), cfg: { ...ALL_DAY, entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, ...cfg } }).trades[0] };
+};
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg ?? ''} ${a} is not ${b}`);
+
+test('afterTarget: off by default, and then the trade exits at the target', () => {
+  const { take } = past([[0, 2.5, -0.2, 2.3], [2.3, 4, 2.2, 3.9]]);
+  assert.equal(AR_STRATEGY_DEFAULTS.afterTarget, 'exit');
+  assert.equal(AR_STRATEGY_DEFAULTS.afterTargetStop, 'entry');
+  const t = take({});
+  assert.equal(t.outcome, 'target');
+  near(t.r, 2.2);
+  assert.equal(t.add, undefined);
+});
+
+test("afterTarget 'add': a second lot at the target, the stop of both on the first entry; back there it loses the second lot's way", () => {
+  // touches 2.2R and closes back inside, runs to 4R, falls through the entry
+  const { take, e, r, entryIndex } = past([[0, 2.5, 0.5, 2], [2, 4, 1.5, 3.5], [3.5, 3.6, -0.5, -0.4], [-0.4, 0, -0.5, 0]]);
+  const t = take({ afterTarget: 'add' });
+  assert.equal(t.add.index, entryIndex + 1);
+  near(t.add.price, e + 2.2 * r);
+  assert.deepEqual(t.stopMoves.map((m) => [m.index, m.why]), [[entryIndex + 1, 'after']]);
+  near(t.stopMoves[0].price, e);
+  assert.equal(t.outcome, 'after');
+  assert.equal(t.exitIndex, entryIndex + 3);
+  near(t.exit, e);
+  near(t.r, -2.2, 'the first lot comes out even, the second loses 2.2R');
+  near(t.points, -2.2 * r);
+  // one lot: even
+  const keep = take({ afterTarget: 'keep' });
+  assert.equal(keep.add, undefined);
+  assert.equal(keep.outcome, 'after');
+  near(keep.r, 0);
+});
+
+test("afterTargetStop 'middle': halfway to the target, where two lots together come out even and one keeps half", () => {
+  const { take, e, r } = past([[0, 2.5, 1.2, 2], [2, 4, 1.5, 3.5], [3.5, 3.6, 0.9, 1], [1, 1.1, 0.9, 1]]);
+  const two = take({ afterTarget: 'add', afterTargetStop: 'middle' });
+  near(two.exit, e + 1.1 * r);
+  near(two.r, 0);
+  near(take({ afterTarget: 'keep', afterTargetStop: 'middle' }).r, 1.1);
+});
+
+test('afterTarget: a move that never comes back pays both lots; breakeven and the trail no longer move the stop', () => {
+  const { take, e } = past([[0, 2.5, 0.5, 2.3], [2.3, 4, 2.1, 3.9], [3.9, 6, 3.8, 5.9], [5.9, 6, 5, 5.2]]);
+  const cfg = { afterTarget: 'add', breakeven: 0.5, breakevenUnit: 'R', trail: 'candle' };
+  const t = take(cfg);
+  assert.equal(t.outcome, 'open');
+  assert.equal(t.stopMoves.filter((m) => m.why === 'after').length, 1);
+  near(t.stopNow, e);
+  assert.equal(t.stopMoves.at(-1).why, 'after');
+});
+
+test('afterTarget: price that opens past the target fills the second lot at that open', () => {
+  const { take, e, r } = past([[0, 1.5, -0.2, 1.4], [2.6, 3, 2.4, 2.8], [2.8, 3, 2.5, 2.9]]);
+  const t = take({ afterTarget: 'add', afterTargetStop: 'middle' });
+  near(t.add.price, e + 2.6 * r);
+  near(t.stopNow, e + 1.3 * r);
+});
+
+test('afterTarget: a stop already closer than the new one stays', () => {
+  const { take, e, r } = past([[0, 1.9, 1.5, 1.8], [1.8, 2.5, 1.7, 2.4], [2.4, 2.6, 1.2, 1.3]]);
+  const t = take({ afterTarget: 'keep', trail: 'candle' });
+  assert.ok(t.stopNow > e + r, 'the trail before the target had it higher than the entry');
+  assert.ok(t.stopMoves.every((m) => m.why === 'trail'));
+  assert.equal(t.outcome, 'after', 'it ended after the target, whichever stop it was');
+});
+
+test('afterTarget: the new stop hit later in the same candle ends the trade there, as the 1-minute candles tell', () => {
+  // the candle reaches 2.2R, dips to -0.1R and closes at 1R: which came first?
+  const candle = [[0, 2.5, -0.1, 1], [1, 3, 0.9, 2.9]];
+  const minutes = (order) => (bars, e, r) => ({
+    minutes: order.map(([o, h, l, c], k) => ({ time: bars.at(-2).time + k * 60, open: e + o * r, high: e + h * r, low: e + l * r, close: e + c * r, volume: 1 })),
+  });
+  const up = [0, 2.5, 0, 2.4], down = [2.4, 2.4, -0.1, 0], back = [0, 1, 0, 1], flat = [1, 1, 1, 1];
+  const dipAfter = past(candle, minutes([up, down, back, flat, flat]));
+  const t = dipAfter.take({ afterTarget: 'add' });
+  assert.equal(t.outcome, 'after');
+  assert.equal(t.exitIndex, t.add.index);
+  near(t.exit, dipAfter.e);
+  near(t.r, -2.2);
+  // the dip came before the target: still in
+  const dipBefore = past(candle, minutes([[0, 0.1, -0.1, 0], [0, 2.5, 0, 2.4], [2.4, 2.4, 1, 1], flat, flat]));
+  assert.equal(dipBefore.take({ afterTarget: 'add' }).outcome, 'open');
+  // no minutes: only a close beyond the stop proves it
+  assert.equal(past(candle).take({ afterTarget: 'add' }).outcome, 'open');
+  const closed = past([[0, 2.5, -0.3, -0.2], [-0.2, 3, -0.3, 2.9]]).take({ afterTarget: 'add' });
+  assert.equal(closed.outcome, 'after');
+  assert.equal(closed.exitIndex, closed.add.index);
+});
+
+test('afterTarget wins over the older runner', () => {
+  const t = past([[0, 2.5, 0.5, 2.3], [2.3, 4, 1, 3.9]]).take({ afterTarget: 'keep', runner: true });
+  assert.deepEqual(t.stopMoves.map((m) => m.why), ['after']);
+});
+
+test('afterTarget: held to the flat time, and a target reached on that candle is taken', () => {
+  const { take, bars, entryIndex, e, r } = past([[0, 1, 0.5, 0.9], [0.9, 2.5, 0.8, 2.3], [2.3, 4, 1, 3.9], [3.9, 5, 3, 4.8]]);
+  const minuteOf = (i) => {
+    const [h, m] = new Date(bars[i].time * 1000).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).split(':').map(Number);
+    return h * 60 + m;
+  };
+  // flat an hour after the candle's start = at its close
+  const flatOn = (i) => take({ afterTarget: 'add', windowStart: 0, windowEnd: minuteOf(i) + 59, flatAt: minuteOf(i) + 60 });
+  const later = flatOn(entryIndex + 3);
+  assert.equal(later.outcome, 'time');
+  near(later.exit, e + 3.9 * r);
+  near(later.r, 3.9 + 1.7, 'both lots at the closing price');
+  const same = flatOn(entryIndex + 2);
+  assert.equal(same.outcome, 'target');
+  assert.equal(same.add, undefined);
+});
+
+test('afterTarget, no look-ahead: any prefix gives the same checklist and finished trades', () => {
+  const { bars } = past([[0, 2.5, 0.5, 2], [2, 4, 1.5, 3.5], [3.5, 3.6, -0.5, -0.4], [-0.4, 0, -0.5, 0]]);
+  for (const cfg of [{ afterTarget: 'add' }, { afterTarget: 'keep', afterTargetStop: 'middle' }]) {
+    const c = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, ...cfg };
+    const full = run(bars, c);
+    for (let k = 40; k <= bars.length; k++) {
+      const part = run(bars.slice(0, k), c);
+      assert.deepEqual(part.reads[k - 1].checks, full.reads[k - 1].checks);
+      const done = (x) => x.trades.filter((t) => t.exitIndex != null && t.exitIndex < k - 1).map((t) => JSON.stringify(t));
+      assert.deepEqual(done(part), done(full));
+    }
+  }
+});
+
 test('management, no look-ahead: any prefix gives the same checklist and finished trades', () => {
   const { bars } = afterLong((e) => [
     [e, e + 30, e + 2, e + 28],

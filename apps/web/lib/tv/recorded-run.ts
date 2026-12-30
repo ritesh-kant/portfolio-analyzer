@@ -174,7 +174,7 @@ export function tradeFocusOf(session: RecordedSession, trade: RecordedTrade, nam
     pnl: trade.net,
     stop: trade.stop ?? null,
     target: trade.target ?? null,
-    label: `${name} · ${trade.side} ${session.market} · ${whenIst(trade.entry)} · ${trade.outcome}`,
+    label: `${name} · ${trade.side} ${session.market} · ${whenIst(trade.entry)} · ${trade.outcome === 'after' ? 'stopped after the target' : trade.outcome}${trade.add ? ' · 2 lots' : ''}`,
     strategy: { which: 'Variant', cfg },
     level: tradeLevel(trade),
     ...(trade.fvg ? { fvg: trade.fvg } : {}),

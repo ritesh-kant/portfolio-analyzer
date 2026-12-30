@@ -5,12 +5,14 @@ import type { RecordedSession, RecordedTrade } from './recorded-futures.ts';
 
 type Row = { session: RecordedSession; trade: RecordedTrade };
 
-const lotPrice = (t: RecordedTrade) => (t.entryPrice == null || t.qty == null ? null : t.entryPrice * t.qty);
+/** Everything bought or sold to open: one lot, or both where a second was taken at the target. */
+const lotPrice = (t: RecordedTrade) => (t.entryPrice == null || t.qty == null ? null : (t.entryPrice + (t.add?.price ?? 0)) * t.qty);
+const units = (t: RecordedTrade) => t.size ?? t.qty ?? null;
 
 /** What each column shows, as a number; null = not known ("–"). */
 export const COLUMNS = {
   /** Units bought or sold: a Delta trade is a part of a coin or ounce. */
-  size: ({ trade }: Row) => trade.size ?? trade.qty ?? null,
+  size: ({ trade }: Row) => (units(trade) == null ? null : units(trade)! * (trade.add ? 2 : 1)),
   price: ({ trade }: Row) => lotPrice(trade),
   /** The deposit (margin) of the trade; the "Money needed" card is the most of these open at one time. */
   deposit: ({ session, trade }: Row) => {

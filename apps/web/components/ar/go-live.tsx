@@ -1,7 +1,7 @@
 'use client';
 
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
-import { untestedLive } from '../../lib/tv/ar-shared';
+import { refusedLive, untestedLive } from '../../lib/tv/ar-shared';
 import { SETTING } from '../tv/setting-names';
 import { Dialog, button, caution, plural, primary } from './ui';
 import { type LiveState, type Preset, idOf } from './use-ar-presets';
@@ -32,6 +32,7 @@ export function UpdateLive({ preset, running, changed, unsaved, live, busy, onGo
   onClose: () => void;
 }) {
   const untested = untestedLive(preset.settings);
+  const refused = refusedLive(preset.settings);
   return (
     <Dialog title={`Replace the live version of “${preset.name}”?`} onClose={onClose}>
       <p className="mt-2 leading-relaxed">
@@ -50,10 +51,10 @@ export function UpdateLive({ preset, running, changed, unsaved, live, busy, onGo
       </p>
       {unsaved && <p className="mt-2 text-[#f5a623]">Your unsaved changes are not included. Save them first if you want them live.</p>}
       {live && !live.enabled && <p className="mt-2 text-[#f5a623]">“Take new trades” is off on AR auto, so nothing is traded until you turn it on.</p>}
-      {untested.length > 0 && <Untested keys={untested} />}
+      {refused ? <p className="mt-2 text-[#f5a623]">{refused}</p> : untested.length > 0 && <Untested keys={untested} />}
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" onClick={onClose} className={button}>Cancel</button>
-        <button type="button" disabled={busy} onClick={onGo} className={caution}>Replace live version</button>
+        <button type="button" disabled={busy || refused != null} onClick={onGo} className={caution}>Replace live version</button>
       </div>
     </Dialog>
   );
@@ -81,6 +82,7 @@ export function GoLive({ preset, settings, unsaved, live, busy, onGo, onClose }:
 }) {
   const first = futuresOf(live)[0];
   const untested = untestedLive(settings);
+  const refused = refusedLive(settings);
   return (
     <Dialog title={`Paper trade “${preset.name}” live?`} onClose={onClose}>
       <p className="mt-2 leading-relaxed">
@@ -90,10 +92,10 @@ export function GoLive({ preset, settings, unsaved, live, busy, onGo, onClose }:
       {live?.trader === 'one' && first && idOf(first) !== idOf(preset) && (
         <p className="mt-2 text-[#f5a623]">The trader now deployed follows only {first.name}. This one starts once the new version is deployed.</p>
       )}
-      {untested.length > 0 && <Untested keys={untested} />}
+      {refused ? <p className="mt-2 text-[#f5a623]">{refused}</p> : untested.length > 0 && <Untested keys={untested} />}
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" onClick={onClose} className={button}>Cancel</button>
-        <button type="button" disabled={busy} onClick={onGo} className={primary}>{unsaved ? 'Save and go live' : 'Go live'}</button>
+        <button type="button" disabled={busy || refused != null} onClick={onGo} className={primary}>{unsaved ? 'Save and go live' : 'Go live'}</button>
       </div>
     </Dialog>
   );

@@ -99,6 +99,7 @@ export function replayRecorded(
     ...(contract.pointValue ? { size: contract.lotSize } : {}),
     stop: trade.stop,
     target: trade.target ?? null,
+    ...(trade.add ? { add: { at: bars[trade.add.index]!.time, price: trade.add.price } } : {}),
     source: trade.source,
     location: trade.location,
     ...(trade.against ? { against: trade.against } : {}),

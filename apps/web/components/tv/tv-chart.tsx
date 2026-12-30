@@ -243,7 +243,7 @@ import { GexHistogramProbe } from './gex-histogram';
 import { ArPrimitive } from './ar-primitive';
 import { ArPanel } from './ar-panel';
 import { StrategyTesterPanel, type StrategyTesterTab, loadCosts, saveCosts } from './strategy-tester-panel';
-import { contractSpec, costPoints as testerCostPoints, type CostCfg, roundTripCost } from '../../lib/tv/strategy-tester';
+import { contractSpec, costPoints as testerCostPoints, type CostCfg, grossPoints, tradeCost } from '../../lib/tv/strategy-tester';
 import {
   avrDays,
   biasLadder,
@@ -3527,7 +3527,7 @@ export function TvChart({
     if (Number.isFinite(t.target))
       lines.push(main.series.createPriceLine({ price: t.target, color: UP, lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Target' }));
     if (t.exit != null && t.exitIndex != null) {
-      const gain = t.dir === 'long' ? t.exit - t.entry : t.entry - t.exit;
+      const gain = grossPoints(t, t.exit);
       lines.push(main.series.createPriceLine({ price: t.exit, color: gain >= 0 ? UP : DOWN, lineWidth: 2 as LineWidth, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'Exit' }));
     }
     reviewLinesRef.current = { series: main.series, lines };
@@ -5318,12 +5318,12 @@ export function TvChart({
     if (trade.exit == null) return null;
     const spec = contractSpec(testerCosts, testerContract);
     const perPoint = spec.pointValue * testerCosts.contracts;
-    const charges = roundTripCost(testerCosts, trade.dir, trade.entry, trade.exit, testerContract);
+    const charges = tradeCost(testerCosts, trade, trade.exit, testerContract);
     const gross = (trade.points ?? 0) * perPoint;
     const qty = spec.ins.id === 'NSEFUT' || spec.ins.id === 'custom' ? perPoint : testerCosts.contracts;
     const currencyCode = spec.ins.id === 'custom' ? meta?.currency : spec.ins.currency;
     const currency = currencyCode === 'INR' ? '₹' : currencyCode === 'USD' ? '$' : '';
-    return { qty, perPoint, currency, invested: trade.entry * perPoint, gross, charges, net: gross - charges.total, chargesPts: perPoint > 0 ? charges.total / perPoint : 0 };
+    return { qty, perPoint, lots: trade.add ? 2 : 1, currency, invested: (trade.entry + (trade.add?.price ?? 0)) * perPoint, gross, charges, net: gross - charges.total, chargesPts: perPoint > 0 ? charges.total / perPoint : 0 };
   }, [testerCosts, testerContract, meta?.currency]);
 
   const tradeGamma = (trade: ArTrade) => {

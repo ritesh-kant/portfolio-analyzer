@@ -653,6 +653,8 @@ const turnKeys = (s: LocationSource) => [`${s}TrendUsed`, `${s}TrendUsedShare`, 
 type InsideFibKey = 'gammaInsideFib' | 'sessionInsideFib' | 'valueMigrationInsideFib' | 'valueStackInsideFib' | 'ibInsideFib' | 'weeklyInsideFib' | 'eqhInsideFib' | 'compositeInsideFib';
 type FillRatioKey = 'fibFillRatio' | 'gammaFillRatio' | 'sessionFillRatio' | 'valueMigrationFillRatio' | 'valueStackFillRatio' | 'ibFillRatio' | 'fvgFillRatio' | 'weeklyFillRatio' | 'eqhFillRatio' | 'compositeFillRatio';
 
+/** The older way past the target, off the screen since `afterTarget`; still counted and reset with its section. */
+const OLD_RUNNER_KEYS = ['runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'] as const satisfies readonly (keyof ArStrategyCfg)[];
 /** The AR strategy's settings, grouped by his steps, then the continuation test, entries, exits and the session. */
 const GROUP_KEYS = {
   market: ['envRule', 'mtfBias', 'sideways', 'edgeShare', 'gammaCounter', 'counterMove', 'counterMeasure', 'counterAnchor', 'counterRank', 'minVolume', 'ibRead', 'chopRule', 'compress', 'chopVolume', 'chopIndex', 'breakHolds', 'equalSwings', 'swing4hMult', 'structTf', 'sidewaysWhen', 'envWindow', 'envWindow4h', 'trendRule'],
@@ -673,7 +675,7 @@ const GROUP_KEYS = {
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
-  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'afterTarget', 'afterTargetStop', ...OLD_RUNNER_KEYS],
   session: ['windowStart', 'windowEnd', 'flatAt', 'flatExact', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
@@ -836,6 +838,24 @@ export function ArStrategyFields({
   const [lastTrail, setLastTrail] = useState<Exclude<ArStrategyCfg['trail'], 'off'>>(() => (v.trail === 'off' ? 'candle' : v.trail));
   const r1 = (n: number) => String(Math.round(n * 100) / 100);
   const beOn = v.breakeven > 0;
+  const afterTarget = v.afterTarget ?? 'exit';
+  const oldRunner = afterTarget === 'exit' && v.runner === true;
+  // what falling back to the new stop gives, before charges; a second lot loses the way back from the target
+  const lots = afterTarget === 'add' ? 2 : 1;
+  const heldR = (v.targetR ?? 0) > 0 ? (v.targetR ?? 0) * (v.afterTargetStop === 'middle' ? (lots === 2 ? 0 : 0.5) : lots === 2 ? -1 : 0) : null;
+  const heldText =
+    heldR == null
+      ? null
+      : heldR === 0
+        ? 'you come out even'
+        : heldR > 0
+          ? `you keep ${r1(heldR)} R`
+          : `you lose ${r1(-heldR)} R`;
+  const afterTargetNote = oldRunner
+    ? 'This preset still has the old rule: once a candle closes beyond the target, the stop moves up behind it. Its own settings are no longer shown. Any other choice replaces it.'
+    : afterTarget === 'exit'
+      ? 'The trade closes when price reaches the target.'
+      : `${heldText ? `If price falls back to that stop, ${heldText} before charges, in place of the ${r1(v.targetR ?? 0)} R you would have taken. ` : ''}Otherwise it holds until the flat-by time. Chart and replay only: a preset with this cannot go live.`;
   const exitPlan = [
     !beOn
       ? 'No breakeven'
@@ -845,7 +865,13 @@ export function ArStrategyFields({
             : ''
         }`,
     v.trail === 'off' ? 'no trailing stop' : v.trail === 'candle' ? 'trail behind each candle' : 'trail past the 15-min POC',
-    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${v.runner ? `, then the stop goes to ${(v.runnerLockR ?? 0) > 0 ? `${r1(v.runnerLockR ?? 0)} R` : 'the target'}${v.runnerTrail === 'off' ? ' and stays' : ' and trails'}` : ''}`,
+    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${
+      afterTarget !== 'exit'
+        ? `, then ${afterTarget === 'add' ? 'add the same quantity' : 'keep the trade'} with the stop ${v.afterTargetStop === 'middle' ? 'halfway' : 'at the entry'}`
+        : v.runner
+          ? `, then the stop goes to ${(v.runnerLockR ?? 0) > 0 ? `${r1(v.runnerLockR ?? 0)} R` : 'the target'}${v.runnerTrail === 'off' ? ' and stays' : ' and trails'}`
+          : ''
+    }`,
   ].join(' · ');
   // One line per group, under its heading: what its settings add up to, readable with the group closed.
   const structure = v.envRule === 'structure';
@@ -2641,61 +2667,46 @@ export function ArStrategyFields({
           onChange={(n) => set({ targetR: Math.min(10, n) })}
         />
         </>)}
-        {sub('After the target (run past it)', ['runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'], <>
-        <NumberField
-          label="Stop goes to (R, 0 = the target)"
-          hint="Where the stop goes when a candle closes beyond the target, in R from the entry. 0 = on the target itself (its profit locked). With a 2.2 R target, 2 leaves 0.2 R of room so a small pull-back does not stop the trade out. Never above the target. Test."
-          changed={changed('runnerLockR')}
-          value={v.runnerLockR ?? 0}
-          min={0}
-          step={0.1}
-          onChange={(n) => set({ runnerLockR: Math.min(10, n) })}
-        />
+        {sub('After the target', ['afterTarget', 'afterTargetStop', ...OLD_RUNNER_KEYS], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           <HintLabel
-            label="Then trail"
-            hint="How the stop follows price after that. Same as the trailing stop above: whatever that section says (behind each candle when it is off). Don't trail: the stop stays where the target put it until it is hit or the flat time."
+            label="At the target"
+            hint="What happens the moment price reaches the target. Take the profit: the trade closes there. Add the same quantity: buy the same amount again (sell, for a short) and hold both for a big move, as in the YouTube Short dmzjcqTsHxc by The Funded Room. Keep the trade: hold what you have without adding (ours). FVG and equal-highs trades taken his way keep their own exit. Test."
           />
           <select
-            value={v.runnerTrail ?? 'follow'}
-            onChange={(e) => set({ runnerTrail: e.target.value as ArStrategyCfg['runnerTrail'] })}
-            {...controlStyle('runnerTrail', 'w-48')}
+            value={oldRunner ? 'old' : afterTarget}
+            onChange={(e) => {
+              if (e.target.value === 'old') return;
+              // the old rule goes with any new choice, so nothing hidden is left on
+              set({ ...Object.fromEntries(OLD_RUNNER_KEYS.map((k) => [k, defaults[k]])), afterTarget: e.target.value as ArStrategyCfg['afterTarget'] });
+            }}
+            {...controlStyle('afterTarget', 'w-56')}
           >
-            <option value="follow">Same as the trailing stop above</option>
-            <option value="candle">Behind each candle</option>
-            <option value="poc15">Past the last 15-min POC</option>
-            <option value="off">{"Don't trail"}</option>
+            {oldRunner ? <option value="old">Old rule: run past it</option> : null}
+            <option value="exit">Take the profit</option>
+            <option value="add">Add the same quantity (video)</option>
+            <option value="keep">Keep the trade (ours)</option>
           </select>
         </label>
-        <NumberField
-          label="Raise the target by (R, 0 = none)"
-          hint="When the run starts, the target moves up by this many R (0.5 turns a 2.2 R target into 2.7 R). The trade then exits at the new target or at the stop. 0 = no new target: it runs until the stop or the flat time. Test."
-          changed={changed('runnerExtendR')}
-          value={v.runnerExtendR ?? 0}
-          min={0}
-          step={0.1}
-          onChange={(n) => set({ runnerExtendR: Math.min(10, n) })}
-        />
-        <Check
-          label="Start on a touch of the target"
-          hint="Off: the trade runs on only if a candle closes beyond the target; one that touches it and closes back inside exits at the target. On: the first candle that reaches the target starts the run whatever it closes at, so the stop moves as above and a pull-back can stop it out there (or at the 'Stop goes to' level). Test."
-          changed={changed('runnerOnTouch')}
-          checked={v.runnerOnTouch ?? false}
-          onChange={(runnerOnTouch) => set({ runnerOnTouch })}
-        />
-        <Check
-          label="Also in positive gamma"
-          hint="Off (his rule): a trade confirmed in positive gamma exits at its target, because he takes profit quickly there (video luMedeeFVug 33:23); in negative gamma it runs on. On: the trade runs on in both. Without a recent gamma snapshot it runs on."
-          changed={changed('gammaPositiveRunner')}
-          checked={v.gammaPositiveRunner === true}
-          onChange={(gammaPositiveRunner) => set({ gammaPositiveRunner })}
-        />
-        </>, {
-          on: v.runner ?? false,
-          onChange: (runner) => set({ runner }),
-          tips: { on: 'On: click to exit at the target instead', off: 'Off: click to keep the trade past the target' },
-          offNote: 'Off: a candle that reaches the target exits there. On: if a candle closes beyond the target, the trade stays open with the stop moved up and trailing.',
-        })}
+        {afterTarget !== 'exit' ? (
+          <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+            <HintLabel
+              label="Stop goes to"
+              hint="Where the stop of the whole position goes at the target. It then stays there: breakeven and the trailing stop no longer move it. The first entry: as the video draws it. Halfway: the middle between the entry and the target, where two lots together come out even before charges (ours). A stop that is already closer stays where it is. Test."
+            />
+            <select
+              value={v.afterTargetStop ?? 'entry'}
+              onChange={(e) => set({ afterTargetStop: e.target.value as ArStrategyCfg['afterTargetStop'] })}
+              {...controlStyle('afterTargetStop', 'w-56')}
+            >
+              <option value="entry">The first entry (video)</option>
+              <option value="middle">Halfway to the target (ours)</option>
+            </select>
+          </label>
+        ) : null}
+        {/* in the warning colour, which stays on screen when "Explain each setting" is off: what it can cost */}
+        <div className={`pb-1 text-[11px] leading-snug ${afterTarget === 'exit' && !oldRunner ? 'text-[#787b86]' : 'text-[#f7a600]'}`}>{afterTargetNote}</div>
+        </>)}
       </Group>
       <Group title="Session" {...group('session')} summary={sessionPlan}>
         {sub('Trade window', ['windowStart', 'windowEnd', 'flatAt', 'flatExact'], <>

@@ -248,6 +248,24 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   /** With `targetR`: the nearer of the fixed-R and the level target, instead of always the fixed one. */
   targetCap: boolean;
   /**
+   * What happens when price reaches the target. 'exit' (default): the profit is taken, or `runner` below decides where
+   * a preset still has it on. 'add': the same quantity is bought again at the target and the trade goes on with both
+   * lots (YouTube Short dmzjcqTsHxc, The Funded Room; not Thraxx). 'keep': the trade goes on with the one lot (OURS).
+   * Either way the stop of the whole position goes to `afterTargetStop` once and stays: no breakeven, no trail and no new
+   * target, so it ends at that stop or the flat time (the Short names no exit). It starts on a touch, as the exit it
+   * replaces; a target reached on the candle of the flat time is taken. His FVG and equal-highs trades (entry 'poc') keep
+   * their own exit. Chart and replay only: `resolveCfg` keeps the trader on 'exit' and `refusedLive` stops a preset with
+   * it from going live. The user's choice, 2026-12-30.
+   */
+  afterTarget: 'exit' | 'keep' | 'add';
+  /**
+   * With `afterTarget`: where the stop goes at the target. 'entry' (default) = the first entry, as the Short draws it: a
+   * second lot then loses the whole way back, 2.2R with a 2.2R target. 'middle' = halfway from the entry to the target,
+   * where two lots together come out even before costs (OURS, near his competition rule). Never loosens the stop.
+   */
+  afterTargetStop: 'entry' | 'middle';
+  /**
+   * The older way past the target (off the settings screen since `afterTarget`; kept so presets that use it trade as before).
    * Runner: when a candle reaches the target AND closes beyond it, keep the trade, move the stop to the target (the
    * target's profit locked) and trail behind each candle from then on (whatever `trail` says). A candle that reaches
    * the target but closes back inside still exits at the target. OURS to test (2026-12-04, user's idea).
@@ -1198,6 +1216,8 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   minRR: 1.5,
   targetR: 0,
   targetCap: false,
+  afterTarget: 'exit',
+  afterTargetStop: 'entry',
   runner: false,
   runnerLockR: 0,
   runnerTrail: 'follow',
@@ -1499,8 +1519,13 @@ export interface ArTrade {
   target: number;
   exitIndex: number | null;
   exit: number | null;
-  /** 'breakeven' / 'trail': stopped out after the stop was moved (`stopMoves`); 'stop': at the initial stop. */
-  outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'time' | 'open';
+  /**
+   * 'breakeven' / 'trail': stopped out after the stop was moved (`stopMoves`); 'stop': at the initial stop; 'after': at the
+   * stop set at the target (`afterTarget`).
+   */
+  outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'after' | 'time' | 'open';
+  /** `afterTarget: 'add'`: the second lot, bought (sold, for a short) at the target. It leaves with the first, at `exit`. */
+  add?: { index: number; price: number };
   /**
    * Unix seconds of a flat-time exit made at the flat minute (`flatExact`): the exit is the close of the 1-minute candle
    * ending then. Absent for every other exit, which is at a candle (`exitIndex`).
@@ -1512,7 +1537,10 @@ export interface ArTrade {
   stopMoves: StopMove[];
   /** Candle at whose close the stop went to breakeven, or null. */
   breakevenAt: number | null;
-  /** Result in price points (positive = profit) and in R (multiples of the initial risk). Before costs. */
+  /**
+   * Result in price points (positive = profit) and in R (multiples of the initial risk). Before costs. With a second lot
+   * (`add`), the points of both together, so × one lot's quantity is the money.
+   */
   points: number | null;
   r: number | null;
   /** Steps that only warned when the trade was taken. */
@@ -1584,7 +1612,8 @@ export const EQH_MIN_R = 2;
 export interface StopMove {
   index: number;
   price: number;
-  why: 'breakeven' | 'trail';
+  /** 'after': set when price reached the target (`afterTarget`). */
+  why: 'breakeven' | 'trail' | 'after';
 }
 
 export interface TradeFlow {
@@ -2446,7 +2475,8 @@ function runArStrategyOne(
   const shownTz = opts.displayTimeZone ?? tz;
   const avr = opts.avr ?? [];
   const hours = tradeClock(cfg);
-  const minuteAt = cfg.flatExact && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
+  const minuteMap = (cfg.flatExact || cfg.afterTarget !== 'exit') && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
+  const minuteAt = cfg.flatExact ? minuteMap : null;
   /** `flowRule: 'minute'`: the 1-minute candles with their recorded buying and selling. */
   const mins: MinuteFlow | null = cfg.flowRule === 'minute' && opts.minutes?.length && opts.tape?.length ? minuteFlow(opts.minutes, opts.tape) : null;
   const reads: ArRead[] = [];
@@ -2598,6 +2628,8 @@ function runArStrategyOne(
   /** Trades that passed their target with a close beyond it (`runner`): no target any more, the stop trails. */
   const runners = new Set<number>();
   const extended = new Set<number>();
+  /** Trades kept past their target (`afterTarget`): no target any more, and the stop stays where the target put it. */
+  const held = new Set<number>();
 
   const lastDecidable = opts.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -2985,12 +3017,18 @@ function runArStrategyOne(
       if (hitStop) {
         exit = long ? Math.min(stopPx, b.open) : Math.max(stopPx, b.open);
         if (onEntryBar) exit = stopPx;
-        open.outcome = open.stopMoves.length ? open.stopMoves[open.stopMoves.length - 1]!.why : 'stop';
-      } else if (hitTarget && !onEntryBar && (!runners.has(open.id) || extended.has(open.id))) {
+        open.outcome = held.has(open.id) ? 'after' : open.stopMoves.length ? open.stopMoves[open.stopMoves.length - 1]!.why : 'stop';
+      } else if (hitTarget && !onEntryBar && cfg.afterTarget !== 'exit' && !flatNow && open.entryRule !== 'poc') {
+        // kept past the target: only the new stop, hit later in this same candle, can end it now
+        if (!held.has(open.id)) {
+          exit = passTarget(open, i);
+          if (exit != null) open.outcome = 'after';
+        }
+      } else if (hitTarget && !onEntryBar && !held.has(open.id) && (!runners.has(open.id) || extended.has(open.id))) {
         // his FVG trade (`fvgTrade: 'k41n'`, entry 'poc') takes the 1:2 and is out: never a runner
         // positive gamma: he takes profit quickly, so no runner there unless `gammaPositiveRunner`
         const quick = !cfg.gammaPositiveRunner && cfg.gamma !== 'off' && open.gamma?.fresh === true && open.gamma.regime === 'positive';
-        if (cfg.runner && !quick && open.entryRule !== 'poc' && !runners.has(open.id) && (cfg.runnerOnTouch || (long ? b.close > open.target : b.close < open.target))) {
+        if (cfg.runner && cfg.afterTarget === 'exit' && !quick && open.entryRule !== 'poc' && !runners.has(open.id) && (cfg.runnerOnTouch || (long ? b.close > open.target : b.close < open.target))) {
           // closed beyond the target (or just reached it, `runnerOnTouch`): lock it in as the stop and let the trade run (manageStop trails from here)
           runners.add(open.id);
           // the stop goes to the target (its profit locked), or `runnerLockR` R from the entry when that is nearer
@@ -4757,6 +4795,34 @@ function runArStrategyOne(
   }
 
   /**
+   * `afterTarget`: candle i reached t's target. Adds the second lot there, moves the stop, and answers the price it was
+   * stopped at when that new stop was hit later in the same candle: in a 1-minute candle after the one that reached the
+   * target, or, where those are not there to tell, when the candle closes beyond the stop (it must then have crossed it).
+   */
+  function passTarget(t: ArTrade, i: number): number | null {
+    const b = bars[i]!;
+    const long = t.dir === 'long';
+    // at the target, or at the open where price jumped past it
+    const price = long ? Math.max(t.target, b.open) : Math.min(t.target, b.open);
+    held.add(t.id);
+    if (cfg.afterTarget === 'add') t.add = { index: i, price };
+    const to = cfg.afterTargetStop === 'middle' ? (t.entry + price) / 2 : t.entry;
+    if (long ? to > t.stopNow : to < t.stopNow) {
+      t.stopNow = to;
+      t.stopMoves.push({ index: i, price: to, why: 'after' });
+    }
+    const past = (p: number) => (long ? p <= t.stopNow : p >= t.stopNow);
+    let reached = false;
+    for (let at = b.time; minuteMap && at < b.time + chartSecs; at += 60) {
+      const m = minuteMap.get(at);
+      if (!m) continue;
+      if (reached && past(long ? m.low : m.high)) return long ? Math.min(t.stopNow, m.open) : Math.max(t.stopNow, m.open);
+      reached ||= long ? m.high >= t.target : m.low <= t.target;
+    }
+    return past(b.close) ? t.stopNow : null;
+  }
+
+  /**
    * After candle i closed with trade t still open: breakeven, then the trail. Each move applies from candle i + 1 on
    * (the caller tests candle i against the stop that stood before it). Only tightens, and never past i's close.
    */
@@ -4793,6 +4859,8 @@ function runArStrategyOne(
     }
     // his FVG trade is otherwise held to the 1:2 ("then we just hold our trade", k41n 18:22): no other breakeven, no trail
     if (t.entryRule === 'poc') return;
+    // kept past the target: the stop stays where the target put it (`afterTargetStop`)
+    if (held.has(t.id)) return;
     if (cfg.breakeven > 0 && t.breakevenAt == null) {
       // positive gamma (fresh snapshot): he takes profit quicker and trails sooner, so breakeven comes at a shorter distance
       const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? cfg.gammaBreakeven : 1;
@@ -4837,7 +4905,8 @@ function runArStrategyOne(
     t.exit = exit;
     t.outcome = outcome;
     const risk = Math.abs(t.entry - t.stop);
-    t.points = t.dir === 'long' ? exit - t.entry : t.entry - exit;
+    const won = (from: number) => (t.dir === 'long' ? exit - from : from - exit);
+    t.points = won(t.entry) + (t.add ? won(t.add.price) : 0);
     t.r = risk > 0 ? t.points / risk : null;
     // `swingRearm: 'breakeven'`: a swing leg whose trade came out at breakeven is watched again
     const leg = tradeLegs.get(t.id);

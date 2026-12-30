@@ -38,3 +38,12 @@ test('no figure without trades, or when one trade has no size or rate', () => {
   assert.equal(peakMargin([{ session: tcs, trades: [trade(1, 2, 2500, 225), trade(3, 4, 2500, undefined)] }]), null);
   assert.equal(peakMargin([{ session: { ...tcs, key: 'MCX_FO|5', market: 'CRUDEOIL' }, trades: [trade(1, 2, 6000, 100)] }]), null);
 });
+
+test('a second lot taken at the target needs its own margin until the trade ends', () => {
+  const two = { ...trade(100, 400, 2500, 225), add: { at: 200, price: 2600 } };
+  near(peakMargin([{ session: tcs, trades: [two] }]), 0.18 * (2500 + 2600) * 225);
+  // freed with the first: the next trade does not add to it
+  near(peakMargin([{ session: tcs, trades: [two, trade(400, 500, 2700, 225)] }]), 0.18 * (2500 + 2600) * 225);
+  // stopped on the candle it was added on: still needed
+  near(peakMargin([{ session: tcs, trades: [{ ...two, exit: 200 }] }]), 0.18 * (2500 + 2600) * 225);
+});

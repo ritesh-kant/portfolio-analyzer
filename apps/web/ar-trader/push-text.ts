@@ -43,6 +43,7 @@ export const ENDED: Record<string, string> = {
   stop: 'stopped out',
   trail: 'trailing stop',
   breakeven: 'closed at breakeven',
+  after: 'stopped after the target',
   time: 'closed at end of day',
 };
 

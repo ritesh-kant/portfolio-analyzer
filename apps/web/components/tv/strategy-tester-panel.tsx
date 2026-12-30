@@ -470,9 +470,9 @@ function Overview({
       </table>
       <div className="min-w-[220px] flex-1 self-start">
         <div className="mb-1 text-[11px] uppercase tracking-wide text-[#787b86]">How trades ended</div>
-        {(['target', 'stop', 'time'] as const).map((o) => (
+        {(['target', 'stop', 'breakeven', 'trail', 'after', 'time'] as const).filter((o) => s.byOutcome[o] || o === 'target' || o === 'stop' || o === 'time').map((o) => (
           <div key={o} className="flex justify-between text-[12px] text-[#b2b5be]">
-            <span>{o === 'target' ? 'Target hit' : o === 'stop' ? 'Stopped out' : 'Closed at end of day'}</span>
+            <span>{{ target: 'Target hit', stop: 'Stopped out', breakeven: 'Breakeven stop', trail: 'Trailing stop', after: 'Stopped after the target', time: 'Closed at end of day' }[o]}</span>
             <span className="tabular-nums">
               {s.byOutcome[o]?.n ?? 0} ·{' '}
               <span style={{ color: tone(s.byOutcome[o]?.net ?? 0) }}>{money(s.byOutcome[o]?.net ?? 0)}</span>
@@ -595,6 +595,7 @@ function TradesTable({
     stop: 'Stop',
     breakeven: 'Breakeven',
     trail: 'Trailing stop',
+    after: 'Stop after target',
     time: 'End of day',
     open: 'Open',
   };
@@ -643,7 +644,7 @@ function TradesTable({
               {t.dir === 'long' ? 'Long' : 'Short'}
             </td>
             <td className={`${td} whitespace-nowrap`}><LocationTag source={t.source} location={t.location} /><CounterTag against={t.against} /><ValueBiasTag bias={t.valueBias} /><MtfBiasTag bias={t.mtfBias} /><TurnTags trade={t} /></td>
-            <td className={td}>{OUT[t.outcome]}</td>
+            <td className={td}>{OUT[t.outcome]}{t.add ? <span className="ml-1 text-[#787b86]" title={`The same quantity was added at the target, ${px(t.add.price)}`}>2 lots</span> : null}</td>
             <td className={`${td} text-right font-medium`} style={{ color: r ? tone(r.net) : MUTED }}>
               {r ? money(r.net) : '–'}
             </td>

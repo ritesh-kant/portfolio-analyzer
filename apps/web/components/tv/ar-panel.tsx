@@ -62,6 +62,7 @@ const OUTCOME: Record<ArTrade['outcome'], string> = {
   stop: 'Stopped out',
   breakeven: 'Breakeven stop',
   trail: 'Trailing stop',
+  after: 'Stopped after the target',
   time: 'End of day',
   open: 'Open',
 };
@@ -227,7 +228,8 @@ export function ArPanel({
   const reviewedTrade = pinned ?? tradeHere;
   const recentTrades = showTradeList ? (strat?.trades.slice(-5).reverse() ?? []) : [];
   const reviewedMoney = reviewedTrade ? tradeMoney?.(reviewedTrade) : null;
-  const moneyTrade = moneyOpen == null ? null : strat?.trades.find((t) => t.id === moneyOpen);
+  // the reviewed one first: a trade of a compared version is not in the chart's own run
+  const moneyTrade = moneyOpen == null ? null : (reviewedTrade?.id === moneyOpen ? reviewedTrade : strat?.trades.find((t) => t.id === moneyOpen));
   const fmtR = (r: number | null) => (r == null ? '—' : `${r >= 0 ? '+' : ''}${r.toFixed(2)}R`);
   const tradeSummary = reviewedTrade && (
     <div className={`${section} ${pinned ? 'bg-[#171e2c]' : ''}`}>
@@ -843,6 +845,8 @@ export interface TradeMoneyView {
   qty: number;
   /** What one price point is worth for the whole position. */
   perPoint: number;
+  /** 2 when a second lot was taken at the target (`ArTrade.add`): `qty` and `perPoint` are one lot's. */
+  lots: number;
   currency: string;
   /** Position value at entry. */
   invested: number;
@@ -903,7 +907,7 @@ function TradeMoneyBox({ t, m, times, decimals, onClose }: { t: ArTrade; m: Trad
               <span style={{ color: t.dir === 'long' ? UPC : DNC }}>{t.dir === 'long' ? '▲ Long' : '▼ Short'}</span> · {at(t.entryIndex)}
             </div>
             <div className="text-[12px] text-[#9598a1]">
-              exit {at(t.exitIndex)} · {t.outcome}
+              exit {at(t.exitIndex)} · {OUTCOME[t.outcome].toLowerCase()}
             </div>
           </div>
           <button type="button" onClick={onClose} className="rounded px-2 py-0.5 text-[#9598a1] hover:bg-[#2a2e39] hover:text-[#d1d4dc]" title="Close (Esc)" autoFocus>
@@ -926,16 +930,17 @@ function TradeMoneyBox({ t, m, times, decimals, onClose }: { t: ArTrade; m: Trad
         {row('Entry', px(t.entry))}
         {row('Initial stop', px(t.stop))}
         {row('Target', px(t.target))}
+        {t.add ? row(t.dir === 'long' ? 'Bought again' : 'Sold again', px(t.add.price), { sub: `same quantity, ${at(t.add.index)}` }) : null}
         {t.stopMoves.length ? row('Stop moved', `${t.stopMoves.length}× · last ${px(t.stopNow)}`) : null}
         {row('Exit', px(t.exit))}
         {row('Result', `${t.points == null ? '–' : `${t.points >= 0 ? '+' : ''}${t.points.toFixed(2)} pts`} · ${t.r == null ? '–' : `${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R`}`)}
         {m && c ? (
           <>
             {section('Size')}
-            {row('Quantity', `${m.qty.toLocaleString('en-IN')} units`, { sub: `${money(m.perPoint)} a point` })}
+            {row('Quantity', `${(m.qty * m.lots).toLocaleString('en-IN')} units`, { sub: m.lots > 1 ? `${m.lots} × ${m.qty.toLocaleString('en-IN')}, ${money(m.perPoint * m.lots)} a point` : `${money(m.perPoint)} a point` })}
             {row('Position value', money(m.invested))}
             {section('Charges')}
-            {row('Brokerage', money(-c.commission), { sub: 'both sides' })}
+            {row('Brokerage', money(-c.commission), { sub: m.lots > 1 ? 'both sides, both lots' : 'both sides' })}
             {c.stt ? row('STT', money(-c.stt), { sub: 'on the sell' }) : null}
             {c.exchange ? row('Exchange charge', money(-c.exchange)) : null}
             {c.sebi ? row('SEBI fee', money(-c.sebi)) : null}

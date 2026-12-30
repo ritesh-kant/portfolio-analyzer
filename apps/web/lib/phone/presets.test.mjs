@@ -146,3 +146,10 @@ test('kept replays: a failed session is tried again after ten minutes, an empty 
   assert.deepEqual(missing(k, [d, e], 'v1', NOON + 60_000), []);
   assert.deepEqual(missing(k, [d, e], 'v1', NOON + 11 * 60_000), [d]);
 });
+
+test('the exit rule says what a chart-only preset does at the target', () => {
+  const say = (cfg) => plainRules({ ...resolveCfg({ locVersion: 2, targetR: 2.2, breakeven: 0, trail: 'off' }, true), ...cfg }).find((r) => r.name === 'Exit').text;
+  assert.match(say({}), /it takes the profit\.$/);
+  assert.match(say({ afterTarget: 'add', runner: true }), /takes the same quantity again, moves the stop to the entry price and holds until that stop or the closing time\.$/);
+  assert.match(say({ afterTarget: 'keep', afterTargetStop: 'middle' }), /keeps the trade, moves the stop halfway back to the entry and holds/);
+});

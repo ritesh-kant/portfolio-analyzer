@@ -32,7 +32,7 @@ export interface Side {
 export const SMALL_SAMPLE = 20;
 export const FIRST_TRADES = 50;
 
-export const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day', open: 'Open' };
+export const OUTCOME: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', after: 'Stop after target', time: 'End of day', open: 'Open' };
 /** Columns a phone leaves out, so the result always fits. */
 export const wide = 'hidden sm:table-cell';
 export const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] font-normal text-[#9598a1]';
@@ -40,7 +40,11 @@ export const td = 'whitespace-nowrap px-2 py-2.5';
 /** The labels in it wrap, so a narrow table keeps its last columns in sight. */
 export const placeCell = `px-2 py-2.5 ${wide}`;
 type Row = { session: RecordedSession; trade: RecordedTrade };
-const lot = (row: Row) => COLUMNS.size(row)?.toLocaleString('en-IN') ?? '–';
+/** "225", or "2 × 225" where the same quantity was added at the target. */
+const lot = (row: Row) => {
+  const n = COLUMNS.size(row);
+  return n == null ? '–' : row.trade.add ? `2 × ${(n / 2).toLocaleString('en-IN')}` : n.toLocaleString('en-IN');
+};
 /** "₹5.68 L": lakhs, short enough for a column. */
 const lakh = (n: number | null) => (n == null ? '–' : `₹${(n / 100_000).toFixed(2)} L`);
 const charges = (row: Row) => {

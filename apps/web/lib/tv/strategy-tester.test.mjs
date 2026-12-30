@@ -173,3 +173,22 @@ test('NSE stocks (intraday): shares and tick from the contract, ₹20 per order,
   assert.ok(Math.abs(c.total - 323.426) < 1e-6);
   assert.equal(instrumentFor('RELIANCE.NS').id, 'custom', 'the chart itself still sizes a stock by hand');
 });
+
+test('a second lot added at the target: both lots’ points, and its own round trip of charges', () => {
+  const costs = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
+  const lot = { lotSize: 100, tickSize: 0.1 };
+  const one = trade(1, 'long', 1000, 990, 1060, 'time');
+  const [alone] = tradeResults([one], costs, lot);
+  const [added] = tradeResults([{ ...one, add: { price: 1022 } }], costs, lot);
+  const [second] = tradeResults([{ ...one, entry: 1022 }], costs, lot);
+  close(added.grossPts, 60 + 38);
+  close(added.gross, 9800);
+  close(added.cost, alone.cost + second.cost);
+  close(added.net, alone.net + second.net);
+  // stopped back at the first entry: the first lot comes out even, the second loses the way back
+  const [back] = tradeResults([{ ...one, exit: 1000, outcome: 'after', add: { price: 1022 } }], costs, lot);
+  close(back.grossPts, -22);
+  // a short mirrors it
+  const [short] = tradeResults([{ ...trade(1, 'short', 1000, 1010, 1000, 'after'), add: { price: 978 } }], costs, lot);
+  close(short.grossPts, -22);
+});

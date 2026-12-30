@@ -199,6 +199,8 @@ export interface TestTrade {
   exitIndex: number | null;
   exit: number | null;
   outcome: string;
+  /** A second lot of the same size taken at the target (`ArTrade.add`); it leaves with the first. */
+  add?: { price: number };
   warnings?: string[];
 }
 
@@ -214,14 +216,28 @@ export interface TradeResult<T extends TestTrade = TestTrade> {
   netR: number;
 }
 
+/** Points won from entry to exit; a second lot's are added, so × one lot's quantity is the money. */
+export function grossPoints(t: Pick<TestTrade, 'dir' | 'entry' | 'add'>, exit: number): number {
+  const won = (from: number) => (t.dir === 'long' ? exit - from : from - exit);
+  return won(t.entry) + (t.add ? won(t.add.price) : 0);
+}
+
+/** What a trade costs: a second lot pays its own round trip (one exit order for both would save its flat brokerage). */
+export function tradeCost(cfg: CostCfg, t: Pick<TestTrade, 'dir' | 'entry' | 'add'>, exit: number, contract?: ContractInfo): CostBreakdown {
+  const first = roundTripCost(cfg, t.dir, t.entry, exit, contract);
+  if (!t.add) return first;
+  const second = roundTripCost(cfg, t.dir, t.add.price, exit, contract);
+  return Object.fromEntries(Object.entries(first).map(([k, n]) => [k, n + second[k as keyof CostBreakdown]])) as unknown as CostBreakdown;
+}
+
 /** Closed trades only (an open trade has no result yet), with costs taken off. */
 export function tradeResults<T extends TestTrade>(trades: T[], cfg: CostCfg, contract?: ContractInfo): TradeResult<T>[] {
   const k = contractSpec(cfg, contract).pointValue * cfg.contracts;
   const out: TradeResult<T>[] = [];
   for (const t of trades) {
     if (t.exit == null || t.exitIndex == null || t.outcome === 'open') continue;
-    const grossPts = t.dir === 'long' ? t.exit - t.entry : t.entry - t.exit;
-    const cost = roundTripCost(cfg, t.dir, t.entry, t.exit, contract).total;
+    const grossPts = grossPoints(t, t.exit);
+    const cost = tradeCost(cfg, t, t.exit, contract).total;
     const netPts = k > 0 ? grossPts - cost / k : grossPts;
     const risk = Math.abs(t.entry - t.stop);
     out.push({

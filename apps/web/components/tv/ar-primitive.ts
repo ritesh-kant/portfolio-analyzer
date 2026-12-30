@@ -398,6 +398,7 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
 
   private paintTradesFront(ctx: CanvasRenderingContext2D, w: number) {
     const fmtR = (r: number | null) => (r == null ? '' : `${r >= 0 ? '+' : ''}${r.toFixed(1)}R`);
+    const ended = (t: ArTrade) => `${t.outcome === 'after' ? 'stop after target' : t.outcome} ${fmtR(t.r)}`;
     ctx.font = LABEL_FONT;
     for (const t of this.state.trades) {
       const selected = this.state.focusTrade === t.id;
@@ -423,6 +424,18 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
         const end = k + 1 < moves.length ? moves[k + 1]!.index : (t.exitIndex ?? this.state.lastIndex);
         const sx = this.span(m.index + 1, end, w, t.exitIndex == null && k + 1 === moves.length);
         if (sx) this.hline(ctx, sx, m.price, m.why === 'breakeven' ? 'rgba(209, 212, 220, 0.9)' : 'rgba(255, 167, 38, 0.9)', [4, 3]);
+        if (sx && selected && m.why === 'after') this.label(`Stop after target ${m.price.toFixed(this.state.decimals)}`, Math.max(sx[0], sx[1] - 6), m.price, '#ffa726', t.dir === 'short', 5);
+      }
+      // the second lot, taken at the target
+      if (t.add && !subdued) {
+        const [ax, ay] = [this.x(t.add.index), this.y(t.add.price)];
+        if (ax != null && ay != null && ax > -10 && ax < w + 10) {
+          ctx.fillStyle = '#ffa726';
+          ctx.beginPath();
+          ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          this.label(t.dir === 'long' ? 'bought again' : 'sold again', ax, t.add.price, '#ffa726', t.dir === 'short', 5);
+        }
       }
       // entry: a triangle under (long) / over (short) the entry price
       const ex = this.x(t.entryIndex);
@@ -471,11 +484,11 @@ export class ArPrimitive implements ISeriesPrimitive<Time> {
           ctx.beginPath();
           ctx.arc(xx, xy, subdued ? 2.5 : 3.5, 0, Math.PI * 2);
           ctx.fill();
-          if (selected) this.label(`${t.outcome} ${fmtR(t.r)}`, xx + 4, t.exit, color, false, 3);
+          if (selected) this.label(ended(t), xx + 4, t.exit, color, false, 3);
           else if (!subdued) {
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillText(`${t.outcome} ${fmtR(t.r)}`, xx + 6, xy);
+            ctx.fillText(ended(t), xx + 6, xy);
           }
         }
       }

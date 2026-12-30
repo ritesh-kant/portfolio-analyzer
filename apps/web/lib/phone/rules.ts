@@ -80,14 +80,17 @@ function exit(c: ArStrategyCfg): string {
   const fixed = c.targetR > 0, at = fixed ? `At ${times(c.targetR)}` : 'At the next level';
   const cushion = c.breakevenExtraR > 0 ? ` plus ${times(c.breakevenExtraR)}` : c.breakevenCosts ? ' plus charges' : '';
   const trail = c.trail === 'candle' ? 'The stop follows each candle.' : c.trail === 'poc15' ? 'The stop follows the busiest price of each 15 minutes.' : null;
+  const kept = c.afterTarget !== 'exit'
+    ? `${at} it ${c.afterTarget === 'add' ? 'takes the same quantity again' : 'keeps the trade'}, moves the stop ${c.afterTargetStop === 'middle' ? 'halfway back to the entry' : 'to the entry price'} and holds until that stop or the closing time.`
+    : null;
   const lock = c.runnerLockR > 0 ? `to ${times(c.runnerLockR)}` : 'up to that price';
   return [
     c.breakeven > 0
       ? `${c.breakevenRule === 'prevCandle' ? 'Once a candle breaks the one before' : `At ${c.breakevenUnit === 'R' ? times(c.breakeven) : `${num(c.breakeven)} points`}`}, the stop moves to the entry price${cushion}.`
       : null,
     trail,
-    c.runner ? `${at} the stop moves ${lock} and ${c.runnerTrail === 'off' ? 'stays there' : 'follows from there'}.` : `${at} it takes the profit.`,
-    c.runner && !c.gammaPositiveRunner ? 'In positive gamma it takes the profit there instead.' : null,
+    kept ?? (c.runner ? `${at} the stop moves ${lock} and ${c.runnerTrail === 'off' ? 'stays there' : 'follows from there'}.` : `${at} it takes the profit.`),
+    !kept && c.runner && !c.gammaPositiveRunner ? 'In positive gamma it takes the profit there instead.' : null,
   ].filter(Boolean).join(' ');
 }
 
@@ -123,6 +126,7 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   gammaPositiveRunner: 'Run on in positive gamma',
   gammaDeadShare: 'Ignore quiet gamma strikes below',
   runnerTrail: 'Stop after the target',
+  afterTargetStop: 'New stop at the target',
   fibValue: 'Fib value area',
   rangeAnchor: 'Week range starts at',
   sessionLevels: 'Previous-day levels',
@@ -148,6 +152,8 @@ const CLOCKS = new Set<string>(['windowStart', 'windowEnd', 'flatAt']);
 /** Settings the trader never uses: the location model's stamp, fixed ones, and the continuation test. */
 const UNUSED = /^(locVersion|gamma|footprint|continuation|cont[A-Z].*|ibRead)$/;
 const WORDS: Partial<Record<keyof ArStrategyCfg, Record<string, string>>> = {
+  afterTarget: { exit: 'take the profit', keep: 'keep the trade', add: 'add a second lot' },
+  afterTargetStop: { entry: 'at the entry', middle: 'halfway' },
   runnerTrail: { follow: 'as before the target', candle: 'each candle', poc15: '15-minute busiest price' },
   fibValue: { range: 'range to now', leg: 'the leg' },
   rangeAnchor: { swing: 'the swing', window: 'a week back' },

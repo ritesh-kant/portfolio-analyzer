@@ -8,7 +8,7 @@ import { checkSession } from '../../ar-trader/replay-check.ts';
 import { controlCfg } from '../../ar-trader/store.ts';
 import { alertText, daySummary } from '../../ar-trader/telegram.ts';
 import { Trader } from '../../ar-trader/trader.ts';
-import { cleanCfg, untestedLive } from './ar-shared.ts';
+import { cleanCfg, refusedLive, untestedLive } from './ar-shared.ts';
 import { arAutoStatusLine } from './ar-auto.ts';
 
 // The AR auto paper trader (apps/web/ar-trader/): feed decoding, candles, the paper book and the replay check.
@@ -410,6 +410,14 @@ test('ar-trader live preset: its settings win over the chart\u2019s; without one
   // the chart's own 'range' flow rule is still swapped for the tree, but a saved preset made live keeps it
   assert.equal(resolveCfg({ flowRule: 'range' }).flowRule, 'tree');
   assert.equal(resolveCfg({ flowRule: 'range' }, true).flowRule, 'range');
+});
+
+test('afterTarget is for the chart and replay only: the trader always takes the target, and such a preset cannot go live', () => {
+  for (const keep of [false, true]) assert.equal(resolveCfg({ afterTarget: 'add', targetR: 2.2 }, keep).afterTarget, 'exit');
+  assert.equal(refusedLive({}), null);
+  assert.equal(refusedLive({ runner: true, afterTarget: 'exit' }), null);
+  assert.match(refusedLive({ afterTarget: 'add' }), /second lot/);
+  assert.match(refusedLive({ afterTarget: 'keep' }), /keeps the trade/);
 });
 
 test('untestedLive names the preset settings the trader has not run live before', () => {

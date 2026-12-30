@@ -6,6 +6,7 @@ import {
   type ArStrategyCfg,
   type ArStrategyResult,
   type ArTrade,
+  type StopMove,
   type Check,
   type StepKey,
   arStrategyDefaults,
@@ -148,7 +149,8 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, kee
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
   const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2' || rest.flowRule === 'minute') && !keepFlowRule ? 'tree' : rest.flowRule;
   // a control or preset saved before the nested location model (2026-12-19) keeps its old locations (`migrateLocations`)
-  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off' };
+  // the trader books one fixed quantity and takes the target: `afterTarget` is for the chart and replay (2026-12-30)
+  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off', afterTarget: 'exit' };
 }
 
 export interface Run {
@@ -347,7 +349,7 @@ export interface BookedTrade {
   stop: number;
   stopNow: number;
   target: number;
-  stopMoves: { time: number; price: number; why: 'breakeven' | 'trail' }[];
+  stopMoves: { time: number; price: number; why: StopMove['why'] }[];
   exitTime: number | null;
   exit: number | null;
   outcome: ArTrade['outcome'] | 'cancelled' | null;
@@ -435,7 +437,7 @@ export interface OwnExit {
   /** The 5-minute candle it left on, as the strategy dates an exit; the flat minute itself with `flatExact`. */
   time: number;
   price: number;
-  outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'time';
+  outcome: Exclude<ArTrade['outcome'], 'open'>;
 }
 
 /**

@@ -68,7 +68,7 @@ export function traderPart(cfg: Cfg | undefined): Cfg {
 }
 
 /** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
-export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'valueWeeks', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'usSessionLevels', 'oldLevels', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
+export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'afterTarget', 'afterTargetStop', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'valueWeeks', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'usSessionLevels', 'oldLevels', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
 
 /**
  * The settings of a preset the trader has not run live before (chart-only tests set to something other than their
@@ -83,6 +83,16 @@ export function untestedLive(cfg: Cfg): string[] {
   const keys = CHART_ONLY_KEYS.filter((k) => !k.startsWith('cont') && k !== 'locVersion' && own[k] !== undefined && JSON.stringify(own[k]) !== JSON.stringify(defaults[k]));
   if (cfg.flowRule !== undefined && !TRADER_FLOW_RULES.includes(cfg.flowRule)) keys.push('flowRule');
   return keys;
+}
+
+/**
+ * Why a preset may not be made live, or null. Keeping or adding to a trade at its target (`afterTarget`) is for the
+ * chart and replay only (the user's choice, 2026-12-30): the trader books one fixed quantity per trade.
+ */
+export function refusedLive(cfg: Cfg): string | null {
+  return (cfg.afterTarget ?? 'exit') === 'exit'
+    ? null
+    : `This preset ${cfg.afterTarget === 'add' ? 'buys a second lot' : 'keeps the trade'} at the target. That is for the chart and replay only: set “At the target” to “Take the profit” to trade it live.`;
 }
 
 /** Only known settings with the default's type (a posted settings object is not trusted); never `gamma`. */

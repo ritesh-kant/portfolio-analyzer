@@ -4,14 +4,15 @@ import { refuseStranger } from '../../../../../lib/auth/user';
 import { ArStore } from '../../../../../ar-trader/store';
 import { isPresetMarket, liveId, livePresets, type PresetMarket } from '../../../../../lib/tv/ar-presets';
 import { AR_AUTO_STALE_MS } from '../../../../../lib/tv/ar-auto';
-import { sameCfg } from '../../../../../lib/tv/ar-shared';
+import { refusedLive, sameCfg } from '../../../../../lib/tv/ar-shared';
 
 /**
  * Which saved presets paper trade live. Any number can, each in its own book:
  *   GET                              → { lives: [{ name, market, appliedAt, outdated, cfg? }], enabled, trader }
  *                                      (outdated = the preset was saved with other settings since; cfg = those it
  *                                      trades with, sent only then)
- *   POST { name, market, on: true }  → the preset, as saved now, goes live (again = its newer version)
+ *   POST { name, market, on: true }  → the preset, as saved now, goes live (again = its newer version); 409 with the
+ *                                      reason when it uses a chart-and-replay-only rule (`refusedLive`)
  *   POST { name, market, on: false } → it takes no new trades; its open trade is managed to the exit
  * The trader reads this within 10 s; setups confirmed before then are not booked. `trader` says what the version
  * that last ran can do: 'several', or 'one' (it follows `live`, the first futures preset, only).
@@ -70,6 +71,8 @@ export async function POST(req: Request) {
     if (body.on) {
       const preset = await store.findPreset(name, market);
       if (!preset) return NextResponse.json({ error: `no saved preset “${name}”` }, { status: 404 });
+      const refused = refusedLive(preset.settings);
+      if (refused) return NextResponse.json({ error: refused }, { status: 409 });
       await store.setLive(preset.name, market, preset.settings);
     } else await store.setLive(name, market, null);
     return NextResponse.json(await state(store));

@@ -30,11 +30,14 @@ export function peakMargin(items: { session: RecordedSession; trades: RecordedTr
   const steps: { at: number; change: number }[] = [];
   for (const { session, trades } of items) {
     const rate = marginRate(session);
-    for (const { entry, exit, entryPrice, qty } of trades) {
+    for (const { entry, exit, entryPrice, qty, add } of trades) {
       if (rate == null || entryPrice == null || qty == null) return null;
       const margin = rate * entryPrice * qty;
-      // entered and stopped on the same candle: it still needed its margin
-      steps.push({ at: entry, change: margin }, { at: Math.max(exit, entry + 1), change: -margin });
+      // entered (or added to) and stopped on the same candle: it still needed its margin
+      const freed = Math.max(exit, (add?.at ?? entry) + 1);
+      steps.push({ at: entry, change: margin }, { at: freed, change: -margin });
+      // a second lot taken at the target needs its own from then on
+      if (add) steps.push({ at: add.at, change: rate * add.price * qty }, { at: freed, change: -rate * add.price * qty });
     }
   }
   if (!steps.length) return null;
