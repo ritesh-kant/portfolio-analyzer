@@ -1,0 +1,195 @@
+{
+ "at": "2026-12-30T11:53:04.808Z",
+ "change": {
+  "dropSpreadVolume": true
+ },
+ "sessions": 239,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-30",
+ "basePreset": "imb_fixedR_against4h",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2026-12-30T10:44:28.651Z",
+ "engine": {
+  "base": "1ea44729d168b816897ad0190ed7db90cc1400a5",
+  "next": "6c829e740c6d549560a335d21de70641469579d1"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset imb_fixedR_against4h (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 27,
+    "winners": 21,
+    "net": 58703.494037848955,
+    "median": 1541.3493971300409,
+    "netWithoutBest": 45102.24837744895
+   },
+   "on": {
+    "trades": 29,
+    "winners": 22,
+    "net": 61730.745533998765,
+    "median": 1541.3493971300409,
+    "netWithoutBest": 48129.49987359876
+   },
+   "added": [
+    {
+     "day": "2026-12-24",
+     "symbol": "NIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798101900,
+     "source": "weekly",
+     "location": "weekly level wVAL 25321.06 (weekly value area, developing week of 12-21, 3 sessions)",
+     "entry": 25332.1,
+     "exit": 25319,
+     "stop": 25303.23215083739,
+     "target": 25395.60926815774,
+     "outcome": "time",
+     "net": -1842.4785598409053,
+     "cost": 990.978559841
+    },
+    {
+     "day": "2026-12-28",
+     "symbol": "AXISBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798432800,
+     "source": "gamma",
+     "location": "gamma level P1 1380.60 (put wall, also Ab2·POI·nPOI)",
+     "entry": 1381.3,
+     "exit": 1390.645083839834,
+     "stop": 1377.0522346182572,
+     "target": 1390.645083839834,
+     "outcome": "target",
+     "net": 5177.179387859154,
+     "cost": 663.4980120370534
+    },
+    {
+     "day": "2026-12-28",
+     "symbol": "HINDALCO26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798437600,
+     "source": "session",
+     "location": "session level PDL 913.70 (previous session)",
+     "entry": 911.55,
+     "exit": 913.6285445076751,
+     "stop": 913.6285445076751,
+     "target": 906.9772020831147,
+     "outcome": "stop",
+     "net": -1933.1110863165331,
+     "cost": 478.12993094393994
+    },
+    {
+     "day": "2026-12-28",
+     "symbol": "AXISBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798441200,
+     "source": "gamma",
+     "location": "gamma level P1 1380.80 (put wall, also Ab2·POI·nPOI·PV)",
+     "entry": 1382.8,
+     "exit": 1393.9014790517544,
+     "stop": 1377.7538731582933,
+     "target": 1393.9014790517544,
+     "outcome": "target",
+     "net": 6273.822320465433,
+     "cost": 664.6020868811262
+    },
+    {
+     "day": "2026-12-29",
+     "symbol": "SBIN26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798532100,
+     "source": "gamma",
+     "location": "gamma level C1 1080.60 (call wall, also Ab1·PV·nPV)",
+     "entry": 1081.9,
+     "exit": 1080.1419792159302,
+     "stop": 1080.1419792159302,
+     "target": 1085.7676457249538,
+     "outcome": "stop",
+     "net": -1973.9260882844064,
+     "cost": 655.4105002319717
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-28",
+     "symbol": "AXISBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798440600,
+     "source": "gamma",
+     "location": "gamma level P1 1380.80 (put wall, also Ab2·POI·nPOI·PV)",
+     "entry": 1384.2,
+     "exit": 1393.8,
+     "stop": 1377.7392848463046,
+     "target": 1398.41357333813,
+     "outcome": "time",
+     "net": 5335.393642499944,
+     "cost": 664.6063575000001
+    },
+    {
+     "day": "2026-12-29",
+     "symbol": "BHARTIARTL26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798531500,
+     "source": "value",
+     "location": "value migration pVAL 1937.28 (previous session)",
+     "entry": 1936.9,
+     "exit": 1938.3063816746167,
+     "stop": 1938.3063816746167,
+     "target": 1933.8059603158435,
+     "outcome": "stop",
+     "net": -1330.5795823835015,
+     "cost": 662.5482869406313
+    },
+    {
+     "day": "2026-12-29",
+     "symbol": "BHARTIARTL26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798531500,
+     "source": "weekly",
+     "location": "weekly level wVAL 1936.80 (weekly value area, developing week of 12-28, 1 session)",
+     "entry": 1936.9,
+     "exit": 1938.3063816746167,
+     "stop": 1938.3063816746167,
+     "target": 1933.8059603158435,
+     "outcome": "stop",
+     "net": -1330.5795823835015,
+     "cost": 662.5482869406313
+    }
+   ],
+   "chance": 0.7468,
+   "verdict": "not enough trades to tell (8 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

@@ -44,6 +44,7 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   rangeEffort: 'Range: the failed push was hard',
   rangeWick: 'Range: read the push in the wicks',
   rangeLastPush: 'Range: judge only the latest push',
+  dropSpreadVolume: 'Leave out calendar-spread volume',
   oneCandle: 'Also confirm inside a single candle',
   range2Share: 'Stretches v2: buying after the low ≥ × absorbed selling',
   range2Move: 'Stretches v2: absorbed selling moved price at most (× ATR)',

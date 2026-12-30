@@ -92,6 +92,55 @@ export function volumeSteps(ticks: RawTick[], maxGapMs = MAX_GAP_MS): TickSeries
   return { steps, segments };
 }
 
+/**
+ * The steps without calendar-spread volume (`dropSpreadVolume`, 2026-12-30). The feed's day volume includes spread
+ * trades (one month swapped for the next in one order): both months' counters grow by the same amount, but no candle has
+ * it, since nothing traded at this contract's price. Near expiry that is several times the real volume, and the "unseen
+ * rest" of a step would book it as buying or selling. So per minute the steps may add up to no more than that minute's
+ * candle, plus what the minute before left unused (a trade just before its end is reported in the next). The seen trades
+ * stay; the largest unseen parts are cut first, down to one height. A minute without a candle is left as it is.
+ */
+export function withoutSpreadVolume(steps: VolumeStep[], minutes: readonly Bar[]): VolumeStep[] {
+  const volumeOf = new Map(minutes.map((m) => [m.time, m.volume]));
+  const out = steps.slice();
+  let carry = 0;
+  let before: number | null = null;
+  for (let a = 0; a < steps.length; ) {
+    const minute = Math.floor(steps[a]!.t / 60_000) * 60;
+    let b = a;
+    let seen = 0;
+    while (b < steps.length && Math.floor(steps[b]!.t / 60_000) * 60 === minute) seen += steps[b++]!.q;
+    const candle = volumeOf.get(minute);
+    if (candle == null) before = null;
+    else {
+      const height = cutHeight(steps, a, b, Math.max(0, candle + (before === minute - 60 ? carry : 0) - seen));
+      let used = 0;
+      for (let k = a; k < b; k += 1) {
+        const x = steps[k]!;
+        const vol = x.q + Math.min(x.vol - x.q, height);
+        if (vol < x.vol) out[k] = { ...x, vol };
+        used += vol;
+      }
+      carry = Math.max(0, candle - used);
+      before = minute;
+    }
+    a = b;
+  }
+  return out;
+}
+
+/** The height the unseen parts of steps a..b are cut to so that they add up to at most `room`; Infinity = they fit. */
+function cutHeight(steps: VolumeStep[], a: number, b: number, room: number): number {
+  const rest = steps.slice(a, b).map((x) => x.vol - x.q).sort((x, y) => x - y);
+  let left = room;
+  for (let k = 0; k < rest.length; k += 1) {
+    const share = left / (rest.length - k);
+    if (rest[k]! > share) return share;
+    left -= rest[k]!;
+  }
+  return Infinity;
+}
+
 const rowIndex = (price: number, step: number) => Math.floor(price / step + 1e-9);
 
 /** Per-candle footprint with where its numbers came from. */

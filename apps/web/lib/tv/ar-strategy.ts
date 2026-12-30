@@ -402,6 +402,12 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    */
   rangeLastPush: boolean;
   /**
+   * Off by default (2026-12-30): leave calendar-spread volume out of the recorded-tick footprint. The feed's day volume
+   * includes it, the candles do not; in the last days before expiry it is several times the real volume. Read where the
+   * footprint is built (`withoutSpreadVolume`), not in this file. OURS: a data repair, nothing he teaches.
+   */
+  dropSpreadVolume: boolean;
+  /**
    * `flowRule: 'range2'` (v2 of 'range', built 2026-12-20 after checking 'range' against [O 17:36–22:04]): both of his
    * conditions with the result measured. Absorption = the net selling of the candles ending at the low over which
    * price closed at most `range2Move` × ATR 14 lower (effort that got no result; selling on the way down that WAS
@@ -1260,6 +1266,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   rangeEffort: false,
   rangeWick: false,
   rangeLastPush: false,
+  dropSpreadVolume: false,
   oneCandle: false,
   range2Share: 0.25,
   range2Move: 0.5,

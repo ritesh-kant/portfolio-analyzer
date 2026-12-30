@@ -670,7 +670,7 @@ const GROUP_KEYS = {
     'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
     'usSessionLevels', 'oldLevels',
   ],
-  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
+  confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
   exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'runner', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'gammaPositiveRunner'],
@@ -2210,7 +2210,7 @@ export function ArStrategyFields({
         })}
       </Group>
       <Group title="Confirmation (footprint)" {...group('confirmation')} summary={confirmationPlan}>
-        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare'], <>
+        {sub('Footprint rule', ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare'], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           Rule
           <select
@@ -2237,6 +2237,13 @@ export function ArStrategyFields({
             <option value="estimates">Also 1-minute estimates (exploration)</option>
           </select>
         </label>
+        <Check label="Leave out calendar-spread volume (test)" changed={changed('dropSpreadVolume')} checked={v.dropSpreadVolume === true} onChange={(on) => set({ dropSpreadVolume: on })} />
+        {v.dropSpreadVolume === true && (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            Recorded ticks count orders that swap one month for the next; the candles do not. Before expiry that is several times
+            the real volume. Each minute&apos;s ticks are cut back to its candle, the largest blocks first. Ours, not his.
+          </div>
+        )}
         <Check label="Also confirm inside a single candle (test)" changed={changed('oneCandle')} checked={v.oneCandle === true} onChange={(on) => set({ oneCandle: on })} />
         {v.oneCandle === true && (
           <div className="pb-1 text-[11px] leading-snug text-[#787b86]">

@@ -2430,3 +2430,17 @@ before the first replay and is the only one tried):
   closer to his charts; nothing here says it earns more. Not adopted.
 
 Tests: `lib/tv/ar-value-weeks.test.mjs`. The settings screen was type-checked, not looked at in the browser.
+
+## Calendar-spread volume in the recorded ticks — `dropSpreadVolume` (built 2026-12-30, off by default, chart-only, not adopted)
+
+**The problem.** The feed's day volume counts calendar spreads (December swapped for January in one order); the candles do not. Before expiry that is several times the
+real volume (SBIN 28 Dec: 4.9 times), and the footprint books it as buying or selling by the last price step. Proof: the surplus is the same, often to the share, in both
+contracts. TCS, HDFCBANK and INFY had none, because their January lot size differs and NSE offers no spread there. It returns every month.
+
+**`dropSpreadVolume: true`** (`withoutSpreadVolume`, `lib/tv/tick-footprint.ts`): each minute's ticks are cut back to its candle, plus the room the minute before left; seen trades stay, the
+largest unseen blocks go first. With spread volume added to clean days, net buying or selling keeps its side in about 90% of candles, against about 70% as it is. **Ours, a data repair, nothing he teaches.**
+
+**Replay** (live version of `imb_fixedR_against4h`, 239 sessions, 30 Nov to 30 Dec, net of charges, one run): 27 trades, +₹58,703 → 29 trades, +₹61,731; 5 added, 3 removed, all 24 to 29 Dec.
+Verdict: **not enough trades to tell (8 changed; needs 30)**. Off: identical in 239 of 239 sessions.
+
+Details, the live paper trades it touched and limits: `research/video-reviews/reports/tick-volume-expiry/results.md`. Tests: `lib/tv/tick-spread-volume.test.mjs`.

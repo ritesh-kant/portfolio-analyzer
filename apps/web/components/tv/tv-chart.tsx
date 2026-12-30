@@ -44,7 +44,7 @@ import {
 } from '../../lib/tv/drawings';
 import { dragPositionHandle, isPosition, positionPts } from '../../lib/tv/position';
 import { autoStep, buildFootprints, footprintSweeps, stepLadder } from '../../lib/tv/footprint';
-import { buildTickFootprints, mergeFootprints, type TickFootprint } from '../../lib/tv/tick-footprint';
+import { buildTickFootprints, mergeFootprints, type TickFootprint, type TickSeries, withoutSpreadVolume } from '../../lib/tv/tick-footprint';
 import { loadTickDays } from '../../lib/tv/tick-days';
 import {
   CATALOG,
@@ -1014,13 +1014,20 @@ export function TvChart({
   // NSE futures and stocks: candles the tick recorder covered get a footprint from recorded volume (exact per ~1 s) instead
   // of the 1-minute estimate. See lib/tv/tick-footprint.ts.
   const tickSteps = useTickSteps(symbol, fpData, replayEnd == null);
+  // the AR strategy's `dropSpreadVolume`: the ticks without calendar-spread volume, for its rules and the footprint drawn
+  // (the newest minute's candle may still be behind the ticks, so that minute stays as it is)
+  const dropSpreads = indicators.some((i) => i.type === 'arstrat' && !i.hidden && i.arStrat?.dropSpreadVolume === true);
+  const tickSeries: TickSeries = useMemo(
+    () => (dropSpreads ? { ...tickSteps.series, steps: withoutSpreadVolume(tickSteps.series.steps, subBars.slice(0, -1)) } : tickSteps.series),
+    [dropSpreads, tickSteps.series, subBars],
+  );
   const tickFootprints = useMemo(() => {
-    const { steps, segments } = tickSteps.series;
+    const { steps, segments } = tickSeries;
     if (!fpData || !steps.length) return [] as (TickFootprint | null)[];
     const cut = replayEnd == null ? Infinity : replayEnd * 1000;
     const series =
       cut === Infinity
-        ? tickSteps.series
+        ? tickSeries
         : {
             steps: steps.filter((x) => x.t < cut),
             segments: segments
@@ -1028,7 +1035,7 @@ export function TvChart({
               .map(([a, b]) => [a, Math.min(b, cut)] as [number, number]),
           };
     return buildTickFootprints(bars, series, tf.secs, effectiveStep);
-  }, [fpData, tickSteps.series, bars, tf.secs, effectiveStep, replayEnd]);
+  }, [fpData, tickSeries, bars, tf.secs, effectiveStep, replayEnd]);
   const footprints = useMemo(
     () =>
       fpData
@@ -1858,7 +1865,7 @@ export function TvChart({
     const contract = meta?.lotSize ? { lotSize: meta.lotSize, tickSize: meta.tickSize } : undefined;
     const costPts = breakevenCosts ? (price: number) => testerCostPoints(breakevenCosts, price, contract) : undefined;
     const tapeCut = replayEnd == null ? Infinity : replayEnd * 1000;
-    const tapeSteps = tickSteps.series.steps.length ? tickSteps.series.steps.filter((x) => x.t < tapeCut) : undefined;
+    const tapeSteps = tickSeries.steps.length ? tickSeries.steps.filter((x) => x.t < tapeCut) : undefined;
     // the closed 1-minute candles, for the flat-by exit at its exact minute (`flatExact`)
     const nowS = replayEnd ?? Date.now() / 1000;
     const minutes = (tf.secs <= 60 ? bars : subBars).filter((b) => b.time + 60 <= nowS);
@@ -1995,7 +2002,7 @@ export function TvChart({
     meta?.lotSize,
     meta?.tickSize,
     replayEnd,
-    tickSteps.series,
+    tickSeries,
     subBars,
   ]);
 

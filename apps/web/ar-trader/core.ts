@@ -22,7 +22,7 @@ import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
 import { wallClock } from '../lib/tv/timeframes.ts';
-import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
+import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps, withoutSpreadVolume } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
 
 /**
@@ -229,15 +229,30 @@ export function prepareRun(
     const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
     footprints = mergeFootprints(estimated, tickFps);
   }
+  // `dropSpreadVolume`: the same footprints from steps without calendar-spread volume, built once if a setting asks for it
+  let cleaned: { steps: TickSeries['steps']; footprints: (FootprintCandle | null)[] } | null = null;
+  const withoutSpreads = (all: TickSeries) => {
+    if (!cleaned) {
+      // closed minutes only: the forming minute's candle may be behind the ticks, so that minute stays as it is
+      const steps = withoutSpreadVolume(all.steps, minutes.filter((m) => m.time + 60 <= nowS));
+      const fps = buildTickFootprints(bars, { ...all, steps }, CANDLE_SECS, data.step, !recordedOnly);
+      cleaned = { steps, footprints: footprints.map((f, i) => (tickFps[i] ? fps[i]! : f)) };
+    }
+    return cleaned;
+  };
   const covered = footprints.map((f) => f != null);
   // stacks per ratio, built once each: a backtest variant's `stackRatio` (Compare → Recorded futures) gets its own,
   // where one 3:1 set built here used to be reused for every variant (2026-12-16)
-  const stacksByRatio = new Map<number, { zones: ReturnType<typeof stackedZones>; covered: boolean[] } | undefined>();
-  const stacksFor = (ratio: number) => {
-    if (!stacksByRatio.has(ratio))
-      stacksByRatio.set(ratio, covered.some(Boolean) ? { zones: stackedZones(bars, footprints, { ratio, minRows: 3 }), covered } : undefined);
-    return stacksByRatio.get(ratio);
+  type Stacks = { zones: ReturnType<typeof stackedZones>; covered: boolean[] } | undefined;
+  const stacksOf = (fps: (FootprintCandle | null)[]) => {
+    const byRatio = new Map<number, Stacks>();
+    return (ratio: number) => {
+      if (!byRatio.has(ratio)) byRatio.set(ratio, covered.some(Boolean) ? { zones: stackedZones(bars, fps, { ratio, minRows: 3 }), covered } : undefined);
+      return byRatio.get(ratio);
+    };
   };
+  const rawStacks = stacksOf(footprints);
+  let cleanStacks: typeof rawStacks | null = null;
   // the clock the strategy's trade window, flat time and days are on
   const delta = deltaByKey(data.contract.key);
   const timeZone = delta ? NEW_YORK : NSE_TZ;
@@ -252,7 +267,12 @@ export function prepareRun(
    */
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
-  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => runArStrategy(bars, {
+  const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => {
+    // made-up ticks (`syntheticTicks`) hold no spread trades
+    const clean = cfg.dropSpreadVolume === true && series && !syntheticTicks ? withoutSpreads(series) : null;
+    const stacksFor = clean ? (cleanStacks ??= stacksOf(clean.footprints)) : rawStacks;
+    const priorTape = cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined;
+    return runArStrategy(bars, {
     decisionsOnly,
     costPoints: priceCost,
     minutes: closedMinutes,
@@ -263,14 +283,15 @@ export function prepareRun(
     formingLast,
     stacks: stacksFor(cfg.stackRatio ?? stackRatio),
     stacksFor,
-    footprints: covered.some(Boolean) ? footprints : undefined,
+    footprints: covered.some(Boolean) ? (clean?.footprints ?? footprints) : undefined,
     // the NSE front-month rule (last Tuesday of the month) is not MCX's expiry cycle, and Delta's contracts never expire
     volumeSince: delta || isMcxKey(data.contract.key) ? undefined : (nseFrontMonthSince(data.contract.expiry) ?? undefined),
     gamma: data.gamma?.length ? data.gamma : undefined,
-    tape: series?.steps,
-    priorTape: cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined,
+    tape: clean?.steps ?? series?.steps,
+    priorTape: clean && priorTape ? withoutSpreadVolume(priorTape, data.bars1) : priorTape,
     cfg,
-  });
+    });
+  };
   return {
     bars,
     footprints,
