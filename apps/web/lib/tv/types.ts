@@ -23,6 +23,8 @@ export interface SymbolMeta {
   /** NSE futures: units in one lot, and the smallest price step in rupees (Upstox instrument master). */
   lotSize?: number;
   tickSize?: number;
+  /** An expired contract, drawn from its recorded candles: when its last one opened (unix s). Nothing newer will come. */
+  endedAt?: number;
 }
 
 export interface BarsResponse {

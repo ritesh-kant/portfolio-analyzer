@@ -9,7 +9,7 @@ import {
   ENGINE_PYTHON,
   TICK_RECORDER,
   TICKS_DIR,
-  resolveTickKey,
+  liveTickKey,
   tickFileName,
 } from '../../../../../lib/tv/ticks.server';
 import {
@@ -174,7 +174,7 @@ async function status(key: string | null): Promise<TickRecordStatus> {
 async function readKey(raw: unknown): Promise<string | null> {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s || !isTickRecordable(s)) return null;
-  return (await resolveTickKey(s).catch(() => undefined)) ?? null;
+  return (await liveTickKey(s).catch(() => undefined)) ?? null;
 }
 
 export async function GET(req: Request) {
@@ -221,7 +221,7 @@ export async function POST(req: Request) {
   }
   const out = openSync(sharedLogFile(clock.day), 'a');
   try {
-    // Fixed script, arguments as an array (no shell), keys validated by resolveTickKey.
+    // Fixed script, arguments as an array (no shell), keys validated by liveTickKey.
     const child = spawn(ENGINE_PYTHON, [TICK_RECORDER, '--watch', listFile(clock.day), '--until', until], {
       cwd: ENGINE_DIR,
       detached: true,

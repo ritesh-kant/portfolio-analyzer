@@ -1,10 +1,13 @@
 import type { LocationSource, RefusalKey } from './ar-strategy.ts';
 import { median } from './strategy-tester.ts';
+import type { TradeContract } from './trade-contract.ts';
 
 export interface RecordedSession {
   day: string;
   key: string;
   market: string;
+  /** NSE futures: the contract recorded, so an old trade opens on it once it has expired. */
+  contract?: TradeContract;
   /** Not recorded by us, but imported from the exchange's own trade history (import_delta_history.py). */
   downloaded?: true;
   /** Bitcoin, Ether, gold, once the day is over: how many gamma snapshots it has. A day rebuilt later is another replay. */

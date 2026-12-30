@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { accountView } from '../../../../ar-trader/core';
 import { ArStore } from '../../../../ar-trader/store';
 import { AR_AUTO_STALE_MS, type ArAutoResponse } from '../../../../lib/tv/ar-auto';
+import { withContracts } from '../../../../lib/tv/recorded-contracts.server';
 
 /**
  * The AR auto paper trader's state for the chart (ar-trader/ writes it to Mongo):
@@ -46,7 +47,7 @@ export async function GET(req: Request) {
     const proc = beats.find((b) => b._id === account) ?? null;
     // the newer of this future's and the process's (a holiday after yesterday's session shows the holiday)
     const heartbeat = mine && (!proc || mine.at >= proc.at) ? mine : (proc ?? mine);
-    const trades = await store.tradesOf(account, { limit: 100 });
+    const trades = await withContracts(await store.tradesOf(account, { limit: 100 }));
     const body: ArAutoResponse = {
       available: true,
       account,

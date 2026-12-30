@@ -148,9 +148,12 @@ export async function listRecordedFutures(): Promise<RecordedInventory> {
   ]);
   const sessions = new Map<string, RecordedSession>();
   const markets = new Map<string, string>();
+  const contracts = new Map<string, NonNullable<RecordedSession['contract']>>();
   for (const row of trader.status === 'fulfilled' ? trader.value : []) {
-    const session = { day: row.day, key: row.contract.key, market: row.market };
+    const contract = { symbol: row.contract.symbol, expiry: row.contract.expiry };
+    const session = { day: row.day, key: row.contract.key, market: row.market, contract };
     markets.set(session.key, session.market);
+    contracts.set(session.key, contract);
     if (liveTape.$in.includes(row.tickSource) && started(row.day, now)) sessions.set(sessionKey(session), session);
   }
   const files = disk.status === 'fulfilled' ? disk.value : [];
@@ -163,7 +166,8 @@ export async function listRecordedFutures(): Promise<RecordedInventory> {
   for (const file of files) {
     if (sessions.has(sessionKey(file))) continue;
     const market = markets.get(file.key);
-    if (market) sessions.set(sessionKey(file), { ...file, market });
+    const contract = contracts.get(file.key);
+    if (market) sessions.set(sessionKey(file), { ...file, market, ...(contract ? { contract } : {}) });
     else unidentified += 1;
   }
   return {

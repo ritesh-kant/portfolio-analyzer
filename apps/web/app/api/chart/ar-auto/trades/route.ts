@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ArStore } from '../../../../../ar-trader/store';
 import type { ArTradesResponse } from '../../../../../lib/tv/ar-auto';
+import { withContracts } from '../../../../../lib/tv/recorded-contracts.server';
 
 /**
  * Every trade of an AR auto account, for the /ar-auto review page:
@@ -18,7 +19,7 @@ const cache = new Map<string, { at: number; body: ArTradesResponse; pending?: Pr
 async function load(account: string): Promise<ArTradesResponse> {
   const store = await ArStore.open();
   const [accounts, trades] = await Promise.all([store.accounts(), store.slimTrades(account)]);
-  return { accounts: [...new Set(['live', ...accounts])], account, trades };
+  return { accounts: [...new Set(['live', ...accounts])], account, trades: await withContracts(trades) };
 }
 
 function refresh(account: string): Promise<ArTradesResponse> {

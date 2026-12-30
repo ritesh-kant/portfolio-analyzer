@@ -3,6 +3,7 @@ import type { PresetMarket } from './ar-presets.ts';
 import type { ConfirmedLocation, RecordedComparison, RecordedInventory, RecordedSession, RecordedTrade } from './recorded-futures.ts';
 import { tradeLevel } from './ar-location.ts';
 import { deltaByKey, deltaChartSymbol, deltaWindow, isDeltaKey } from './delta-market.ts';
+import { tradeChartSymbol } from './trade-contract.ts';
 import type { TradeFocus } from './trade-focus.ts';
 
 /**
@@ -149,11 +150,11 @@ async function replayBatch(sessions: RecordedSession[], a: Settings, b: Settings
 
 // ── a result on the chart ──────────────────────────────────────────────────
 
-/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it, the NSE stock, or Delta's contract. */
-export const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key'>) => {
+/** The chart symbol a recorded session opens on: the front-month future, as the AR trader books it (once that contract has expired, the contract itself), the NSE stock, or Delta's contract. */
+export const chartSymbol = (session: Pick<RecordedSession, 'market' | 'key' | 'contract'>, nowMs = Date.now()) => {
   const delta = deltaByKey(session.key);
   if (delta) return deltaChartSymbol(delta);
-  return session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : `${session.market}1!.NFO`;
+  return session.key.startsWith('NSE_EQ|') ? `${session.market}.NS` : tradeChartSymbol(`${session.market}1!.NFO`, session.contract, nowMs);
 };
 
 const istClock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

@@ -49,6 +49,8 @@ interface Props {
   lastBarEnd: number | null;
   /** ms epoch of the last successful data pull. */
   updatedAt: number | null;
+  /** An expired contract, drawn from its recorded candles: nothing newer will come, so it is not refreshed. */
+  expired: boolean;
   loadStatus: 'loading' | 'ok' | 'error';
   intervalSecs: number;
   refreshIntervalMs: number;
@@ -187,6 +189,7 @@ export function BottomBar(p: Props) {
       <Freshness
         lastBarEnd={p.lastBarEnd}
         updatedAt={p.updatedAt}
+        expired={p.expired}
         loadStatus={p.loadStatus}
         intervalSecs={p.intervalSecs}
         refreshIntervalMs={p.refreshIntervalMs}
@@ -209,15 +212,16 @@ const ago = (secs: number) =>
 function Freshness({
   lastBarEnd,
   updatedAt,
+  expired,
   loadStatus,
   intervalSecs,
   refreshIntervalMs,
   live,
-}: Pick<Props, 'lastBarEnd' | 'updatedAt' | 'loadStatus' | 'intervalSecs' | 'refreshIntervalMs' | 'live'>) {
+}: Pick<Props, 'lastBarEnd' | 'updatedAt' | 'expired' | 'loadStatus' | 'intervalSecs' | 'refreshIntervalMs' | 'live'>) {
   const now = Date.now();
   const pullAge = updatedAt == null ? null : (now - updatedAt) / 1000;
   const candleAge = lastBarEnd == null ? null : now / 1000 - lastBarEnd;
-  const late = pullAge != null && pullAge > Math.max(15, (3 * refreshIntervalMs) / 1000);
+  const late = !expired && pullAge != null && pullAge > Math.max(15, (3 * refreshIntervalMs) / 1000);
   const older = candleAge != null && candleAge > Math.max(300, intervalSecs);
   let label = 'Data current';
   let color = '#089981';
@@ -230,6 +234,9 @@ function Freshness({
   } else if (loadStatus === 'loading') {
     label = 'Loading candles';
     color = '#9598a1';
+  } else if (expired) {
+    label = 'Recorded candles';
+    color = '#7ea4ff';
   } else if (late) {
     label = 'Refresh delayed';
     color = '#ffb74d';
@@ -260,7 +267,9 @@ function Freshness({
       </dl>
       {live && loadStatus === 'ok' && (
         <p className="text-[#b2b5be]">
-          {late
+          {expired
+            ? 'This contract has expired: these are the candles recorded while it traded.'
+            : late
             ? 'No recent refresh succeeded. Refresh checks pause while the chart tab is hidden.'
             : 'A recent pull can still return an older candle between sessions or when the data provider is behind.'}
         </p>

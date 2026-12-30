@@ -47,11 +47,22 @@ export async function chartBars(key: string, frame: Frame, nowS: number, get: Hi
   return { bars: bars.slice(-MAX_BARS), prevClose: (end && daily.findLast((b) => dayOf(b) < dayOf(end))?.[4]) ?? null };
 }
 
-/** 5-minute candles of `day` and the session before it. */
+/**
+ * The trades to mark on a chart of contract `key` whose candles start at `from`: the ones made on that contract. One
+ * from the contract before it was made at other prices (a December future next to January's candles).
+ */
+export const tradesOn = <T extends { instrumentKey: string; entryTime: number | null }>(trades: T[], key: string, from: number): Omit<T, 'instrumentKey'>[] =>
+  trades.filter((t) => t.instrumentKey === key && t.entryTime != null && t.entryTime >= from).map(({ instrumentKey: _, ...t }) => t);
+
+/** `day` and the session before it, out of 5-minute candles; without the trade's own session there is nothing to show. */
+export function twoSessions(bars: Bar[], day: string): PhoneBar[] {
+  const upTo = bars.map((b) => ({ b, on: istDayOf(b.time * 1000) })).filter((x) => x.on <= day);
+  const days = [...new Set(upTo.map((x) => x.on))].slice(-2);
+  return days.at(-1) === day ? upTo.filter((x) => days.includes(x.on)).map((x) => slim(x.b)) : [];
+}
+
+/** 5-minute candles of `day` and the session before it, from Upstox: it has none once the contract has expired. */
 export async function tradeBars(key: string, day: string, nowS: number, get: HistoryFetcher = quick): Promise<PhoneBar[]> {
   const open = Date.parse(`${day}T09:15:00+05:30`) / 1000;
-  const bars = await candles(key, 'minutes', 5, open - 5 * DAY, Math.min(nowS, open + 7 * 3600), 28, get, nowS);
-  const days = [...new Set(bars.map((b) => istDayOf(b.time * 1000)))].slice(-2);
-  // without the trade's own session there is nothing to show
-  return days.at(-1) === day ? bars.filter((b) => days.includes(istDayOf(b.time * 1000))).map(slim) : [];
+  return twoSessions(await candles(key, 'minutes', 5, open - 5 * DAY, Math.min(nowS, open + 7 * 3600), 28, get, nowS), day);
 }

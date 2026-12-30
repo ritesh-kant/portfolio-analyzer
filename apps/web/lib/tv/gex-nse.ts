@@ -1,4 +1,5 @@
 import { futureBySymbol, instrumentKey } from '../broker/upstox-instruments.ts';
+import { isDatedFuture } from './trade-contract.ts';
 import { computeLevels, type GexConvention, type GexResponse, type OptionRow } from './gex.ts';
 
 /**
@@ -110,6 +111,7 @@ function toRows(items: ChainItem[], expiry: number): OptionRow[] {
  */
 export async function nseLevels(symbol: string, days: number, convention: GexConvention, token: string): Promise<GexResponse> {
   const und = await resolve(symbol);
+  if (!und && isDatedFuture(symbol)) return none('No live gamma: this contract has expired');
   if (!und) return none('GEX needs an NSE index or F&O stock (e.g. ^NSEI, RELIANCE.NS, RELIANCE1!.NFO)');
   const now = Date.now() / 1000;
   const today = new Date((now + IST_OFFSET) * 1000).toISOString().slice(0, 10);

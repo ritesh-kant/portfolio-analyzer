@@ -141,6 +141,8 @@ export interface TvEmbed {
 }
 
 const paneKey = (key: string, pane: number) => (pane > 0 ? `${key}:p${pane}` : key);
+/** The contract trading now, for an expired one: TCS26DECFUT.NFO → TCS1!.NFO. */
+const currentContract = (symbol: string) => `${marketOf(symbol)}1!.NFO`;
 /**
  * True when a live merge changed nothing, so the old array can be kept and nothing downstream rebuilds (footprints,
  * indicators, the AR strategy). Compares the same length and every bar of the last `n` (the poll's own window, so a
@@ -291,7 +293,8 @@ import {
 } from './paper-panel';
 import { ArAutoLevels, PaperOverlay, type QuickOrder } from './paper-overlay';
 import { useArAuto, markArSettingsEdited, useArAutoSettingsSync } from './use-ar-auto';
-import { arAutoStatusLine, chartMarket } from '../../lib/tv/ar-auto';
+import { arAutoStatusLine, chartMarket, marketOf } from '../../lib/tv/ar-auto';
+import { isDatedFuture } from '../../lib/tv/trade-contract';
 import { BrokerPanel } from './broker-panel';
 import { TradeDialog } from './trade-dialog';
 import {
@@ -686,6 +689,12 @@ export function TvChart({
     bars5: [],
   });
   const [meta, setMeta] = useState<SymbolMeta | null>(null);
+  /** The details are this symbol's (they arrive with its candles). */
+  const metaHere = meta?.symbol === symbol;
+  /** An expired contract (an old trade's own): its last candle. It has no live price. */
+  const endedAt = metaHere ? (meta?.endedAt ?? null) : null;
+  /** When this symbol's candles end is known: at once, except for a dated contract, which may have expired. */
+  const endKnown = metaHere || !isDatedFuture(symbol);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState('');
 
@@ -1227,7 +1236,8 @@ export function TvChart({
   useEffect(() => {
     if (ready)
       save(paneKey('tv:settings', pane), {
-        symbol,
+        // an expired contract is only visited for an old trade: the next chart starts on the current one
+        symbol: endedAt == null ? symbol : currentContract(symbol),
         tfId,
         chartType,
         indicators,
@@ -1235,7 +1245,7 @@ export function TvChart({
         news: newsOn,
         sessions: sessionsOn,
       });
-  }, [ready, symbol, tfId, chartType, indicators, fp, newsOn, sessionsOn]);
+  }, [ready, symbol, endedAt, tfId, chartType, indicators, fp, newsOn, sessionsOn]);
 
   // AR Strategy settings are shared by every chart (lib/tv/ar-shared.ts), except the per-market ones (trade window,
   // flat time, breakeven…). A chart that gains the strategy (on load or when added) takes the shared settings; after
@@ -1607,6 +1617,8 @@ export function TvChart({
     // NSE futures: Upstox has the contract's 1-minute bars from its listing (~3 months before expiry), but the bars
     // route takes at most 8 days per request. Walk back a week at a time (4 at once) up to the view's depth, and stop
     // at the first empty week older than one with bars: the contract had not started trading yet.
+    // An expired contract is walked back from its last candle, known once its bars are in.
+    const until = endedAt ?? now;
     const futures = async () => {
       const week = 7 * 86400;
       const weeks = Math.ceil(deltaDays / 7);
@@ -1617,7 +1629,7 @@ export function TvChart({
         while (next < Math.min(weeks, start) && !ctl.signal.aborted) {
           const k = next++;
           try {
-            const got = await fetchWindow(symbol, '1m', now - week * (k + 1), now - week * k, ctl.signal);
+            const got = await fetchWindow(symbol, '1m', until - week * (k + 1), until - week * k, ctl.signal);
             for (const b of got) byTime.set(b.time, b);
             if (!got.length && k > 0) start = Math.min(start, k);
           } catch {
@@ -1631,7 +1643,7 @@ export function TvChart({
       setDeltaSub({ symbol, bars: [...byTime.values()].sort((a, b) => a.time - b.time), bars5: [] });
     };
     if (/\.NFO$/i.test(symbol) || /1!$/.test(symbol)) {
-      void futures();
+      if (endKnown) void futures();
     } else if (!nse) {
       yahoo();
     } else {
@@ -1655,6 +1667,8 @@ export function TvChart({
     stackWanted,
     symbol,
     nse,
+    endKnown,
+    endedAt,
     deltaDays,
     wantPrepost,
     fetchWindow,
@@ -1684,7 +1698,7 @@ export function TvChart({
   // every few seconds gains nothing; intraday polls at 3 s, longer timeframes at 30 s.
   const refreshIntervalMs = tf.intraday ? 3000 : 30000;
   useEffect(() => {
-    if (!ready || replayEnd != null) return;
+    if (!ready || replayEnd != null || endedAt != null) return;
     let stopped = false;
     let busy = false;
     // Consecutive failures (e.g. Upstox throttling the IP): wait 3 s, 6 s … up to 60 s between tries instead of hammering.
@@ -1743,7 +1757,7 @@ export function TvChart({
       stopped = true;
       clearInterval(timer);
     };
-  }, [ready, replayEnd, symbol, tf.source, tf.intraday, wantPrepost, fetchBars, fineOn, deltaActive, refreshKey, refreshIntervalMs]);
+  }, [ready, replayEnd, symbol, tf.source, tf.intraday, wantPrepost, fetchBars, fineOn, deltaActive, refreshKey, refreshIntervalMs, endedAt]);
 
   // ── Auction Resolution (AR) model ─────────────────────────────────────
   // Sessions, Asia-range levels, range fib zone, structure and environment (lib/tv/ar.ts). Intraday charts only.
@@ -3346,7 +3360,8 @@ export function TvChart({
     if (f.symbol !== symbol) setSymbol(f.symbol);
     else setTradeJumpTick((n) => n + 1);
   };
-  // back to now on every open chart: today's gamma levels return, the trade's lines and gamma go, latest candles in view
+  // back to now on every open chart: today's gamma levels return, the trade's lines and gamma go, latest candles in
+  // view (on the current contract, when the trade's own has expired)
   goLiveRef.current = (broadcast = true) => {
     if (broadcast) chanRef.current?.postMessage({ live: true, symbol, tfId, symbolChanged: false, tfChanged: false });
     setArGammaAt(null);
@@ -3358,6 +3373,7 @@ export function TvChart({
     setArReview(null);
     setArExtraReq(null);
     setArGammaPin(null);
+    if (endedAt != null) setSymbol(currentContract(symbol));
     chartRef.current?.timeScale().scrollToRealTime();
     chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     setAutoScale(true);
@@ -5054,6 +5070,17 @@ export function TvChart({
         <span className="text-[#787b86]">
           · {tf.label}{meta?.exchange ? ` · ${meta.exchange}` : ''}
         </span>
+        {endedAt != null && (
+          <button
+            type="button"
+            data-tv-ui
+            onClick={() => goLiveRef.current()}
+            title={`This contract has expired. Its candles are the ones recorded while it traded. Click for the current contract, ${marketOf(symbol)}1!`}
+            className="pointer-events-auto rounded border border-[#4a5060] px-1.5 text-[11px] text-[#f0b90b] hover:bg-[#2a2e39]"
+          >
+            Expired contract
+          </button>
+        )}
         {bar && (
           <button
             type="button"
@@ -5416,7 +5443,7 @@ export function TvChart({
     setPaper((s) => paperStep(s, symbol, bars, tf.secs));
   }, [bars, barsReady, symbol, tf.secs, setPaper]);
   const lastBar = bars[bars.length - 1];
-  const lastPrice = barsReady && lastBar ? lastBar.close : null;
+  const lastPrice = barsReady && lastBar && endedAt == null ? lastBar.close : null;
   // a fill happens at the last close, i.e. when that candle ends
   const paperNow = lastBar ? lastBar.time + tf.secs : 0;
   // money per point per unit of paper qty: NQ $20 a contract, NIFTY futures one lot (65 units), else 1
@@ -5467,8 +5494,8 @@ export function TvChart({
   const chartFuture = chartMarket(symbol);
   const arAuto = useArAuto(ready && (!!arStratCfg || paperOpen), chartFuture ?? 'NIFTY');
   useArAutoSettingsSync(arStratCfg ? (arStratCfg.arStrat ?? {}) : null, timeZone === 'Asia/Kolkata', ready && !!arStratCfg);
-  // this chart shows a future the trader books (its front month or that contract itself)
-  const arAutoHere = chartFuture != null && arAuto.data?.market === chartFuture;
+  // this chart shows a future the trader books: its front month or that contract itself, unless it has expired
+  const arAutoHere = chartFuture != null && endedAt == null && arAuto.data?.market === chartFuture;
   // a replayed session's prices are not today's: its open P&L uses the replay's own last price
   const arAutoPrice = arAuto.data?.account === 'live' ? (arAutoHere ? lastPrice : null) : (arAuto.data?.heartbeat?.lastPrice ?? null);
   const arAutoLive = arAutoHere
@@ -6456,6 +6483,7 @@ export function TvChart({
                 onRange={(r) => rangeTo(r)}
                 lastBarEnd={bars.length ? bars[bars.length - 1]!.time + tf.secs : null}
                 updatedAt={updatedAt}
+                expired={endedAt != null}
                 loadStatus={status}
                 intervalSecs={tf.secs}
                 refreshIntervalMs={refreshIntervalMs}

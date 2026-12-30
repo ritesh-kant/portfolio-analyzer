@@ -6,6 +6,7 @@ import { type ArAutoResponse, istClock } from '../../lib/tv/ar-auto';
 import { STEPS } from '../../lib/tv/ar-strategy';
 import { tradeLevel } from '../../lib/tv/ar-location';
 import type { BookedFocus, TradeFocus } from '../../lib/tv/trade-focus';
+import { tradeChartSymbol } from '../../lib/tv/trade-contract';
 import { tradeMoney } from '../../lib/tv/ar-money';
 
 const GREEN = '#089981';
@@ -27,7 +28,7 @@ type Tab = 'positions' | 'orders' | 'history' | 'account';
 /** What the charts need to show a booked AR trade. */
 export function focusOf(t: BookedTrade): TradeFocus {
   return {
-    symbol: t.symbol,
+    symbol: tradeChartSymbol(t.symbol, t.contract),
     t: t.confirmTime,
     entryTime: t.entryTime,
     exitTime: t.exitTime,

@@ -306,6 +306,8 @@ export interface BookedTrade {
   /** The chart symbol of the front month ("NIFTY1!.NFO"). */
   symbol: string;
   instrumentKey: string;
+  /** The contract behind `instrumentKey`, put in by the website when it lists trades (`withContracts`); never saved. */
+  contract?: Pick<Contract, 'symbol' | 'expiry'>;
   tag: 'AR';
   dir: 'long' | 'short';
   lots: number;

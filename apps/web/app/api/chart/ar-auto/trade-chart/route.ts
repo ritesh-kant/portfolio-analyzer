@@ -31,7 +31,7 @@ export async function GET(req: Request) {
     void _id;
     const market = t.market ?? key.split(':')[0]!;
     const id = `${account}:${market}:${t.day}`;
-    const meta = await store.sessions.findOne({ _id: id }, { projection: { updatedAt: 1 } });
+    const meta = await store.sessions.findOne({ _id: id }, { projection: { updatedAt: 1, contract: 1 } });
     if (!meta) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
     let hit = cache.get(id);
     if (!hit || hit.updatedAt !== meta.updatedAt) {
@@ -48,7 +48,8 @@ export async function GET(req: Request) {
     const scope = (t.settings as { gammaScope?: GammaScope }).gammaScope ?? 'all';
     const price = hit.chart.bars.find((b) => b.time === t.confirmTime)?.close ?? t.limit;
     const body: ArTradeChartResponse = {
-      trade: t,
+      // with its contract, as the list has it: an old trade opens in /chart on its own
+      trade: { ...t, contract: { symbol: meta.contract.symbol, expiry: meta.contract.expiry } },
       chart: hit.chart,
       gamma: snap
         ? {

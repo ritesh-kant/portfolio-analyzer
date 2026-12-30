@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types --no-warnings --test lib/phone/screens.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartBars, isFrame, tradeBars } from './chart.ts';
+import { chartBars, isFrame, tradeBars, tradesOn, twoSessions } from './chart.ts';
 import { buildStrategy } from './strategy.ts';
 import { buildTrade } from './trade.ts';
 import { plainSteps, zoneOf } from './words.ts';
@@ -126,4 +126,20 @@ test('the daily chart ends with today, and the change is against the previous of
   // before the open the newest session is yesterday, so the change is against the day before it
   const early = await chartBars('k', '5m', NOON / 1000, async (p) => (p.includes('/intraday/') ? null : get(p)));
   assert.equal(early.prevClose, 90);
+});
+
+test('the chart marks only the trades made on the contract it shows', () => {
+  const trade = (instrumentKey, entryTime) => ({ instrumentKey, dir: 'long', entry: 100, entryTime, exit: 101, exitTime: entryTime == null ? null : entryTime + 300 });
+  const trades = [trade('NSE_FO|DEC', 2000), trade('NSE_FO|JAN', 2300), trade('NSE_FO|JAN', 900), trade('NSE_FO|JAN', null)];
+  const { instrumentKey: _, ...january } = trades[1];
+  assert.deepEqual(tradesOn(trades, 'NSE_FO|JAN', 1000), [january], 'not December’s, not one before the first candle, not an unfilled one');
+});
+
+test('a trade’s two sessions out of a contract’s whole recording', () => {
+  const bar = (at, close) => ({ time: Date.parse(`${at}:00+05:30`) / 1000, open: close, high: close, low: close, close, volume: 1 });
+  // 19 and 20 December 2026 are a weekend
+  const bars = [bar('2026-12-17T15:25', 1), bar('2026-12-18T09:15', 2), bar('2026-12-18T15:25', 3), bar('2026-12-21T09:15', 4), bar('2026-12-22T09:15', 5)];
+  assert.deepEqual(twoSessions(bars, '2026-12-21').map((b) => b[4]), [2, 3, 4], 'nothing after the trade’s day');
+  assert.deepEqual(twoSessions(bars, '2026-12-17').map((b) => b[4]), [1], 'the first session of the contract stands alone');
+  assert.deepEqual(twoSessions(bars, '2026-12-19'), []);
 });

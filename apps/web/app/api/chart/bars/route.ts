@@ -9,7 +9,9 @@ import { sessionDay, wallClock } from '../../../../lib/tv/timeframes';
 import type { Bar, BarsResponse } from '../../../../lib/tv/types';
 import { type DeltaResolution, deltaCandles, deltaDailyCandles, deltaSessionCandles } from '../../../../lib/tv/delta-candles';
 import { NEW_YORK, type DeltaMarket, deltaBySymbol, deltaTradeSize } from '../../../../lib/tv/delta-market';
-import { futureBySymbol } from '../../../../lib/broker/upstox-instruments';
+import { futureBySymbol, futureContracts } from '../../../../lib/broker/upstox-instruments';
+import { contractBars } from '../../../../lib/tv/contract-candles';
+import { expiredContract, expiredHistory } from '../../../../lib/tv/recorded-contracts.server';
 import { mergeLiveMinutes, type LiveMinute } from '../../../../lib/tv/futures-live';
 
 export const dynamic = 'force-dynamic';
@@ -273,10 +275,44 @@ async function upstoxJson<T>(path: string, ttlMs: number): Promise<T | null> {
   return (await flight) as T | null;
 }
 
+/**
+ * An expired NSE contract (`TCS26DECFUT.NFO`), which an old trade is opened on: Upstox no longer serves it, so its
+ * candles are the ones the AR trader recorded. A range counts back from its last candle, not from today. Null when the
+ * trader never recorded such a contract.
+ */
+async function expiredBars(symbol: string, interval: string, range: string, window?: Window) {
+  const past = await expiredContract(symbol);
+  if (!past) return null;
+  const history = await expiredHistory(past);
+  const endedAt = history?.minutes.at(-1)?.time;
+  if (!history || !endedAt) return NextResponse.json({ error: `the recorded candles of ${symbol} could not be read` }, { status: 502 });
+  const all = contractBars(history, interval);
+  if (!all) return NextResponse.json({ error: `interval ${interval} not available for futures` }, { status: 400 });
+  const to = window?.to ?? endedAt;
+  const from = window?.from ?? endedAt - (RANGE_DAYS[range] ?? 7) * 86400;
+  const bars = all.filter((b) => b.time >= from && b.time <= to);
+  const { contract, market } = past;
+  const name = (await futureContracts().catch(() => [])).find((f) => f.exchange === 'NSE' && f.underlying === market)?.name ?? market;
+  const meta: BarsResponse['meta'] = {
+    symbol,
+    name: `${name} Futures · ${contract.expiry}`,
+    currency: 'INR',
+    exchange: 'NSE',
+    timezone: 'Asia/Kolkata',
+    instrumentType: 'FUTURE',
+    prevClose: null,
+    price: history.minutes.at(-1)!.close,
+    lotSize: contract.lotSize || undefined,
+    tickSize: contract.tickSize || undefined,
+    endedAt,
+  };
+  return NextResponse.json({ interval, bars, meta } satisfies BarsResponse, { headers: { 'Cache-Control': 'no-store' } });
+}
+
 /** NSE futures (`NIFTY1!.NFO`, `NIFTY26NOVFUT.NFO`): Yahoo has none, so candles come from Upstox's public API. */
 async function futuresBars(symbol: string, interval: string, range: string, window?: Window) {
   const fut = await futureBySymbol(symbol);
-  if (!fut) return NextResponse.json({ error: `no NSE future for ${symbol}` }, { status: 404 });
+  if (!fut) return (await expiredBars(symbol, interval, range, window)) ?? NextResponse.json({ error: `no NSE future for ${symbol}` }, { status: 404 });
   const unit = UPSTOX_UNITS[interval];
   if (!unit) return NextResponse.json({ error: `interval ${interval} not available for futures` }, { status: 400 });
   const [u, n] = unit;
