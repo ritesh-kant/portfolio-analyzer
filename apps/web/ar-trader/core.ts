@@ -11,6 +11,7 @@ import {
   arStrategyDefaults,
   migrateLocations,
   runArStrategy,
+  tradeClock,
 } from '../lib/tv/ar-strategy.ts';
 import type { RawTick } from '../lib/tv/bigtrades.ts';
 import { buildFootprints } from '../lib/tv/footprint.ts';
@@ -20,6 +21,7 @@ import { NEW_YORK, deltaByKey, deltaWindow, isDeltaKey } from '../lib/tv/delta-m
 import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
+import { wallClock } from '../lib/tv/timeframes.ts';
 import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
 
@@ -159,6 +161,9 @@ export interface Run {
   firstToday: number;
   /** Candles whose footprint came from the recorded ticks. */
   tickCandles: number;
+  /** The session's 1-minute candles that have closed, and the clock its hours are on: to follow a dropped trade. */
+  minutes?: Bar[];
+  timeZone?: string;
 }
 
 const histFps = new WeakMap<Bar[], { step: number; open: number; n: number; fps: (FootprintCandle | null)[] }>();
@@ -273,6 +278,8 @@ export function prepareRun(
     formingLast,
     firstToday: before5.length,
     tickCandles: tickFps.filter((f) => f != null).length,
+    minutes: closedMinutes,
+    timeZone,
   };
 }
 
@@ -353,6 +360,11 @@ export interface BookedTrade {
   liveFillAt: number | null;
   liveExitAt: number | null;
   events: BookEvent[];
+  /**
+   * Set when the strategy stopped showing this trade while it was open (a candle was revised after the entry): the first
+   * minute (unix s) the book followed it itself, to its own stop, target or flat time (`exitOf`). Absent otherwise.
+   */
+  droppedFrom?: number;
   cancelReason: string | null;
   updatedAt: number;
 }
@@ -395,6 +407,55 @@ export { marketOf };
 const keyOf = (bars: Bar[], confirmIndex: number, dir: 'long' | 'short', market: string) =>
   `${market}:${bars[confirmIndex]!.time}:${dir}`;
 const timeAt = (bars: Bar[], i: number | null) => (i == null ? null : (bars[i]?.time ?? null));
+
+export interface OwnExit {
+  /** The 5-minute candle it left on, as the strategy dates an exit; the flat minute itself with `flatExact`. */
+  time: number;
+  price: number;
+  outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'time';
+}
+
+/**
+ * Where an open trade leaves by its own levels, read from the closed 1-minute candles; null = still open. For a trade
+ * the strategy no longer shows (`droppedFrom`), whose exits would otherwise never come: the stop as it stood, the
+ * target, and the flat time (at the close of the 5-minute candle that reaches it, or at that minute with `flatExact`).
+ * As the strategy does it, the stop wins a minute that reaches both, and a gap through a level fills at the open. A
+ * runner (its target already reached before it was dropped) has only its stop and the flat time left.
+ */
+export function exitOf(
+  t: Pick<BookedTrade, 'dir' | 'entryRule' | 'entryTime' | 'stop' | 'target' | 'stopMoves' | 'droppedFrom'>,
+  minutes: Bar[],
+  cfg: Pick<ArStrategyCfg, 'windowStart' | 'windowEnd' | 'flatAt' | 'flatExact'>,
+  timeZone: string,
+  nowS: number,
+): OwnExit | null {
+  if (t.entryTime == null) return null;
+  const long = t.dir === 'long';
+  // an entry at the close: the trade starts with the next candle
+  const start = t.entryRule === 'close' ? t.entryTime + CANDLE_SECS : t.entryTime;
+  const from = Math.max(start, t.droppedFrom ?? start);
+  const hours = tradeClock(cfg);
+  const wall = ((wallClock(t.entryTime, timeZone) % 86_400) + 86_400) % 86_400;
+  const left = (hours.flat - hours.at(Math.floor(wall / 60))) * 60;
+  const flat = t.entryTime + (cfg.flatExact ? left : Math.ceil(left / CANDLE_SECS) * CANDLE_SECS);
+  const reached = (m: Bar) => (long ? m.high >= t.target : m.low <= t.target);
+  const runner = minutes.some((m) => m.time >= start && m.time < from && reached(m));
+  let last: Bar | null = null;
+  for (const m of minutes) {
+    if (m.time < start || m.time + 60 > flat) continue;
+    last = m;
+    if (m.time < from) continue;
+    // a move decided at a candle's close is in force from the next candle
+    const move = t.stopMoves.filter((x) => x.time + CANDLE_SECS <= m.time).at(-1);
+    const stop = move?.price ?? t.stop;
+    const time = bucketStart(m.time, CANDLE_SECS);
+    if (long ? m.low <= stop : m.high >= stop) return { time, price: long ? Math.min(stop, m.open) : Math.max(stop, m.open), outcome: move?.why ?? 'stop' };
+    if (!runner && reached(m)) return { time, price: long ? Math.max(t.target, m.open) : Math.min(t.target, m.open), outcome: 'target' };
+  }
+  // the flat time: at its last minute's close, or the last one before it when that minute never came
+  const done = last != null && (last.time + 60 === flat || nowS >= flat + 60);
+  return done ? { time: cfg.flatExact ? flat : flat - CANDLE_SECS, price: last!.close, outcome: 'time' } : null;
+}
 
 export interface BookChange {
   trade: BookedTrade;
@@ -495,6 +556,11 @@ export class Book {
       updatedAt: ctx.nowMs,
     });
     const notOurs = (key: string) => (ctx.only ? !ctx.only.has(key) : !!ctx.skip?.has(key));
+    // a dropped trade the book took to its exit is over, whatever a later run shows
+    const closedByBook = (key: string) => {
+      const t = this.trades.get(key);
+      return t?.status === 'closed' && t.droppedFrom != null;
+    };
     const seen = new Set<string>();
     const lastDone = run.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -503,7 +569,7 @@ export class Book {
     if (p) {
       const key = keyAt(p.confirmIndex, p.dir);
       seen.add(key);
-      if (!notOurs(key) && admit(key, p.confirmIndex)) {
+      if (!notOurs(key) && !closedByBook(key) && admit(key, p.confirmIndex)) {
         let t = this.trades.get(key);
         if (!t) {
           t = fresh(p.dir, p.confirmIndex, { ...p, until: null });
@@ -527,13 +593,14 @@ export class Book {
     for (const tr of result.trades) {
       const key = keyAt(tr.confirmIndex, tr.dir);
       seen.add(key);
-      if (notOurs(key) || !admit(key, tr.confirmIndex)) continue;
+      if (notOurs(key) || closedByBook(key) || !admit(key, tr.confirmIndex)) continue;
       let t = this.trades.get(key);
       if (!t) {
         t = fresh(tr.dir, tr.confirmIndex, { limit: tr.entry, stop: tr.stop, target: tr.target, rule: tr.entryRule, warnings: tr.warnings, until: null });
         this.trades.set(key, t);
         touch(t, { kind: 'order', price: tr.entry, text: `${tr.dir === 'long' ? 'buy' : 'sell'} ${t.qty} @ ${tr.entry.toFixed(2)} (${tr.entryRule})` });
       }
+      delete t.droppedFrom; // shown again: the strategy follows it
       const was = { status: t.status, exit: t.exit, outcome: t.outcome, moves: t.stopMoves.length };
       // A flat-time exit is "the close of the candle that reaches the flat time". While that candle is still forming
       // its last price is not its close: booking (and alerting) it would be provisional, and every later tick revises
@@ -580,7 +647,7 @@ export class Book {
       } else touch(t);
     }
 
-    // booked orders that are gone: cancelled (never filled), or (should not happen) a trade that vanished
+    // booked orders that are gone: cancelled (never filled), or a trade that vanished (a candle revised after the entry)
     for (const t of this.trades.values()) {
       if (t.day !== ctx.day || t.account !== ctx.account || t.market !== market || seen.has(t.key) || notOurs(t.key)) continue;
       if (t.status === 'working') {
@@ -590,7 +657,21 @@ export class Book {
         t.outcome = 'cancelled';
         t.cancelReason = skip?.reason ?? 'order no longer resting';
         touch(t, { kind: 'cancel', text: `order cancelled: ${t.cancelReason}` });
-      } else if ((t.status === 'open' || t.status === 'closed') && !t.events.some((e) => e.kind === 'vanished')) {
+      } else if (t.status === 'open') {
+        // It was entered, so it is held to an exit: its own stop, target or flat time, as the strategy will not say.
+        if (t.droppedFrom == null) {
+          // from the minute before the strategy last followed it (that minute's candle may not have been in yet)
+          t.droppedFrom = Math.floor(t.updatedAt / 60_000) * 60 - 60;
+          touch(t, { kind: 'vanished', text: 'the strategy no longer shows this trade (data revised?): held to its own stop, target and flat time' });
+        }
+        const x = run.minutes && run.timeZone ? exitOf(t, run.minutes, ctx.cfg, run.timeZone, Math.floor(ctx.nowMs / 1000)) : null;
+        if (x && t.entry != null) {
+          const points = (x.price - t.entry) * (t.dir === 'long' ? 1 : -1);
+          Object.assign(t, { status: 'closed', exitTime: x.time, exit: x.price, outcome: x.outcome, points, r: points / Math.abs(t.entry - t.stop), pnl: points * t.qty * (t.pointValue ?? 1) });
+          t.liveExitAt ??= ctx.nowMs;
+          touch(t, { kind: 'exit', price: x.price, text: `${x.outcome} @ ${x.price.toFixed(2)}: ${fmtPts(points)} pts, ${t.currency ?? '₹'}${fmtInr(t.pnl)}` });
+        }
+      } else if (t.status === 'closed' && t.droppedFrom == null && !t.events.some((e) => e.kind === 'vanished')) {
         // A trade booked under other settings than the ones running now (a preset made live, a chart edit, a new
         // release) is simply not reproducible: it stays as booked, with no alert. Only a trade the same settings
         // should still show, and do not, is odd enough to report.

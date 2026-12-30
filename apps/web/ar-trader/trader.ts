@@ -38,7 +38,7 @@ import { type ArStore, type Control, controlCfg, DEFAULT_CONTROL, type Heartbeat
  *                      format); a trade through a level the book waits on (fill, stop, target) re-runs at once;
  *   every ~1.5 s       `buildRun` + `Book.apply` on the candles so far, the newest one forming: fills, stops, targets,
  *                      breakeven and the trail follow the forming candle as trades arrive; the checklist is current;
- *   each 5-minute close (+ `settleMs` for the last minute's final candle) the same run with that candle complete:
+ *   each 5-minute close, once all its 1-minute candles are in (`waitingFor`), the same run with that candle complete:
  *                      the only time a new trade can be confirmed (`runArStrategy`'s `formingLast`).
  *
  * Settings and the on/off switch are re-read from Mongo every 10 s; the heartbeat goes out every few seconds.
@@ -61,7 +61,7 @@ export interface TraderDeps {
   log: (line: string) => void;
   /** Re-run at most this often while trades arrive (market clock, ms). */
   evalEveryMs: number;
-  /** After a 5-minute boundary, wait this long for the last minute's final candle before deciding. */
+  /** After a 5-minute boundary, wait at least this long before deciding, then until its minutes are in (`waitingFor`). */
   settleMs: number;
   /** I/O cadence on the wall clock. */
   heartbeatEveryMs: number;
@@ -115,6 +115,9 @@ const takenWith = (t: BookedTrade): ArStrategyCfg => ({ ...resolveCfg(t.settings
 /** May a second trade open while one is running? As the strategy itself decides it: only with parallel zones. */
 const overlaps = (cfg: ArStrategyCfg) => cfg.parallelZones && cfg.allowOverlap;
 
+/** A minute the feed has not sent this long after its 5-minute candle closed is asked for over REST (published ~20 s late). */
+const REST_AFTER_MS = 25_000;
+
 export class Trader {
   readonly deps: TraderDeps;
   data!: SessionData;
@@ -142,7 +145,6 @@ export class Trader {
   private wallSave = 0;
   private wallControl = 0;
   private wallGamma = 0;
-  private backfillAt: number | null = null;
   private busy = false;
 
   constructor(deps: TraderDeps) {
@@ -346,12 +348,14 @@ export class Trader {
         this.detail = '';
       }
       const bucket = Math.floor((nowMs - this.deps.settleMs - open) / (CANDLE_SECS * 1000));
-      const final = nowMs - this.deps.settleMs >= open && bucket !== this.lastFinalBucket && this.minuteMap.size > 0;
-      const backfill = this.backfillAt != null && nowMs >= this.backfillAt;
-      if (final || backfill || this.urgent || (this.dirty && nowMs - this.lastEvalMs >= this.deps.evalEveryMs)) {
-        if (backfill) await this.backfill();
-        await this.evaluate(nowMs, final ? bucket : null);
+      let waiting = this.waitingFor(nowMs);
+      if (waiting != null && this.deps.backfillMinutes && nowMs >= waiting * 1000 + REST_AFTER_MS) {
+        // REST is the last word: a minute it does not have either had no trade
+        await this.backfill();
+        waiting = null;
       }
+      const final = waiting == null && nowMs - this.deps.settleMs >= open && bucket !== this.lastFinalBucket && this.minuteMap.size > 0;
+      if (final || this.urgent || (this.dirty && nowMs - this.lastEvalMs >= this.deps.evalEveryMs)) await this.evaluate(nowMs, final ? bucket : null, waiting);
       const gammaEvery = this.deps.gammaEveryMs ?? 15 * 60_000;
       const inSession = nowMs >= open - 10 * 60_000 && nowMs < open + (6 * 60 + 15) * 60_000;
       if (this.deps.gammaSnapshot && inSession && wall - this.wallGamma >= gammaEvery) {
@@ -395,9 +399,26 @@ export class Trader {
     }
   }
 
+  /**
+   * The close (unix s) of the 5-minute candle that has just ended but may not be decided yet; null = nothing to wait for.
+   *
+   * The feed sends a minute's candle only with the first update after that minute, so right after the close the last
+   * minute is missing: seconds for a busy future, 14 s for a quiet one. A candle decided without it can confirm a trade
+   * the whole candle does not (2026-12-29: TCS short booked 34 ms after the close, HINDALCO long after 3.2 s; neither
+   * was a setup once the minute arrived). Until every minute is in, the candle stays a forming one: open trades are
+   * followed, nothing new is confirmed. `step` stops the wait with a REST read (`REST_AFTER_MS`).
+   */
+  private waitingFor(nowMs: number): number | null {
+    const open = sessionOpen(this.day);
+    const bucket = Math.floor((nowMs / 1000 - open) / CANDLE_SECS);
+    if (bucket < 1 || bucket === this.lastFinalBucket || !this.minuteMap.size) return null;
+    const close = open + bucket * CANDLE_SECS;
+    if (nowMs < close * 1000 + this.deps.settleMs) return close;
+    return this.deps.backfillMinutes && this.missingMinutes(close - CANDLE_SECS).length ? close : null;
+  }
+
   /** Fill minutes the feed missed from the REST candles (live only), then the next run uses them. */
   private async backfill() {
-    this.backfillAt = null;
     const get = this.deps.backfillMinutes;
     if (!get) return;
     try {
@@ -429,19 +450,12 @@ export class Trader {
     return prepareRun(this.data, nowS, { syntheticTicks: this.deps.tickSource === 'synthetic' });
   }
 
-  async evaluate(nowMs: number, finalBucket: number | null): Promise<Run | null> {
+  /** `waiting`: the close of a candle still missing a minute (`waitingFor`): the run stops a second before it. */
+  async evaluate(nowMs: number, finalBucket: number | null, waiting: number | null = null): Promise<Run | null> {
     this.data.minutes = [...this.minuteMap.values()].sort((a, b) => a.time - b.time);
     if (!this.data.minutes.length) return null;
-    const nowS = Math.floor(nowMs / 1000);
-    if (finalBucket != null) {
-      this.lastFinalBucket = finalBucket;
-      // the candle that just closed: every minute there? (the feed can miss one; REST publishes ~20 s later)
-      const closed = sessionOpen(this.day) + (finalBucket - 1) * CANDLE_SECS;
-      if (finalBucket >= 1 && closed + CANDLE_SECS <= nowS) {
-        const gaps = this.missingMinutes(closed).filter((t) => t <= this.data.minutes.at(-1)!.time);
-        if (gaps.length && this.deps.backfillMinutes) this.backfillAt = nowMs + 25_000;
-      }
-    }
+    const nowS = waiting != null ? waiting - 1 : Math.floor(nowMs / 1000);
+    if (finalBucket != null) this.lastFinalBucket = finalBucket;
     const { run: decide, ...inputs } = this.prepare(nowS);
     this.lastRun = null;
     let older: Run | null = null;

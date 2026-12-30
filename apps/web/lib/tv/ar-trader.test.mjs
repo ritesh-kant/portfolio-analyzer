@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isNseTradingDay, previousTradingDay } from '../../ar-trader/calendar.ts';
-import { Book, accountView, crosses, fiveMinute, resolveCfg, sessionOpen } from '../../ar-trader/core.ts';
+import { Book, accountView, crosses, exitOf, fiveMinute, resolveCfg, sessionOpen } from '../../ar-trader/core.ts';
 import { decodeFeed, encodeFeed } from '../../ar-trader/proto.ts';
 import { synthesizeFeed } from '../../ar-trader/replay-feed.ts';
 import { checkSession } from '../../ar-trader/replay-check.ts';
@@ -633,4 +633,103 @@ test('ar-trader: a resting order also keeps its settings; a trade booked under t
   seen.length = 0;
   await at(x, 1750);
   assert.deepEqual(seen, [2]);
+});
+
+// ── a trade the strategy drops after the entry (2026-12-29: TCS and HINDALCO stayed open past the flat time) ──
+
+/** 1-minute candles from minute `k` of the session: [high, low, close?]. */
+const mins = (k, rows) => rows.map(([high, low, close = (high + low) / 2], i) => ({ time: OPEN + (k + i) * 60, open: close, high, low, close, volume: 1 }));
+/** Confirmed on candle 2 and entered at its close (09:30), then gone from the strategy's answer. */
+const entered = { entryRule: 'close', entryIndex: 2 };
+const dropped = (over = {}) => {
+  const book = new Book();
+  book.apply(fakeRun({ n: 3, trades: [trade({ ...entered, ...over })] }), ctx({ nowMs: (OPEN + 900) * 1000 + 34 }));
+  const t = book.list()[0];
+  assert.equal(t.status, 'open');
+  const see = (minutes, nowS, more = {}) => book.apply({ ...fakeRun({ n: 4, ...more }), minutes, timeZone: 'Asia/Kolkata' }, ctx({ nowMs: nowS * 1000 }));
+  return { book, t, see };
+};
+
+test('ar-trader book: an open trade the strategy drops still leaves at its own target or stop, once', () => {
+  for (const [row, outcome, exit, r] of [[[106.5, 104], 'target', 106, 3], [[100, 97.5], 'stop', 98, -1], [[107, 97], 'stop', 98, -1]]) {
+    const { t, see } = dropped();
+    const quiet = mins(15, [[101, 99]]);
+    assert.deepEqual(see(quiet, OPEN + 960).changes[0].events.map((e) => e.kind), ['vanished']);
+    assert.equal(t.status, 'open');
+    assert.deepEqual(see(quiet, OPEN + 970).changes, [], 'said once');
+    const later = [...quiet, ...mins(16, [row])];
+    assert.deepEqual(see(later, OPEN + 1020).changes[0].events.map((e) => e.kind), ['exit']);
+    assert.deepEqual([t.status, t.outcome, t.exit, t.r, t.pnl, t.exitTime], ['closed', outcome, exit, r, (exit - 100) * 65, OPEN + 900]);
+    // over is over, even if a later run shows the trade again
+    assert.deepEqual(see(later, OPEN + 1100, { trades: [trade(entered)] }).changes, []);
+    assert.equal(t.status, 'closed');
+  }
+});
+
+test('ar-trader book: a dropped trade is closed at the flat time; one the strategy shows again is the strategy\u2019s', () => {
+  const { t, see } = dropped();
+  const flat = cfg.flatAt - 555; // minutes after 09:15
+  const day = mins(15, Array.from({ length: flat - 15 }, () => [101, 99, 100.5]));
+  see(day.slice(0, -1), OPEN + (flat - 1) * 60);
+  assert.equal(t.status, 'open');
+  see(day, OPEN + flat * 60);
+  assert.deepEqual([t.status, t.outcome, t.exit, t.exitTime], ['closed', 'time', 100.5, OPEN + (flat - 5) * 60]);
+
+  const back = dropped();
+  back.see(mins(15, [[101, 99]]), OPEN + 960);
+  assert.ok(back.t.droppedFrom);
+  back.see(mins(15, [[101, 99]]), OPEN + 980, { trades: [trade(entered)] });
+  assert.equal(back.t.droppedFrom, undefined);
+  back.see(mins(15, [[107, 99]]), OPEN + 990, { trades: [trade(entered)] });
+  assert.equal(back.t.status, 'open', 'its exits are the strategy\u2019s again');
+});
+
+test('exitOf: moved stops, gaps, runners, the exact flat minute and a missing last minute', () => {
+  const t = { dir: 'long', entryRule: 'close', entryTime: OPEN + 600, stop: 98, target: 106, stopMoves: [] };
+  const go = (over, minutes, c = {}, nowS = OPEN + 1200) => exitOf({ ...t, ...over }, minutes, { ...cfg, ...c }, 'Asia/Kolkata', nowS);
+  assert.equal(go({}, mins(14, [[107, 90]])), null, 'the entry candle itself does not count');
+  const moved = [{ time: OPEN + 900, price: 100, why: 'breakeven' }];
+  assert.equal(go({ stopMoves: moved }, mins(19, [[101, 99.5]])), null, 'a move holds from the next candle');
+  assert.deepEqual(go({ stopMoves: moved }, mins(20, [[101, 99.5]])), { time: OPEN + 1200, price: 100, outcome: 'breakeven' });
+  assert.equal(go({}, mins(15, [[97, 96, 96.5]])).price, 96.5, 'a gap through the stop fills at the open');
+  assert.equal(go({ dir: 'short', stop: 102, target: 94 }, mins(15, [[95, 93]])).outcome, 'target');
+  // the target was reached while the strategy still followed it: a runner, so only the stop and the flat time are left
+  assert.equal(go({ droppedFrom: OPEN + 960 }, mins(15, [[107, 105], [108, 106]])), null);
+  const c = { flatAt: 922, flatExact: true }; // 15:22
+  const end = mins(364, [[101, 99, 100], [101, 99, 100.2], [101, 99, 100.4], [101, 99, 100.6]]);
+  assert.deepEqual(go({}, end, c), { time: OPEN + 367 * 60, price: 100.4, outcome: 'time' });
+  assert.equal(go({}, end, { flatAt: 922, flatExact: false }), null, 'not exact: the candle closing at 15:25');
+  assert.equal(go({}, end, { flatAt: 922, flatExact: false }, OPEN + 371 * 60).price, 100.6, 'its last minute never came: the last one before it');
+});
+
+test('ar-trader: a closed candle is decided only once its last minute is in, or REST has been asked', async () => {
+  const run = async (arrives, rest) => {
+    const x = await multi({ now: { enabled: true, lives: [live('A')] } });
+    let asked = 0;
+    Object.assign(x.tr.deps, { settleMs: 3000, backfillMinutes: async () => { asked += 1; return rest; } });
+    const decided = [];
+    x.tr.prepare = (nowS) => {
+      const complete = nowS >= OPEN + 300;
+      decided.push([complete, x.tr.data.minutes.length]);
+      const { result, ...inputs } = fakeRun({ n: 1, formingLast: !complete });
+      return { ...inputs, run: () => result };
+    };
+    const feed = (k) => x.tr.onMarket({ ltpc: null, quotes: [], ohlc: [{ interval: 'I1', ts: (OPEN + k * 60) * 1000, open: 100, high: 101, low: 99, close: 100, vol: 5 }], vtt: null }, 0);
+    for (let k = 0; k < 4; k += 1) feed(k);
+    let first = null;
+    for (let ms = 300_034; ms < 330_000; ms += 500) {
+      if (arrives != null && ms >= arrives && !x.tr.minuteMap.has(OPEN + 240)) feed(4);
+      x.wall.now = OPEN * 1000 + ms;
+      x.tr.dirty = true; // trades keep arriving
+      await x.tr.step(OPEN * 1000 + ms);
+      if (first == null && decided.at(-1)?.[0]) first = ms;
+    }
+    assert.ok(decided.some(([complete]) => !complete), 'open trades are followed while it waits');
+    return { first, minutes: decided.find(([complete]) => complete)[1], asked };
+  };
+  const m4 = { time: OPEN + 240, open: 100, high: 101, low: 99, close: 100, volume: 5 };
+  assert.deepEqual(await run(300_500, []), { first: 303_034, minutes: 5, asked: 0 }, 'in at once: after settleMs');
+  assert.deepEqual(await run(314_000, []), { first: 314_034, minutes: 5, asked: 0 }, 'HINDALCO: when it arrives');
+  assert.deepEqual(await run(null, [m4]), { first: 325_034, minutes: 5, asked: 1 }, 'never sent: from REST');
+  assert.deepEqual(await run(null, []), { first: 325_034, minutes: 4, asked: 1 }, 'no trade in that minute: decided without it');
 });
