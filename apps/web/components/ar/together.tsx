@@ -7,6 +7,7 @@ import type { LocationSource } from '../../lib/tv/ar-strategy';
 import { type RecordedComparison, recordedStats } from '../../lib/tv/recorded-futures';
 import { replaySessions, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run';
 import { type TogetherTrade, sharedSetups, togetherTrades } from '../../lib/tv/recorded-together';
+import { type Sort, sortTrades } from '../../lib/tv/recorded-sort';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { SOURCE_NAMES } from '../tv/location-funnel';
 import { DepositLine, FIRST_TRADES, LocationChips, LotLines, NetHead, OUTCOME, PhoneCharges, ROOM, SMALL_SAMPLE, type Side, SizeCells, SizeHeads, placeCell, tableBox, td, th, wide } from './results';
@@ -67,6 +68,7 @@ export function Together({ sides, replay, onOpen, onPreset }: {
 function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: RecordedComparison[][]; onOpen: (focus: TradeFocus) => void; onPreset: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const [place, setPlace] = useState<LocationSource | null>(null);
+  const [sort, setSort] = useState<Sort>(null);
   const trades = useMemo(() => togetherTrades(runs, sides.length), [runs, sides.length]);
   const curve = useMemo(() => {
     // on the curve a trade counts when it closes
@@ -87,7 +89,7 @@ function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: Re
     { name: 'Largest fall', value: money(curve.maxDrawdown), color: curve.maxDrawdown < 0 ? tone(curve.maxDrawdown) : undefined, hint: 'The most the running net fell from its highest point, over closed trades' },
   ];
   const at = place && trades.some((t) => t.trade.source === place) ? place : null;
-  const listed = trades.filter((t) => !at || t.trade.source === at).reverse();
+  const listed = sortTrades(trades.filter((t) => !at || t.trade.source === at).reverse(), sort);
   const shown = all ? listed : listed.slice(0, FIRST_TRADES);
   const num = `${td} text-right`;
   const cost = (n: number | null) => (n == null ? '–' : money(n));
@@ -181,8 +183,8 @@ function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: Re
                   {['Time', 'Symbol', 'Preset', 'Side', 'Location', 'Exit'].map((h) => (
                     <th key={h} scope="col" className={['Preset', 'Side', 'Location'].includes(h) ? `${th} ${wide}` : th}>{h}</th>
                   ))}
-                  <SizeHeads room={ROOM.extra} />
-                  <NetHead />
+                  <SizeHeads room={ROOM.extra} sort={sort} onSort={setSort} />
+                  <NetHead sort={sort} onSort={setSort} />
                 </tr>
               </thead>
               <tbody>
@@ -196,14 +198,14 @@ function Totals({ sides, runs, onOpen, onPreset }: { sides: LiveSide[]; runs: Re
                     <td className={`${td} font-semibold`}>
                       {t.session.market}
                       <span className="block max-w-20 truncate text-[12px] font-normal text-[#9598a1] sm:hidden">{sides[t.preset]!.name}</span>
-                      <LotLines trade={t.trade} room={ROOM.extra} />
+                      <LotLines session={t.session} trade={t.trade} room={ROOM.extra} />
                     </td>
                     <td className={`${td} ${wide} max-w-48 truncate text-[#9598a1]`} title={sides[t.preset]!.name}>{sides[t.preset]!.name}</td>
                     <td className={`${td} ${wide}`}>{t.trade.side === 'long' ? 'Long' : 'Short'}</td>
                     <td className={placeCell} title={t.trade.location}>{t.trade.source ? SOURCE_NAMES[t.trade.source] : '–'}</td>
                     <td className={td}>{OUTCOME[t.trade.outcome] ?? t.trade.outcome}<DepositLine session={t.session} trade={t.trade} room={ROOM.extra} /></td>
                     <SizeCells session={t.session} trade={t.trade} room={ROOM.extra} />
-                    <td className={`${num} ${tone(t.trade.net)}`}>{money(t.trade.net)}<PhoneCharges trade={t.trade} /></td>
+                    <td className={`${num} ${tone(t.trade.net)}`}>{money(t.trade.net)}<PhoneCharges session={t.session} trade={t.trade} /></td>
                   </tr>
                 ))}
               </tbody>

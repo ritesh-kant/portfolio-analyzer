@@ -44,7 +44,56 @@ def test_bad_messages_are_ignored() -> None:
     tape = delta.Tape()
     for bad in ({}, trade(p="x"), trade(s=0), trade(r="?")):
         assert tape.trade(bad, 1) is None
+        tape.hold(bad, 1)
+    assert tape.due(float("inf")) == []
     assert tape.volume == 0
+
+
+def lines_of(folder: Path, name: str = "DELTA_BTCUSD") -> list[dict[str, Any]]:
+    return [json.loads(row) for p in sorted(folder.rglob(f"{name}.jsonl")) for row in p.read_text().splitlines()]
+
+
+def test_a_burst_that_comes_newest_first_is_written_in_its_true_order(tmp_path: Path) -> None:
+    rec = delta.Recorder(["BTCUSD"], tmp_path)
+    now = T0 / 1000 + 500
+    for i, (ago, price, role) in enumerate([(0, "103.0", "t"), (200_000, "102.0", "m"), (400_000, "101.0", "t")]):
+        rec.on_message(trade(t=T0 - ago, p=price, s=i + 1, r=role), now + i)
+    rec.tick(now + 900)
+    assert lines_of(tmp_path) == [], "an older one could still come"
+    rec.tick(now + 1_100)
+    rec.close()
+    lines = lines_of(tmp_path)
+    assert [k["t"] for k in lines] == [round((T0 - ago) / 1000, 3) for ago in (400_000, 200_000, 0)], "their own times"
+    assert [(k["p"], k["q"], k["v"]) for k in lines] == [(101, 3, 3), (102, 2, 5), (103, 1, 6)]
+    assert [k["ap"] is not None for k in lines] == [True, False, True]
+    assert [k["r"] for k in lines] == [int(now + i) for i in (2, 1, 0)], "when each one came"
+
+
+def test_trades_of_one_moment_keep_the_order_they_came_in() -> None:
+    tape = delta.Tape()
+    for size in (1, 2, 3):
+        tape.hold(trade(s=size), 5)
+    lines = tape.due(5 + delta.HOLD_MS)
+    assert [k["q"] for k in lines] == [1, 2, 3]
+    assert len({k["t"] for k in lines}) == 3
+
+
+def test_a_burst_over_the_end_of_a_day_goes_to_the_right_days(tmp_path: Path) -> None:
+    rec = delta.Recorder(["BTCUSD"], tmp_path)
+    turn = int(ny(2026, 12, 27, 18, 0) * 1000)
+    rec.on_message(trade(t=turn + 100_000, s=1), turn / 1000 + 400)
+    rec.on_message(trade(t=turn - 100_000, s=2), turn / 1000 + 401)
+    rec.close()
+    assert [(day, [k["q"] for k in lines_of(tmp_path / day)]) for day in ("2026-12-27", "2026-12-28")] == [("2026-12-27", [2]), ("2026-12-28", [1])]
+
+
+def test_a_reconnect_first_writes_what_was_held(tmp_path: Path) -> None:
+    rec = delta.Recorder(["BTCUSD"], tmp_path)
+    rec.on_message(trade(s=5), T0 / 1000 + 300)
+    rec.reconnected(["BTCUSD"])
+    rec.on_message(trade(t=T0 + 1_000_000, s=2), T0 / 1000 + 1_300)
+    rec.close()
+    assert [(k["q"], k["v"]) for k in lines_of(tmp_path)] == [(5, 5), (2, 2)], "the counter falls only at the new connection"
 
 
 def test_quiet_market_gets_a_line_only_while_the_feed_is_alive() -> None:
@@ -159,6 +208,7 @@ def test_status_tells_the_stocks_apart(tmp_path: Path) -> None:
     now = datetime.now().timestamp() * 1000
     rec.on_message(trade(t=int(now * 1000), sy="NVDABUSD"), now)
     rec.on_yahoo(yahoo(now), now + 2_000)
+    rec.tick(now + 2_000)
     rec.save_status()
     body = json.loads((tmp_path / delta.STATUS).read_text())
     assert (body["connected"], body["tokensConnected"], body["yahooConnected"]) == (True, False, False)

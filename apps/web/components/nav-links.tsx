@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
+import { leaveChartTab } from '../lib/tv/open-chart';
 
 export const APP_NAV_LINKS = [
   { href: '/board', label: 'Board' },
@@ -13,6 +14,7 @@ export const APP_NAV_LINKS = [
 
 export function NavLinks() {
   const pathname = usePathname();
+  useEffect(() => leaveChartTab(pathname), [pathname]);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
 

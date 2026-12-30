@@ -7,12 +7,18 @@ const LOADING_MS = 10_000;
 let openedAt = 0;
 
 /**
+ * The chart's tab went on to another page (the menu): it gives the name up. Otherwise the next trade would bring that
+ * page to the front and then replace it with the chart.
+ */
+export function leaveChartTab(pathname: string): void {
+  if (pathname !== '/chart' && window.name === CHART_TAB) window.name = '';
+}
+
+/**
  * Show a trade on the chart, in one reused tab: a chart already open there jumps to the trade without reloading,
  * otherwise the tab is opened (or sent back to the chart) on it. False when the browser blocked the tab.
  */
 export function openOnChart(focus: TradeFocus): boolean {
-  // this page itself was opened in that tab (the chart's menu): give the name up, or the list would be replaced
-  if (window.name === CHART_TAB) window.name = '';
   // an empty address returns the named tab as it is, or a new blank one
   const tab = window.open('', CHART_TAB);
   if (!tab) return false;

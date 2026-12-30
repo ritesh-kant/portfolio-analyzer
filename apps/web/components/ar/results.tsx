@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { ArStrategyCfg, LocationSource, RefusalKey } from '../../lib/tv/ar-strategy';
-import { marginRate, peakMargin } from '../../lib/tv/recorded-capital';
+import { peakMargin } from '../../lib/tv/recorded-capital';
 import {
   type ConfirmedLocation,
   DROP_STEPS,
@@ -17,6 +17,7 @@ import {
   recordedStats,
 } from '../../lib/tv/recorded-futures';
 import { locationFocusOf, tradeFocusOf, whenIst } from '../../lib/tv/recorded-run';
+import { COLUMNS, type Sort, type SortColumn, nextSort, sortTrades } from '../../lib/tv/recorded-sort';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
 import { REFUSALS, SOURCE_NAMES } from '../tv/location-funnel';
 import { CounterTag, MtfBiasTag, TurnTags, OverlapTag, ValueBiasTag } from '../tv/location-tag';
@@ -38,17 +39,14 @@ export const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] font-normal
 export const td = 'whitespace-nowrap px-2 py-2.5';
 /** The labels in it wrap, so a narrow table keeps its last columns in sight. */
 export const placeCell = `px-2 py-2.5 ${wide}`;
-/** Units bought or sold: a Delta trade is a part of a coin or ounce. */
-const lot = (t: RecordedTrade) => (t.size ?? t.qty)?.toLocaleString('en-IN') ?? '–';
+type Row = { session: RecordedSession; trade: RecordedTrade };
+const lot = (row: Row) => COLUMNS.size(row)?.toLocaleString('en-IN') ?? '–';
 /** "₹5.68 L": lakhs, short enough for a column. */
 const lakh = (n: number | null) => (n == null ? '–' : `₹${(n / 100_000).toFixed(2)} L`);
-const lotPrice = (t: RecordedTrade) => (t.entryPrice == null || t.qty == null ? null : t.entryPrice * t.qty);
-/** The deposit (margin) of the trade; the "Money needed" card is the most of these open at one time. */
-const deposit = (session: RecordedSession, t: RecordedTrade) => {
-  const [price, rate] = [lotPrice(t), marginRate(session)];
-  return price == null || rate == null ? null : price * rate;
+const charges = (row: Row) => {
+  const cost = COLUMNS.charges(row);
+  return cost == null ? '–' : money(cost);
 };
-const charges = (t: RecordedTrade) => (t.cost == null ? '–' : money(t.cost));
 
 /** Around a trade table: its width decides whether the lot's price and deposit are columns or lines in other cells. */
 export const tableBox = 'overflow-x-auto [container-type:inline-size]';
@@ -60,39 +58,62 @@ export const ROOM = {
 };
 type Room = (typeof ROOM)[keyof typeof ROOM];
 
-export function SizeHeads({ room }: { room: Room }) {
+interface Sorting {
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+}
+
+/** The heading of a number column: a click sorts by it. The arrow hangs in the cell's padding, so no column gets wider. */
+function SortHead({ by, name, className = '', title, sort, onSort, children }: Sorting & { by: SortColumn; name: string; className?: string; title?: string; children?: ReactNode }) {
+  const dir = sort?.by === by ? sort.dir : null;
+  return (
+    <th scope="col" aria-sort={dir ? (dir === 'desc' ? 'descending' : 'ascending') : undefined} className={`${th} ${className} text-right`} title={title}>
+      <button
+        type="button"
+        onClick={() => onSort(nextSort(sort, by))}
+        className={`group relative rounded hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${dir ? 'text-white' : ''}`}
+      >
+        <span aria-hidden className={`absolute right-full mr-0.5 ${dir ? '' : 'opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60'}`}>{dir === 'asc' ? '↑' : '↓'}</span>
+        {name}
+      </button>
+      {children}
+    </th>
+  );
+}
+
+export function SizeHeads({ room, ...sorting }: Sorting & { room: Room }) {
   return (
     <>
-      <th scope="col" className={`${th} ${wide} text-right`} title="Units in one lot: what each trade bought or sold">Lot size</th>
-      <th scope="col" className={`${th} ${room.cell} text-right`} title="The full price of one lot: entry price × lot size (1 L = ₹1,00,000)">Lot price</th>
-      <th scope="col" className={`${th} ${room.cell} text-right`} title="The deposit (margin) for one lot, estimated from typical rates. It is locked while the trade is open and freed when it closes. Your broker shows the exact amount">You pay</th>
-      <th scope="col" className={`${th} ${wide} text-right`} title="Brokerage, taxes and exchange fees for the buy and the sell, plus one tick of slippage on each. Already taken off the net">Charges</th>
+      <SortHead {...sorting} by="size" name="Lot size" className={wide} title="Units in one lot: what each trade bought or sold" />
+      <SortHead {...sorting} by="price" name="Lot price" className={room.cell} title="The full price of one lot: entry price × lot size (1 L = ₹1,00,000)" />
+      <SortHead {...sorting} by="deposit" name="You pay" className={room.cell} title="The deposit (margin) for one lot, estimated from typical rates. It is locked while the trade is open and freed when it closes. Your broker shows the exact amount" />
+      <SortHead {...sorting} by="charges" name="Charges" className={wide} title="Brokerage, taxes and exchange fees for the buy and the sell, plus one tick of slippage on each. Already taken off the net" />
     </>
   );
 }
 
-export function SizeCells({ session, trade, room }: { session: RecordedSession; trade: RecordedTrade; room: Room }) {
+export function SizeCells({ room, ...row }: Row & { room: Room }) {
   return (
     <>
-      <td className={`${td} ${wide} text-right`}>{lot(trade)}</td>
-      <td className={`${td} ${room.cell} text-right`}>{lakh(lotPrice(trade))}</td>
-      <td className={`${td} ${room.cell} text-right`}>{lakh(deposit(session, trade))}</td>
-      <td className={`${td} ${wide} text-right`}>{charges(trade)}</td>
+      <td className={`${td} ${wide} text-right`}>{lot(row)}</td>
+      <td className={`${td} ${room.cell} text-right`}>{lakh(COLUMNS.price(row))}</td>
+      <td className={`${td} ${room.cell} text-right`}>{lakh(COLUMNS.deposit(row))}</td>
+      <td className={`${td} ${wide} text-right`}>{charges(row)}</td>
     </>
   );
 }
 
 const small = `${line} sm:hidden`;
 /** These columns where they do not fit: lines under the symbol, the exit and the net (named in the net's heading). */
-export const LotLines = ({ trade, room }: { trade: RecordedTrade; room: Room }) => (
+export const LotLines = ({ room, ...row }: Row & { room: Room }) => (
   <>
-    <span className={small}>Lot {lot(trade)}</span>
-    <span className={room.line}>Price {lakh(lotPrice(trade))}</span>
+    <span className={small}>Lot {lot(row)}</span>
+    <span className={room.line}>Price {lakh(COLUMNS.price(row))}</span>
   </>
 );
-export const DepositLine = ({ session, trade, room }: { session: RecordedSession; trade: RecordedTrade; room: Room }) => <span className={room.line}>Pay {lakh(deposit(session, trade))}</span>;
-export const PhoneCharges = ({ trade }: { trade: RecordedTrade }) => <span className={small}>{charges(trade)}</span>;
-export const NetHead = () => <th scope="col" className={`${th} text-right`}>Net<span className="block sm:hidden">Charges</span></th>;
+export const DepositLine = ({ room, ...row }: Row & { room: Room }) => <span className={room.line}>Pay {lakh(COLUMNS.deposit(row))}</span>;
+export const PhoneCharges = (row: Row) => <span className={small}>{charges(row)}</span>;
+export const NetHead = (sorting: Sorting) => <SortHead {...sorting} by="net" name="Net"><span className="block sm:hidden">Charges</span></SortHead>;
 const chip = (on: boolean) =>
   `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
@@ -139,6 +160,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
   const [place, setPlace] = useState<LocationSource | null>(null);
   /** The kind of change whose trades are listed; null = every trade. */
   const [change, setChange] = useState<Change | null>(null);
+  const [sort, setSort] = useState<Sort>(null);
   const covered = items.filter((i): i is Extract<RecordedComparison, { a: unknown }> => 'a' in i);
   const skipped = items.filter((i) => 'skipped' in i);
   if (!covered.length) return <p className="mt-6 text-[13px] text-[#b2b5be]">No recorded sessions in these days.</p>;
@@ -179,7 +201,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
       })
     : [];
   const only = kinds.some((k) => k.kind === change) ? change : null;
-  const listed = trades.filter((t) => (!at || t.trade.source === at) && (!only || changeOf(t) === only));
+  const listed = sortTrades(trades.filter((t) => (!at || t.trade.source === at) && (!only || changeOf(t) === only)), sort);
   const shown = all ? listed : listed.slice(0, FIRST_TRADES);
   const room = compared ? ROOM.extra : ROOM.usual;
   return (
@@ -225,8 +247,8 @@ export function Results({ items, preset, compared, was, onOpen }: {
               <thead>
                 <tr className="border-b border-[#363a45]">
                   {['Time', 'Symbol', 'Side', 'Location', 'Exit'].map((h) => <th key={h} scope="col" className={h === 'Side' || h === 'Location' ? `${th} ${wide}` : th}>{h}</th>)}
-                  <SizeHeads room={room} />
-                  <NetHead />
+                  <SizeHeads room={room} sort={sort} onSort={setSort} />
+                  <NetHead sort={sort} onSort={setSort} />
                   {compared && <th scope="col" className={`${th} ${wide} text-right`}>Compared</th>}
                 </tr>
               </thead>
@@ -241,7 +263,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
                           {whenIst(trade.entry)}
                         </button>
                       </td>
-                      <td className={`${td} font-semibold`}>{session.market}<LotLines trade={trade} room={room} /></td>
+                      <td className={`${td} font-semibold`}>{session.market}<LotLines session={session} trade={trade} room={room} /></td>
                       <td className={`${td} ${wide}`}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
                       <td className={placeCell} title={trade.location}>
                         {trade.source ? SOURCE_NAMES[trade.source] : '–'}
@@ -253,7 +275,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
                       </td>
                       <td className={td}>{OUTCOME[trade.outcome] ?? trade.outcome}<DepositLine session={session} trade={trade} room={room} /></td>
                       <SizeCells session={session} trade={trade} room={room} />
-                      <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}<PhoneCharges trade={trade} /></td>
+                      <td className={`${td} text-right ${variant ? tone(trade.net) : ''}`}>{money(trade.net)}<PhoneCharges session={session} trade={trade} /></td>
                       {compared && (
                         <td className={`${td} ${wide} text-right ${!chart ? 'text-[#7ea4ff]' : 'text-[#9598a1]'}`}>
                           {!chart ? 'New' : !variant ? 'Not taken' : same ? 'Same' : `Was ${money(chart.net)}`}
