@@ -59,6 +59,31 @@ export function autoStep(bars: Bar[], rows = 14): number {
   return Math.max(0.01, niceStep(median / rows));
 }
 
+/**
+ * The row height of every candle: one per session, from the candles before it, so it stays as it is while the session runs
+ * and a past session keeps the rows it was traded on. That is how the AR trader and the recorded replays choose it; the
+ * chart took it from its newest candles until 2026-12-31, which moved the footprints of past sessions (and with them the
+ * trades it showed) from day to day. The first session on the chart has nothing before it and uses its own candles.
+ */
+export function sessionSteps(bars: Bar[], dayOf: (time: number) => string, stepOf: (before: Bar[]) => number = autoStep): number[] {
+  const out: number[] = [];
+  let day = '';
+  let step = 0;
+  bars.forEach((b, i) => {
+    const d = dayOf(b.time);
+    if (i === 0 || d !== day) {
+      day = d;
+      if (i > 0) step = stepOf(bars.slice(0, i));
+      else {
+        const next = bars.findIndex((x) => dayOf(x.time) !== d);
+        step = stepOf(next < 0 ? bars : bars.slice(0, next));
+      }
+    }
+    out.push(step);
+  });
+  return out;
+}
+
 /** Step one rung up/down the 1-2-2.5-5 ladder. */
 export function stepLadder(step: number, direction: 1 | -1): number {
   const ladder: number[] = [];
@@ -144,12 +169,13 @@ function unreported(candle: Bar, subs: Bar[]): Bar | null {
  * One FootprintCandle per chart candle (null where no sub-bars cover it).
  * `chartBars` need `time`; `subBars` are 1-minute bars; `candleSecs` is the chart timeframe.
  * `fillLast`: the newest candle also gets the volume its 1-minute bars have not reported yet (live charts).
+ * `rowSize`: the row height, or one per candle (`sessionSteps`).
  */
 export function buildFootprints(
   chartBars: Bar[],
   subBars: Bar[],
   candleSecs: number,
-  step: number,
+  rowSize: number | readonly number[],
   fillLast = false,
 ): (FootprintCandle | null)[] {
   const result: (FootprintCandle | null)[] = new Array(chartBars.length).fill(null);
@@ -162,6 +188,7 @@ export function buildFootprints(
         ? Math.min(chartBars[i + 1]!.time, start + candleSecs)
         : start + candleSecs;
     while (s < subBars.length && subBars[s]!.time < start) s += 1;
+    const step = typeof rowSize === 'number' ? rowSize : rowSize[i]!;
     const rows = new Map<number, FootprintLevel>();
     let e = s;
     while (e < subBars.length && subBars[e]!.time < end) {

@@ -52,13 +52,16 @@ export function checkSession(
   const run = buildRun(data, cfg, endS);
   const market = marketOf(data.contract.symbol);
   const { bars, result } = run;
+  const live = new Map(booked.filter((t) => t.day === data.day && t.status !== 'cancelled').map((t) => [baseTradeKey(t.key), t] as const));
+  // `bookFromS` is when the service last started: earlier trades it may never have seen, but the ones it booked are compared
+  // all the same. A start after the close (28 and 30 Dec 2026) says nothing about the session, so every trade counts then.
+  const from = bookFromS > endS ? 0 : bookFromS;
   const replay = new Map<string, (typeof result.trades)[number]>(
     result.trades
-      .filter((t) => bars[t.confirmIndex]!.time + CANDLE_SECS >= bookFromS)
-      .map((t) => [`${market}:${bars[t.confirmIndex]!.time}:${t.dir}`, t] as const),
+      .map((t) => [`${market}:${bars[t.confirmIndex]!.time}:${t.dir}`, t] as const)
+      .filter(([key, t]) => t.confirmIndex >= run.firstToday && (live.has(key) || bars[t.confirmIndex]!.time + CANDLE_SECS >= from)),
   );
   const out: CheckResult = { compared: 0, mismatches: [], missing: [], extra: [] };
-  const live = new Map(booked.filter((t) => t.day === data.day && t.status !== 'cancelled').map((t) => [baseTradeKey(t.key), t] as const));
   for (const [key, r] of replay) {
     const t = live.get(key);
     if (!t) {
@@ -84,6 +87,9 @@ export function checkSession(
   for (const t of booked) if (t.status === 'cancelled' && replay.has(baseTradeKey(t.key))) out.mismatches.push({ key: t.key, field: 'status', live: 'cancelled', replay: 'filled' });
   return out;
 }
+
+/** A trade's settings with both data repairs (`dropSpreadVolume`, `fullTicks`) as they were when it was taken. */
+const asTaken = (cfg: ArStrategyCfg): ArStrategyCfg => ({ ...cfg, dropSpreadVolume: cfg.dropSpreadVolume === true, fullTicks: cfg.fullTicks === true });
 
 async function main(): Promise<number> {
   const { values: a } = parseArgs({
@@ -133,14 +139,14 @@ async function main(): Promise<number> {
     }
   }
   // a preset's first trade says what it ran that day, whatever is live now
-  // (a trade that does not say so was taken before calendar-spread volume was left out: it is checked as it was decided)
-  for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: { ...t.settings, dropSpreadVolume: t.settings.dropSpreadVolume === true } });
+  // (a trade that does not say so was taken before a data repair was always on: it is checked as it was decided)
+  for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: asTaken(t.settings) });
   console.log(`${data.day} · ${data.contract.symbol} · ${data.minutes.length} minutes, ${data.ticks.length} ticks · ${booked.length} booked`);
   let ok = true;
   for (const [id, { name, cfg }] of cfgs) {
     const own = booked.filter((t) => idOf(t.preset) === id);
     console.log(`${name ?? 'the chart’s settings'}:`);
-    const differs = own.filter((t) => JSON.stringify({ ...t.settings, dropSpreadVolume: t.settings.dropSpreadVolume === true }) !== JSON.stringify(cfg));
+    const differs = own.filter((t) => JSON.stringify(asTaken(t.settings)) !== JSON.stringify(cfg));
     if (differs.length) console.log(`  ⚠ ${differs.length} trade(s) were taken with other settings (changed mid-session); compared with the first trade's`);
     const r = checkSession(data, cfg, own, declined, bookFromS);
     for (const m of r.mismatches) console.log(`  ✗ ${m.key} ${m.field}: live ${JSON.stringify(m.live)} ≠ replay ${JSON.stringify(m.replay)}`);

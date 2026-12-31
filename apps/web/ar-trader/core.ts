@@ -23,7 +23,7 @@ import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
 import { costPoints } from '../lib/tv/strategy-tester.ts';
 import { wallClock } from '../lib/tv/timeframes.ts';
-import { type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps, withoutSpreadVolume } from '../lib/tv/tick-footprint.ts';
+import { type TickFootprint, type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps, withoutRecovered, withoutSpreadVolume } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
 
 /**
@@ -147,10 +147,11 @@ export function fiveMinute(minutes: Bar[]): Bar[] {
 /** The strategy's settings for NSE: the chart's NSE defaults, the shared AR Strategy settings on top. */
 export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, keepFlowRule = false): ArStrategyCfg {
   // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
-  // so is `dropSpreadVolume` (always on since 2026-12-31): an off saved before then is ignored
-  const { gamma: _old, dropSpreadVolume: _fixed, ...rest } = saved ?? {};
+  // so are `dropSpreadVolume` and `fullTicks` (always on since 2026-12-31): an off saved before then is ignored
+  const { gamma: _old, dropSpreadVolume: _spread, fullTicks: _full, ...rest } = saved ?? {};
   void _old;
-  void _fixed;
+  void _spread;
+  void _full;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
   // 'range', its v2 'range2' and 'minute' are chart-only test rules (2026-12-02 / 12-20 / 12-23): the trader keeps the decision tree
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
@@ -216,10 +217,11 @@ export function prepareRun(
   const cut = (nowS + 1) * 1000;
   const ticks = data.ticks.filter((k) => k.t < cut);
   const series = ticks.length ? volumeSteps(ticks) : null;
+  // every candle the recording holds completely; an old trade checked again reads them without the ones only `full` finds (`fullTicks: false`)
   const built = series
-    ? buildTickFootprints(bars, series, CANDLE_SECS, data.step, !recordedOnly)
+    ? buildTickFootprints(bars, series, CANDLE_SECS, data.step, !recordedOnly, true)
     : bars.map(() => null);
-  const tickFps = syntheticTicks
+  const allTickFps: (TickFootprint | null)[] = syntheticTicks
     ? built.map((f) => {
         if (!f) return null;
         const copy = { ...f } as Partial<typeof f>;
@@ -227,7 +229,8 @@ export function prepareRun(
         return copy as typeof f;
       })
     : built;
-  let footprints: (FootprintCandle | null)[] = tickFps;
+  const tickFps = withoutRecovered(allTickFps);
+  let estimated: (FootprintCandle | null)[] | null = null;
   if (!recordedOnly) {
     // Each candle's estimate reads only its own minutes, so the final history is built once per session.
     let hist = histFps.get(data.bars1);
@@ -235,33 +238,45 @@ export function prepareRun(
       hist = { step: data.step, open, n: before5.length, fps: buildFootprints(before5, data.bars1.filter((b) => b.time < open), CANDLE_SECS, data.step, false) };
       histFps.set(data.bars1, hist);
     }
-    const estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
-    footprints = mergeFootprints(estimated, tickFps);
+    estimated = [...hist.fps, ...buildFootprints(today5, minutes, CANDLE_SECS, data.step, formingLast)];
   }
-  // `dropSpreadVolume`: the same footprints from steps without calendar-spread volume, built once if a setting asks for it
-  let cleaned: { steps: TickSeries['steps']; footprints: (FootprintCandle | null)[] } | null = null;
-  const withoutSpreads = (all: TickSeries) => {
-    if (!cleaned) {
-      // closed minutes only: the forming minute's candle may be behind the ticks, so that minute stays as it is
-      const steps = withoutSpreadVolume(all.steps, minutes.filter((m) => m.time + 60 <= nowS));
-      const fps = buildTickFootprints(bars, { ...all, steps }, CANDLE_SECS, data.step, !recordedOnly);
-      cleaned = { steps, footprints: footprints.map((f, i) => (tickFps[i] ? fps[i]! : f)) };
-    }
-    return cleaned;
-  };
-  const covered = footprints.map((f) => f != null);
+  const merged = (ticksFp: (FootprintCandle | null)[]) => (estimated ? mergeFootprints(estimated, ticksFp) : ticksFp);
+  const footprints = merged(allTickFps);
   // stacks per ratio, built once each: a backtest variant's `stackRatio` (Compare → Recorded futures) gets its own,
   // where one 3:1 set built here used to be reused for every variant (2026-12-16)
   type Stacks = { zones: ReturnType<typeof stackedZones>; covered: boolean[] } | undefined;
-  const stacksOf = (fps: (FootprintCandle | null)[]) => {
+  const viewOf = (fps: (FootprintCandle | null)[], steps?: TickSeries['steps'], recorded = fps) => {
+    const covered = recorded.map((f) => f != null);
+    const any = covered.some(Boolean);
     const byRatio = new Map<number, Stacks>();
-    return (ratio: number) => {
-      if (!byRatio.has(ratio)) byRatio.set(ratio, covered.some(Boolean) ? { zones: stackedZones(bars, fps, { ratio, minRows: 3 }), covered } : undefined);
+    const stacksFor = (ratio: number) => {
+      if (!byRatio.has(ratio)) byRatio.set(ratio, any ? { zones: stackedZones(bars, fps, { ratio, minRows: 3 }), covered } : undefined);
       return byRatio.get(ratio);
     };
+    return { steps, footprints: any ? fps : undefined, stacksFor };
   };
-  const rawStacks = stacksOf(footprints);
-  let cleanStacks: typeof rawStacks | null = null;
+  // What a setting reads: the footprints as recorded, without calendar-spread volume (`dropSpreadVolume`), with every fully
+  // recorded candle (`fullTicks`), or both. Each is built once, when a setting first asks for it.
+  const views = new Map<string, ReturnType<typeof viewOf>>();
+  const view = (clean: boolean, full: boolean) => {
+    const key = `${clean}|${full}`;
+    let hit = views.get(key);
+    if (!hit) {
+      const recorded = full ? allTickFps : tickFps;
+      const all = merged(recorded);
+      if (clean && series) {
+        // closed minutes only: the forming minute's candle may be behind the ticks, so that minute stays as it is
+        const steps = withoutSpreadVolume(series.steps, minutes.filter((m) => m.time + 60 <= nowS));
+        const fps = buildTickFootprints(bars, { ...series, steps }, CANDLE_SECS, data.step, !recordedOnly, true);
+        // whether the opening candle was recorded completely is judged on the cleaned volume: spread volume can hide a hole
+        const kept = recorded.map((f, i) => (f?.recovered && !fps[i] ? null : f));
+        const covered = merged(kept);
+        hit = viewOf(covered.map((f, i) => (kept[i] ? fps[i]! : f)), steps, covered);
+      } else hit = viewOf(all, series?.steps);
+      views.set(key, hit);
+    }
+    return hit;
+  };
   // the clock the strategy's trade window, flat time and days are on
   const delta = deltaByKey(data.contract.key);
   const timeZone = delta ? NEW_YORK : NSE_TZ;
@@ -277,10 +292,10 @@ export function prepareRun(
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
   const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => {
-    // always on for NSE futures; only an explicit false (an old trade checked again) reads the ticks as recorded.
+    // both repairs are always on (this one for NSE futures); only an explicit false (an old trade checked again) turns one off.
     // Made-up ticks (`syntheticTicks`) hold no spread trades.
-    const clean = cfg.dropSpreadVolume !== false && hasSpreadVolume(data.contract.key) && series && !syntheticTicks ? withoutSpreads(series) : null;
-    const stacksFor = clean ? (cleanStacks ??= stacksOf(clean.footprints)) : rawStacks;
+    const clean = cfg.dropSpreadVolume !== false && hasSpreadVolume(data.contract.key) && !!series && !syntheticTicks;
+    const { steps, footprints: read, stacksFor } = view(clean, cfg.fullTicks !== false);
     const priorTape = cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined;
     return runArStrategy(bars, {
     decisionsOnly,
@@ -293,11 +308,11 @@ export function prepareRun(
     formingLast,
     stacks: stacksFor(cfg.stackRatio ?? stackRatio),
     stacksFor,
-    footprints: covered.some(Boolean) ? (clean?.footprints ?? footprints) : undefined,
+    footprints: read,
     // the NSE front-month rule (last Tuesday of the month) is not MCX's expiry cycle, and Delta's contracts never expire
     volumeSince: delta || isMcxKey(data.contract.key) ? undefined : (nseFrontMonthSince(data.contract.expiry) ?? undefined),
     gamma: data.gamma?.length ? data.gamma : undefined,
-    tape: clean?.steps ?? series?.steps,
+    tape: steps,
     priorTape: clean && priorTape ? withoutSpreadVolume(priorTape, data.bars1) : priorTape,
     cfg,
     });
@@ -308,7 +323,7 @@ export function prepareRun(
     run,
     formingLast,
     firstToday: before5.length,
-    tickCandles: tickFps.filter((f) => f != null).length,
+    tickCandles: allTickFps.filter((f) => f != null).length,
     minutes: closedMinutes,
     timeZone,
   };
@@ -788,10 +803,10 @@ export interface TradeChartData {
 /**
  * The candles and footprints of a recorded session for its review chart: the same footprint code and inputs as the
  * strategy run (`buildRun`), for the session day and the day before it only. `cfg`: the settings the trade was taken with,
- * so that the chart shows the volume it was decided on; without them, as recorded (a trade from before 2026-12-31 was taken
- * on the ticks as they came).
+ * so that the chart shows the volume it was decided on (`dropSpreadVolume`, `fullTicks`); without them, as recorded
+ * (a trade from before 2026-12-31 was taken on the ticks as they came).
  */
-export function sessionChart(data: SessionData, cfg: Pick<Partial<ArStrategyCfg>, 'dropSpreadVolume'> = {}): TradeChartData {
+export function sessionChart(data: SessionData, cfg: Pick<Partial<ArStrategyCfg>, 'dropSpreadVolume' | 'fullTicks'> = {}): TradeChartData {
   const open = sessionOpen(data.day, data.contract.key);
   const minutes = data.minutes.filter((m) => m.time >= open).sort((a, b) => a.time - b.time);
   const before = data.bars5.filter((b) => b.time < open);
@@ -803,7 +818,7 @@ export function sessionChart(data: SessionData, cfg: Pick<Partial<ArStrategyCfg>
   const estimated = buildFootprints(bars, sub, CANDLE_SECS, data.step, false);
   const series = volumeSteps(data.ticks);
   if (cfg.dropSpreadVolume === true && hasSpreadVolume(data.contract.key)) series.steps = withoutSpreadVolume(series.steps, minutes);
-  const tickFps = data.ticks.length ? buildTickFootprints(bars, series, CANDLE_SECS, data.step) : [];
+  const tickFps = data.ticks.length ? buildTickFootprints(bars, series, CANDLE_SECS, data.step, true, cfg.fullTicks === true) : [];
   return {
     bars,
     footprints: mergeFootprints(estimated, tickFps),

@@ -59,7 +59,17 @@ export const deltaWindow = (day: string) => ({ open: newYork(dayBefore(day), 18)
 
 const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: NEW_YORK, year: 'numeric', month: '2-digit', day: '2-digit' });
 /** The trading day a moment belongs to: from 18:00 New York it is the next date's. */
-export const deltaDay = (unixS: number) => nyDate.format((unixS + 6 * 3600) * 1000);
+export const deltaDay = (unixS: number) => {
+  // a day starts on a full hour, so one look-up per hour is enough (formatting is slow, and a chart asks for every candle)
+  const hour = Math.floor(unixS / 3600);
+  let day = dayOfHour.get(hour);
+  if (day === undefined) {
+    if (dayOfHour.size > 100_000) dayOfHour.clear();
+    dayOfHour.set(hour, (day = nyDate.format((unixS + 6 * 3600) * 1000)));
+  }
+  return day;
+};
+const dayOfHour = new Map<number, string>();
 
 const weekend = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
 /** Whether `day` is a session of this market (gold: Monday to Friday). */

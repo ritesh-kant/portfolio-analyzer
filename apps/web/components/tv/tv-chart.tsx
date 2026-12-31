@@ -43,8 +43,8 @@ import {
   LINE_KINDS,
 } from '../../lib/tv/drawings';
 import { dragPositionHandle, isPosition, positionPts } from '../../lib/tv/position';
-import { autoStep, buildFootprints, footprintSweeps, stepLadder } from '../../lib/tv/footprint';
-import { buildTickFootprints, mergeFootprints, type TickFootprint, type TickSeries, withoutSpreadVolume } from '../../lib/tv/tick-footprint';
+import { autoStep, buildFootprints, footprintSweeps, sessionSteps, stepLadder } from '../../lib/tv/footprint';
+import { buildTickFootprints, cutTickSeries, mergeFootprints, type TickFootprint, type TickSeries, withoutSpreadVolume } from '../../lib/tv/tick-footprint';
 import { loadTickDays } from '../../lib/tv/tick-days';
 import {
   CATALOG,
@@ -140,6 +140,7 @@ export interface TvEmbed {
   bottomSlot: HTMLElement | null;
 }
 
+const NO_FOOTPRINTS: (TickFootprint | null)[] = [];
 const paneKey = (key: string, pane: number) => (pane > 0 ? `${key}:p${pane}` : key);
 /** The contract trading now, for an expired one: TCS26DECFUT.NFO → TCS1!.NFO. */
 const currentContract = (symbol: string) => `${marketOf(symbol)}1!.NFO`;
@@ -235,7 +236,8 @@ import {
   barContaining,
   findDeltaDivergences,
 } from '../../lib/tv/delta-divergence';
-import { isDeltaSymbol } from '../../lib/tv/delta-market';
+import { deltaBySymbol, deltaDay, isDeltaSymbol } from '../../lib/tv/delta-market';
+import { deltaStep } from '../../lib/tv/delta-session';
 import { SessionsPrimitive } from './sessions-primitive';
 import { SessionProfilePrimitive } from './session-profile-primitive';
 import { GexPanel } from './gex-panel';
@@ -269,7 +271,7 @@ import { type GammaScope, type GammaSnap, gammaLevelInfo, gammaSet } from '../..
 import { type TradeLevel, tradeLevel } from '../../lib/tv/ar-location';
 import { type TradeFocus, parseTradeParam } from '../../lib/tv/trade-focus';
 import { inTab } from '../../lib/tv/open-chart';
-import { stackedZones } from '../../lib/tv/stacked-imbalance';
+import { endWithSession, stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
   extendedMask,
@@ -923,7 +925,23 @@ export function TvChart({
     if (tf.secs <= 60 || !subBars.length) return null;
     return replayEnd == null ? subBars : subBars.filter((b) => b.time < replayEnd);
   }, [subBars, tf.secs, replayEnd]);
-  const effectiveStep = fp.auto ? autoStep(bars) : fp.step;
+  // The footprint's row height. NSE, MCX and Delta: one per session, from the candles before it, as the AR trader and the
+  // recorded replays choose it, so the strategy here reads the footprints those trade on (until 2026-12-31 it read them at
+  // the newest candles' size, or whatever −/+ had set, and showed other trades). Elsewhere: the newest candles', as the NQ
+  // trader's. "Auto" draws these rows; −/+ changes only the drawing.
+  const autoSteps = useMemo(() => {
+    const delta = deltaBySymbol(symbol);
+    if (!tf.intraday || !(delta || timeZone === 'Asia/Kolkata')) return autoStep(bars);
+    return delta ? sessionSteps(bars, deltaDay, (before) => deltaStep(delta, before)) : sessionSteps(bars, (t) => sessionDay(t, timeZone));
+  }, [bars, symbol, tf.intraday, timeZone]);
+  /** The session of a candle where the trader works one session at a time; null elsewhere. */
+  const sessionAt = useMemo(() => {
+    if (typeof autoSteps === 'number') return null;
+    const days = bars.map((b) => (isDeltaSymbol(symbol) ? deltaDay(b.time) : sessionDay(b.time, timeZone)));
+    return (i: number) => days[i]!;
+  }, [autoSteps, bars, symbol, timeZone]);
+  const effectiveStep = fp.auto ? (typeof autoSteps === 'number' ? autoSteps : (autoSteps.at(-1) ?? autoStep(bars))) : fp.step;
+  const drawnSteps = fp.auto ? autoSteps : fp.step;
   // Delta divergences on 15-minute candles, using the footprint's own delta for each. Where 1-minute bars cover a
   // candle its delta is built from them; older candles (to ~60 days) fall back to 5-minute bars, flagged as
   // coarser. Stays empty until the bars load, and never uses another symbol's.
@@ -1021,31 +1039,25 @@ export function TvChart({
     () => (dropSpreads ? { ...tickSteps.series, steps: withoutSpreadVolume(tickSteps.series.steps, subBars.slice(0, -1)) } : tickSteps.series),
     [dropSpreads, tickSteps.series, subBars],
   );
-  const tickFootprints = useMemo(() => {
-    const { steps, segments } = tickSeries;
-    if (!fpData || !steps.length) return [] as (TickFootprint | null)[];
-    const cut = replayEnd == null ? Infinity : replayEnd * 1000;
-    const series =
-      cut === Infinity
-        ? tickSeries
-        : {
-            steps: steps.filter((x) => x.t < cut),
-            segments: segments
-              .filter(([a]) => a < cut)
-              .map(([a, b]) => [a, Math.min(b, cut)] as [number, number]),
-          };
-    return buildTickFootprints(bars, series, tf.secs, effectiveStep);
-  }, [fpData, tickSeries, bars, tf.secs, effectiveStep, replayEnd]);
-  const footprints = useMemo(
-    () =>
-      fpData
-        ? mergeFootprints(
-            // replay: only the minutes played so far (the forming candle's footprint must not see its future minutes)
-            buildFootprints(bars, replayEnd == null ? subBars : subBars.filter((b) => b.time < replayEnd), tf.secs, effectiveStep, replayEnd == null),
-            tickFootprints,
-          )
-        : [],
-    [fpData, bars, subBars, tf.secs, effectiveStep, tickFootprints, replayEnd],
+  // Every candle the ticks hold completely, and the 1-minute estimate of all of them (replay: only the minutes played so
+  // far, the forming candle's footprint must not see its future minutes).
+  const buildAt = useCallback(
+    (rows: number | readonly number[]) => ({
+      ticks: tickSeries.steps.length
+        ? buildTickFootprints(bars, replayEnd == null ? tickSeries : cutTickSeries(tickSeries, replayEnd * 1000), tf.secs, rows, true, true)
+        : ([] as (TickFootprint | null)[]),
+      estimates: buildFootprints(bars, replayEnd == null ? subBars : subBars.filter((b) => b.time < replayEnd), tf.secs, rows, replayEnd == null),
+    }),
+    [bars, tickSeries, replayEnd, tf.secs, subBars],
+  );
+  const drawn = useMemo(() => (fpData ? buildAt(drawnSteps) : null), [fpData, buildAt, drawnSteps]);
+  const tickFootprints = drawn?.ticks ?? NO_FOOTPRINTS;
+  const footprints = useMemo(() => (drawn ? mergeFootprints(drawn.estimates, drawn.ticks) : []), [drawn]);
+  // what the AR strategy reads: the same candles at the trader's row height, whatever is drawn
+  const stratOn = indicators.some((i) => i.type === 'arstrat' && !i.hidden);
+  const stratParts = useMemo(
+    () => (!drawn || fp.auto || !stratOn ? drawn : buildAt(autoSteps)),
+    [drawn, fp.auto, stratOn, buildAt, autoSteps],
   );
   // Estimated big-order sweeps: 1-minute volume spikes, marked in the footprint (lib/tv/footprint.ts).
   const fpSweeps = useMemo(
@@ -1840,22 +1852,28 @@ export function TvChart({
     // Stacked-imbalance zones from the footprint (estimated from 1-minute bars unless recorded ticks exist).
     const covered = footprints.length === bars.length ? footprints.map((f) => f != null) : [];
     const stackZones =
-      (arStackCfg || arStratCfg) && covered.some(Boolean)
-        ? stackedZones(bars, footprints, { ratio: arStackCfg?.mult ?? 3, minRows: arStackCfg?.length || 3 })
+      arStackCfg && covered.some(Boolean)
+        ? stackedZones(bars, footprints, { ratio: arStackCfg.mult ?? 3, minRows: arStackCfg.length || 3 })
         : [];
     // The strategy reads stacks at its own `stackRatio` (3:1 by default, as the AR trader's fixed 3:1 in core.ts) × 3
     // rows, whatever the drawing is set to; each ratio is computed once, so another preset can use another one.
     const drawRatio = arStackCfg?.mult ?? 3;
     const drawRows = arStackCfg?.length || 3;
+    // Read at the trader's row height, whatever is drawn.
+    const read = !stratParts || stratParts === drawn ? footprints : mergeFootprints(stratParts.estimates, stratParts.ticks);
+    const readCovered = read === footprints ? covered : read.map((f) => f != null);
+    const anyRead = readCovered.length === bars.length && readCovered.some(Boolean);
     const zonesByRatio = new Map<number, ReturnType<typeof stackedZones>>();
     const stacksFor = (ratio: number) => {
-      if (!covered.some(Boolean)) return undefined;
+      if (!anyRead) return undefined;
       let zones = zonesByRatio.get(ratio);
       if (!zones) {
-        zones = (!arStackCfg || drawRows === 3) && drawRatio === ratio ? stackZones : stackedZones(bars, footprints, { ratio, minRows: 3 });
+        const same = arStackCfg && read === footprints && drawRatio === ratio && drawRows === 3;
+        zones = same ? stackZones : stackedZones(bars, read, { ratio, minRows: 3 });
+        if (sessionAt) zones = endWithSession(zones, bars, sessionAt);
         zonesByRatio.set(ratio, zones);
       }
-      return { zones, covered };
+      return { zones, covered: readCovered };
     };
     const gammaSnaps = arGamma.symbol === symbol && arGamma.snaps.length ? arGamma.snaps : undefined;
     // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
@@ -1869,8 +1887,8 @@ export function TvChart({
     // the closed 1-minute candles, for the flat-by exit at its exact minute (`flatExact`)
     const nowS = replayEnd ?? Date.now() / 1000;
     const minutes = (tf.secs <= 60 ? bars : subBars).filter((b) => b.time + 60 <= nowS);
-    const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) =>
-      runArStrategy(bars, {
+    const runStrat = (cfg: Partial<ArStrategyCfg> | undefined) => {
+      return runArStrategy(bars, {
         costPoints: costPts,
         minutes,
         timeZone,
@@ -1880,7 +1898,7 @@ export function TvChart({
         formingLast,
         stacks: stacksFor(cfg?.stackRatio ?? AR_STRATEGY_DEFAULTS.stackRatio),
         stacksFor,
-        footprints: covered.length ? footprints : undefined,
+        footprints: readCovered.length === bars.length ? read : undefined,
         gamma: gammaSnaps,
         volumeSince: volumeSince ?? undefined,
         // recorded volume steps for the continuation's big-trade model (replay: only those before its end)
@@ -1891,6 +1909,7 @@ export function TvChart({
         // taken in the trader and missed on the chart.
         cfg,
       });
+    };
     // gamma is fixed ('levels', "as he trades it") since 2026-11-29: a saved `gamma` is ignored
     const stratCfg = arStratCfg ? dropGamma(arStratCfg.arStrat) : undefined;
     const strat = arStratCfg ? runStrat(stratCfg) : null;
@@ -1990,6 +2009,9 @@ export function TvChart({
     arDpdCfg,
     breakevenCosts,
     footprints,
+    drawn,
+    stratParts,
+    sessionAt,
     tf.intraday,
     tf.secs,
     bars,

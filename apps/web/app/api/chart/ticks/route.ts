@@ -88,7 +88,7 @@ async function ticksOn(key: string, day: string): Promise<RawTick[]> {
 function stepsOf(ticks: RawTick[]) {
   // Each day on its own: the day-volume counter restarts every session.
   const series = volumeSteps(ticks);
-  return { steps: packSteps(series.steps), segments: series.segments };
+  return { steps: packSteps(series.steps), segments: series.segments, full: series.full };
 }
 
 export async function GET(req: Request) {
@@ -128,6 +128,7 @@ export async function GET(req: Request) {
   const trades: Trade[] = [];
   const steps: PackedStep[] = [];
   const segments: [number, number][] = [];
+  const full: [number, number][] = [];
   const have: string[] = [];
   const cov: number[] = [];
   for (const d of await tickDays(key, maxDays)) {
@@ -139,6 +140,7 @@ export async function GET(req: Request) {
         const one = stepsOf(ticks);
         steps.push(...one.steps);
         segments.push(...one.segments);
+        full.push(...(one.full ?? one.segments));
         continue;
       }
       const c = coverage(ticks);
@@ -148,7 +150,7 @@ export async function GET(req: Request) {
       /* a malformed day: skip it */
     }
   }
-  if (stepsView) return NextResponse.json({ key, days: have, steps, segments });
+  if (stepsView) return NextResponse.json({ key, days: have, steps, segments, full });
   return NextResponse.json({
     key,
     days: have,

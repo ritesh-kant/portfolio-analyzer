@@ -427,6 +427,14 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    */
   dropSpreadVolume: boolean;
   /**
+   * Always on, no setting (the user's choice, 2026-12-31); kept here so a trade records what it was taken on, and any saved
+   * value is ignored (`dropGamma`, `resolveCfg`): also use the recorded footprints of the session's opening candle and of candles beside a
+   * quiet spell. The recording holds them completely (their trades add up to the candle's volume), but they were treated as
+   * not recorded, in the opening candle's case in every session. Read
+   * where the footprint is built (`buildTickFootprints`), not in this file. OURS: a data repair, nothing he teaches.
+   */
+  fullTicks: boolean;
+  /**
    * `flowRule: 'range2'` (v2 of 'range', built 2026-12-20 after checking 'range' against [O 17:36–22:04]): both of his
    * conditions with the result measured. Absorption = the net selling of the candles ending at the low over which
    * price closed at most `range2Move` × ATR 14 lower (effort that got no result; selling on the way down that WAS
@@ -1288,6 +1296,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   rangeWick: false,
   rangeLastPush: false,
   dropSpreadVolume: true,
+  fullTicks: true,
   oneCandle: false,
   range2Share: 0.25,
   range2Move: 0.5,

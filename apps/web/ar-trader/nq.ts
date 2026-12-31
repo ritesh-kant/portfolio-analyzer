@@ -7,7 +7,7 @@ import { type ArStrategyCfg, arStrategyDefaults, migrateLocations, runArStrategy
 import { autoStep, buildFootprints } from '../lib/tv/footprint.ts';
 import type { GammaSnap } from '../lib/tv/gamma-history.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
-import { buildTickFootprints, mergeFootprints, unpackSteps, type PackedStep } from '../lib/tv/tick-footprint.ts';
+import { buildTickFootprints, cutTickSeries, mergeFootprints, unpackSteps, type PackedStep } from '../lib/tv/tick-footprint.ts';
 import type { Bar } from '../lib/tv/types';
 import { Book, type Contract, type Run } from './core.ts';
 import { loadEnv, REPO_ROOT } from './env.ts';
@@ -96,6 +96,7 @@ interface Inputs {
   daily: Bar[];
   steps: ReturnType<typeof unpackSteps>;
   segments: [number, number][];
+  full: [number, number][];
   gamma: GammaSnap[];
 }
 
@@ -111,11 +112,8 @@ function run(inp: Inputs, cfg: ArStrategyCfg, nowS: number): Run {
   const sub = inp.bars1.filter((b) => b.time <= nowS);
   const step = autoStep(all);
   const cut = (nowS + 1) * 1000;
-  const series = {
-    steps: inp.steps.filter((x) => x.t < cut),
-    segments: inp.segments.filter(([a]) => a < cut).map(([a, b]) => [a, Math.min(b, cut)] as [number, number]),
-  };
-  const tickFps = series.steps.length ? buildTickFootprints(all, series, SECS, step) : [];
+  const series = cutTickSeries({ steps: inp.steps, segments: inp.segments, full: inp.full }, cut);
+  const tickFps = series.steps.length ? buildTickFootprints(all, series, SECS, step, true, true) : [];
   const footprints = mergeFootprints(buildFootprints(all, sub, SECS, step, true), tickFps);
   const covered = footprints.map((f) => f != null);
   const stacks = covered.some(Boolean) ? { zones: stackedZones(all, footprints, { ratio: 3, minRows: 3 }), covered } : undefined;
@@ -199,15 +197,16 @@ async function main(): Promise<number> {
       }
       const [bars5, ticks] = await Promise.all([
         bars('interval=5m&range=60d'),
-        getJson<{ steps?: PackedStep[]; segments?: [number, number][] }>(`/api/chart/ticks?symbol=${enc}&view=steps`),
+        getJson<{ steps?: PackedStep[]; segments?: [number, number][]; full?: [number, number][] }>(`/api/chart/ticks?symbol=${enc}&view=steps`),
       ]);
       const steps = unpackSteps(ticks.steps ?? []);
       const segments = ticks.segments ?? [];
+      const full = ticks.full ?? segments;
       // the data clock: the newest recorded tick if it is current, else wall time minus Yahoo's delay
       const lastTick = steps.length ? Math.floor(steps[steps.length - 1]!.t / 1000) : 0;
       const nowS = lastTick && wallS - lastTick < YAHOO_DELAY_S + 120 ? lastTick : wallS - YAHOO_DELAY_S;
       const cfg = cfgFrom(shared);
-      const r = run({ bars5, bars1, daily, steps, segments, gamma }, cfg, nowS);
+      const r = run({ bars5, bars1, daily, steps, segments, full, gamma }, cfg, nowS);
       const day = cmeDay(nowS);
       const { changes, declined } = book.apply(r, {
         nowMs: nowS * 1000,

@@ -7,7 +7,7 @@
  */
 
 /** Bump when a day's response changes shape: the browser keeps past days under URLs that include it. */
-export const TICKS_FORMAT = 1;
+export const TICKS_FORMAT = 2;
 
 export type TickView = 'steps' | 'trades';
 

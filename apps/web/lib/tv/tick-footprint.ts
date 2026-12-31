@@ -42,11 +42,23 @@ export interface VolumeStep {
 
 /** Updates further apart than this are treated as a hole in the recording (recorder stopped, feed dropped). */
 export const MAX_GAP_MS = 120_000;
+/** Longest quiet spell the day volume may bridge (`TickSeries.full`). */
+const MAX_QUIET_MS = 3_600_000;
+/** The opening candle's first trade comes a moment after the bell (0–0.3 s, up to 40 s on DIVISLAB): later than this = missed. */
+const OPENING_MS = 60_000;
+/** ...and the recorded trades must add up to this share of the candle's own volume (measured 2026-12-31: median 1.00). */
+const OPENING_SHARE = 0.95;
 
 export interface TickSeries {
   steps: VolumeStep[];
   /** Spans recorded without a hole, [first ms, last ms]. A candle uses ticks only if one span covers it. */
   segments: [number, number][];
+  /**
+   * The same spans joined over quiet spells (2026-12-31): more than `MAX_GAP_MS` without a trade is no hole when the day's
+   * volume grew by no more than the trade that ended it. Read only where a caller asks for every fully recorded candle
+   * (`buildTickFootprints`, `full`); absent = as `segments`.
+   */
+  full?: [number, number][];
 }
 
 function quoteSide(p: number, bid: number | null, ask: number | null): Side | null {
@@ -62,11 +74,15 @@ export function volumeSteps(ticks: RawTick[], maxGapMs = MAX_GAP_MS): TickSeries
     .sort((a, b) => a.t - b.t);
   const steps: VolumeStep[] = [];
   const segments: [number, number][] = [];
+  const full: [number, number][] = [];
   let prev: RawTick | null = null;
   let prevSide: Side | null = null;
   for (const k of sorted) {
     if (prev && k.t === prev.t) continue; // the same trade twice
     const fresh = !prev || k.t - prev.t > maxGapMs || k.v < prev.v; // hole, or a new day's volume counter
+    const quiet = prev != null && k.t - prev.t <= MAX_QUIET_MS && k.v >= prev.v && k.v - prev.v <= k.q;
+    if (fresh && !quiet) full.push([k.t, k.t]);
+    else full[full.length - 1]![1] = k.t;
     if (fresh) {
       segments.push([k.t, k.t]);
       prevSide = null;
@@ -89,7 +105,13 @@ export function volumeSteps(ticks: RawTick[], maxGapMs = MAX_GAP_MS): TickSeries
     }
     prev = k;
   }
-  return { steps, segments };
+  return { steps, segments, full };
+}
+
+/** What was recorded before `cutMs`, for a chart replay. */
+export function cutTickSeries({ steps, segments, full }: TickSeries, cutMs: number): TickSeries {
+  const cut = (spans: [number, number][]) => spans.filter(([a]) => a < cutMs).map(([a, b]) => [a, Math.min(b, cutMs)] as [number, number]);
+  return { steps: steps.filter((x) => x.t < cutMs), segments: cut(segments), ...(full ? { full: cut(full) } : {}) };
 }
 
 /**
@@ -150,6 +172,8 @@ export interface TickFootprint extends FootprintCandle {
   quoteShare: number;
   /** Share of the candle's volume seen as individual trades at a known price. */
   seenShare: number;
+  /** Only `full` finds this candle complete: the session's opening candle, or one beside a quiet spell. */
+  recovered?: true;
 }
 
 function add(rows: Map<number, FootprintLevel>, r: number, step: number, buy: number, sell: number) {
@@ -172,26 +196,48 @@ function split(vol: number, side: Side | null): [number, number] {
  * One footprint per chart candle from the recorded volume steps; null where no recorded span covers the whole
  * candle (the caller falls back to the 1-minute estimate there). The last candle counts as covered once the
  * recording reached its start, so the forming candle updates live. Bar times are seconds, step times ms.
+ * `step`: the row height, or one per candle (`sessionSteps`).
+ *
+ * `full` (2026-12-31) adds the candles the recording holds completely although no span covers them, marked `recovered`:
+ *   - the session's opening candle. Its first trade comes a moment after the bell, so no span ever reached back to its
+ *     start and not one of 239 recorded sessions had it. It counts when the recorded trades add up to the candle's volume.
+ *   - candles beside a quiet spell that the day's volume proves empty (`TickSeries.full`).
+ * The chart draws them and the strategy counts them; only a trade from before then is checked without (`withoutRecovered`).
  */
 export function buildTickFootprints(
   chartBars: Bar[],
   series: TickSeries,
   candleSecs: number,
-  step: number,
+  rowSize: number | readonly number[],
   allowPartialLast = true,
+  full = false,
 ): (TickFootprint | null)[] {
   const out: (TickFootprint | null)[] = new Array(chartBars.length).fill(null);
   const { steps, segments } = series;
-  if (!steps.length || !chartBars.length || !(step > 0)) return out;
+  if (!steps.length || !chartBars.length) return out;
+  const joined = full ? (series.full ?? segments) : segments;
   let s = 0;
   for (let i = 0; i < chartBars.length; i += 1) {
     const start = chartBars[i]!.time * 1000;
     const nextStart = i + 1 < chartBars.length ? chartBars[i + 1]!.time * 1000 : Infinity;
     const end = Math.min(nextStart, start + candleSecs * 1000);
     const last = i === chartBars.length - 1;
-    const covered = segments.some(([a, b]) => a <= start && (b >= end || (allowPartialLast && last && b >= start)));
+    const step = typeof rowSize === 'number' ? rowSize : (rowSize[i] ?? 0);
+    const reaches = (b: number) => b >= end || (allowPartialLast && last && b >= start);
+    const covered = segments.some(([a, b]) => a <= start && reaches(b));
     while (s < steps.length && steps[s]!.t < start) s += 1;
-    if (!covered) continue;
+    if (!(step > 0)) continue;
+    if (!covered) {
+      if (!full) continue;
+      if (!joined.some(([a, b]) => a <= start && reaches(b))) {
+        // the first candle after a break of at least an hour, recorded from its first trade on
+        const opens = i > 0 && chartBars[i]!.time - chartBars[i - 1]!.time >= Math.max(3600, candleSecs) + candleSecs;
+        if (!opens || !joined.some(([a, b]) => a > start && a <= start + OPENING_MS && a < end && reaches(b))) continue;
+        let vol = 0;
+        for (let k = s; k < steps.length && steps[k]!.t < end; k += 1) vol += steps[k]!.vol;
+        if (!(vol >= OPENING_SHARE * chartBars[i]!.volume)) continue;
+      }
+    }
     const rows = new Map<number, FootprintLevel>();
     let total = 0;
     let quoted = 0;
@@ -233,9 +279,15 @@ export function buildTickFootprints(
       source: 'ticks',
       quoteShare: quoted / total,
       seenShare: seen / total,
+      ...(covered ? {} : { recovered: true as const }),
     };
   }
   return out;
+}
+
+/** The footprints without the candles only `full` found (`recovered`): what every strategy setting read until 2026-12-31. */
+export function withoutRecovered(footprints: (TickFootprint | null)[]): (TickFootprint | null)[] {
+  return footprints.some((f) => f?.recovered) ? footprints.map((f) => (f?.recovered ? null : f)) : footprints;
 }
 
 /** Recorded footprints where they exist, the 1-minute estimate elsewhere. */

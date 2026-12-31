@@ -144,6 +144,20 @@ export function stackedZones(
   return zones;
 }
 
+/**
+ * Zones that end with the session they printed in. The AR trader and the recorded replays hold one session's ticks, so no
+ * stack of an earlier day can back a fill there; the chart holds weeks of them, and showed trades neither would take
+ * (BHARTIARTL 28 Dec 2026 10:40). `dayAt`: the session of the candle at an index.
+ */
+export function endWithSession(zones: StackZone[], bars: readonly Bar[], dayAt: (index: number) => string): StackZone[] {
+  const lastOf = new Map<string, number>();
+  for (let i = 0; i < bars.length; i += 1) lastOf.set(dayAt(i), i);
+  return zones.map((z) => {
+    const next = lastOf.get(dayAt(z.index))! + 1;
+    return next < bars.length && (z.usedAt == null || z.usedAt > next) ? { ...z, usedAt: next } : z;
+  });
+}
+
 /** Still standing at the close of candle `asOf`: printed by then and not yet traded through. */
 export const zoneActive = (z: StackZone, asOf: number) => z.index <= asOf && (z.usedAt == null || z.usedAt > asOf);
 

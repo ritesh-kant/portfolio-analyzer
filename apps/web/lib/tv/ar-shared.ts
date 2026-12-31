@@ -13,22 +13,26 @@ export const AR_PER_MARKET = ['windowStart', 'windowEnd', 'flatAt', 'sessionLegs
 type Cfg = Partial<ArStrategyCfg>;
 const perMarket = new Set<string>(AR_PER_MARKET);
 
+/** Settings with one fixed value: whatever was saved for them is ignored. */
+const FIXED_KEYS: readonly string[] = ['gamma', 'dropSpreadVolume', 'fullTicks'];
+
 /**
  * Gamma is fixed since 2026-11-29 ('levels', "as he trades it"; the switch was removed): a `gamma` saved before then,
- * in a chart's settings or the service's, is ignored so it cannot override the default. So is `dropSpreadVolume`, a data
- * repair that is always on since 2026-12-31 (its checkbox was removed).
+ * in a chart's settings or the service's, is ignored so it cannot override the default. So are the data
+ * repairs `dropSpreadVolume` and `fullTicks`, always on since 2026-12-31 (their checkboxes were removed).
  */
 export function dropGamma(cfg: Cfg | null | undefined): Cfg {
   const out: Record<string, unknown> = { ...(cfg ?? {}) };
   delete out.gamma;
   delete out.dropSpreadVolume;
+  delete out.fullTicks;
   return out as Cfg;
 }
 
 /** The shared part of a chart's settings (everything but the per-market ones, and never `gamma`). */
 export function sharedPart(cfg: Cfg | undefined): Cfg {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && k !== 'gamma' && k !== 'dropSpreadVolume' && v !== undefined) out[k] = v;
+  for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && !FIXED_KEYS.includes(k) && v !== undefined) out[k] = v;
   return out as Cfg;
 }
 
@@ -102,7 +106,7 @@ export function cleanCfg(cfg: Record<string, unknown>): Cfg {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(cfg)) {
     const def = (AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>)[k];
-    if (def === undefined || k === 'gamma' || k === 'dropSpreadVolume' || typeof v !== typeof def) continue;
+    if (def === undefined || FIXED_KEYS.includes(k) || typeof v !== typeof def) continue;
     if (typeof v === 'number' && !Number.isFinite(v)) continue;
     out[k] = v;
   }

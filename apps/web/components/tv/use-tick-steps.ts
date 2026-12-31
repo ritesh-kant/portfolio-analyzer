@@ -13,7 +13,7 @@ import { hasTickFiles } from '../../lib/tv/tick-recorder';
 
 const EMPTY: TickSeries = volumeSteps([]);
 
-type DaySteps = { steps?: PackedStep[]; segments?: [number, number][] };
+type DaySteps = { steps?: PackedStep[]; segments?: [number, number][]; full?: [number, number][] };
 /** A settled day's response is the same object every pull, so it is unpacked once. */
 const unpacked = new WeakMap<DaySteps, VolumeStep[]>();
 const stepsOf = (body: DaySteps) => {
@@ -48,6 +48,7 @@ export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
         const withTicks = parts.filter((p) => p.body.steps?.length);
         const steps = withTicks.flatMap((p) => stepsOf(p.body));
         const segments = withTicks.flatMap((p) => p.body.segments ?? []);
+        const full = withTicks.flatMap((p) => p.body.full ?? p.body.segments ?? []);
         const days = withTicks.map((p) => p.day);
         // Nothing recorded since the last pull: keep the same series, or the footprints and every reader of them
         // (stacked imbalances, the AR strategy) would rebuild every 5 s for nothing.
@@ -56,9 +57,10 @@ export function useTickSteps(symbol: string, enabled: boolean, live: boolean) {
           cur.series.steps.length === steps.length &&
           JSON.stringify(cur.series.steps[cur.series.steps.length - 1]) === JSON.stringify(steps[steps.length - 1]) &&
           JSON.stringify(cur.series.segments) === JSON.stringify(segments) &&
+          JSON.stringify(cur.series.full) === JSON.stringify(full) &&
           cur.days.join() === days.join()
             ? cur
-            : { symbol, series: { steps, segments }, days },
+            : { symbol, series: { steps, segments, full }, days },
         );
       } catch {
         /* recorded ticks are optional; the footprint falls back to the 1-minute estimate */

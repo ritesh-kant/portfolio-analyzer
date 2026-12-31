@@ -2452,3 +2452,22 @@ change with it, for every preset. `pnpm ar:check` and the review chart still rea
 trader's own loop, each minute's candle arriving late: the trades booked are those of the replay in 72 of 72, on and off, and none vanished. Recorded volume goes from 1.68 to 1.00 times the candles. Six of them again with
 candles 9 seconds late: the same. The review chart on /ar-auto now draws the volume a trade was taken on (`sessionChart`, needs a push for the website). Eight minutes in the 72 sessions have ticks but no candle; they stay uncut (0.02% of the volume).
 In the replay above, one of the three trades removed is counted twice (BHARTIARTL 29 Dec, the same entry at two levels); the live trader books it once.
+
+## The footprint that is drawn and the footprint that is traded (2026-12-31)
+
+**What was wrong, chart only.** The chart's strategy read the drawn row height (from the newest candles, or changed with − / +); trader and replay use one height per session, from the candles before it. It also let stacks of
+earlier days back a fill; the trader ends them with the session. Both now follow the trader for NSE, MCX and Delta (`sessionSteps`, `lib/tv/footprint.ts`; `endWithSession`, `lib/tv/stacked-imbalance.ts`). − / + changes only the
+drawing. Against the 24 trades the trader's code takes in the recorded sessions, live preset: 20 the same, 4 missing, 3 extra → 21, 3, 2. NQ is as before: chart and NQ trader both use the newest candles' height.
+
+**What was missing, everywhere.** The 09:15 candle never had a recorded footprint (0 of 239 sessions), though 210 sessions hold at least 95% of its volume, and 199 candles were dropped after more than two minutes without a
+trade although nothing was missed. The chart now draws them.
+
+**`fullTicks`: they confirm trades too, always (the user's choice, 2026-12-31).** Built the same day as a setting that was off; its checkbox is gone and a saved off is ignored, for every preset and market, the live trader and the
+NQ paper trader included. **Ours, a data repair, nothing he teaches.** It does not set up yesterday's levels before the first candle closes (F-036). On NSE futures the 95% is measured after calendar-spread volume is taken
+out, which could otherwise hide a hole. `pnpm ar:check` and the review chart still read an older trade without these candles.
+Replay (239 sessions, 30 Nov to 30 Dec, net of charges, spread repair on in both): live settings 29 trades, +₹61,731 → 30, +₹64,491, one trade added (SBIN 30 Dec). Chart defaults 64, −₹40,998 → 65, −₹42,405. **Not enough trades to tell.**
+
+**`pnpm ar:check`** compared only trades after the service's last start, so a restart after the close (28 and 30 Dec) made it report good trades as "the replay does not take it". Fixed. 21 to 31 Dec, 12 futures: 14 of 15 booked
+trades identical; the other (TCS 22 Dec) has the same exit price under another name, because its saved settings are older than `gammaPositiveRunner`.
+
+Tests: `lib/tv/tick-full.test.mjs`, `lib/tv/replay-check.test.mjs`.

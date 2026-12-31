@@ -34,7 +34,7 @@ export async function GET(req: Request) {
     const meta = await store.sessions.findOne({ _id: id }, { projection: { updatedAt: 1, contract: 1 } });
     if (!meta) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
     // one chart per way of reading the ticks: the trade's own settings decide which volume it was taken on
-    const chartKey = `${id}|${t.settings.dropSpreadVolume === true}`;
+    const chartKey = `${id}|${t.settings.dropSpreadVolume === true}|${t.settings.fullTicks === true}`;
     let hit = cache.get(chartKey);
     if (!hit || hit.updatedAt !== meta.updatedAt) {
       const s = await store.loadSession(account, t.day, market);
