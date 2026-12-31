@@ -2431,7 +2431,7 @@ before the first replay and is the only one tried):
 
 Tests: `lib/tv/ar-value-weeks.test.mjs`. The settings screen was type-checked, not looked at in the browser.
 
-## Calendar-spread volume in the recorded ticks — `dropSpreadVolume` (built 2026-12-30, off by default, chart-only, not adopted)
+## Calendar-spread volume in the recorded ticks — `dropSpreadVolume` (built 2026-12-30; always on for NSE futures since 2026-12-31, no setting)
 
 **The problem.** The feed's day volume counts calendar spreads (December swapped for January in one order); the candles do not. Before expiry that is several times the
 real volume (SBIN 28 Dec: 4.9 times), and the footprint books it as buying or selling by the last price step. Proof: the surplus is the same, often to the share, in both
@@ -2444,3 +2444,11 @@ largest unseen blocks go first. With spread volume added to clean days, net buyi
 Verdict: **not enough trades to tell (8 changed; needs 30)**. Off: identical in 239 of 239 sessions.
 
 Details, the live paper trades it touched and limits: `research/video-reviews/reports/tick-volume-expiry/results.md`. Tests: `lib/tv/tick-spread-volume.test.mjs`.
+
+**Always on (2026-12-31, the user's choice).** It repairs wrong data, so the checkbox is gone and a saved off is ignored. NSE futures only: cash stocks have no spreads, MCX was not measured. Replays of 24 to 29 Dec
+change with it, for every preset. `pnpm ar:check` and the review chart still read an older trade on the volume it was taken on.
+
+**On the live trader (checked 2026-12-31).** The deployed trader has had this code since the evening of 30 Dec; the live preset has used it since 31 Dec, 12:12. The 72 sessions of 21 to 29 Dec were run through the
+trader's own loop, each minute's candle arriving late: the trades booked are those of the replay in 72 of 72, on and off, and none vanished. Recorded volume goes from 1.68 to 1.00 times the candles. Six of them again with
+candles 9 seconds late: the same. The review chart on /ar-auto now draws the volume a trade was taken on (`sessionChart`, needs a push for the website). Eight minutes in the 72 sessions have ticks but no candle; they stay uncut (0.02% of the volume).
+In the replay above, one of the three trades removed is counted twice (BHARTIARTL 29 Dec, the same entry at two levels); the live trader books it once.

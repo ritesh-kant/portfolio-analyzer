@@ -15,18 +15,20 @@ const perMarket = new Set<string>(AR_PER_MARKET);
 
 /**
  * Gamma is fixed since 2026-11-29 ('levels', "as he trades it"; the switch was removed): a `gamma` saved before then,
- * in a chart's settings or the service's, is ignored so it cannot override the default.
+ * in a chart's settings or the service's, is ignored so it cannot override the default. So is `dropSpreadVolume`, a data
+ * repair that is always on since 2026-12-31 (its checkbox was removed).
  */
 export function dropGamma(cfg: Cfg | null | undefined): Cfg {
   const out: Record<string, unknown> = { ...(cfg ?? {}) };
   delete out.gamma;
+  delete out.dropSpreadVolume;
   return out as Cfg;
 }
 
 /** The shared part of a chart's settings (everything but the per-market ones, and never `gamma`). */
 export function sharedPart(cfg: Cfg | undefined): Cfg {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && k !== 'gamma' && v !== undefined) out[k] = v;
+  for (const [k, v] of Object.entries(cfg ?? {})) if (!perMarket.has(k) && k !== 'gamma' && k !== 'dropSpreadVolume' && v !== undefined) out[k] = v;
   return out as Cfg;
 }
 
@@ -68,7 +70,7 @@ export function traderPart(cfg: Cfg | undefined): Cfg {
 }
 
 /** Settings only the chart's tests used until a saved preset can be made the trader's live settings (2026-12-17). */
-export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'dropSpreadVolume', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'afterTarget', 'afterTargetStop', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'valueWeeks', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'usSessionLevels', 'oldLevels', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
+export const CHART_ONLY_KEYS: readonly string[] = ['oneCandle', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'continuation', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'contSignal', 'contBigX', 'stackRatio', 'fibZones', 'gammaLocations', 'parallelZones', 'swing4hMult', 'afterTarget', 'afterTargetStop', 'runnerLockR', 'runnerTrail', 'runnerOnTouch', 'runnerExtendR', 'structTf', 'counterMeasure', 'counterAnchor', 'counterRank', 'chopIndex', 'edgeShare', 'ibRead', 'ibLevels', 'ibMinutes', 'ibVwap', 'ibRequireStack', 'valueMigration', 'valueWeeks', 'fibValueBias', 'gammaValueBias', 'sessionValueBias', 'valueStackValueBias', 'ibValueBias', 'fibValueFlip', 'gammaValueFlip', 'sessionValueFlip', 'valueStackValueFlip', 'ibValueFlip', 'valueMigrationFlip', 'valueStack', 'valueStackSessions', 'valueStackLookback', 'valueStackSpread', 'valueStackMinBand', 'valueStackPrior', 'valueStackShort', 'valueMigrationRequireOutside', 'valueMigrationRequireStack', 'valueStackRequireOutside', 'valueStackRequireStack', 'fibFillRatio', 'gammaFillRatio', 'sessionFillRatio', 'valueMigrationFillRatio', 'valueStackFillRatio', 'ibFillRatio', 'gammaPlanHvl', 'gammaDeadShare', 'gammaPositiveRunner', 'gammaNearLevel', 'gammaInsideFib', 'sessionInsideFib', 'valueMigrationInsideFib', 'valueStackInsideFib', 'ibInsideFib', 'fvg', 'fvgRequireOutside', 'fvgRequireStack', 'fvgFillRatio', 'fvgTrade', 'levelFailure', 'levelFailureKey', 'locVersion', 'allowOverlap', 'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib', 'equalHighs', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib', 'eqhTrade', 'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib', 'usSessionLevels', 'oldLevels', 'fibValue', 'rangeAnchor', 'mtfBias', ...LOCATION_TURN_KEYS];
 
 /**
  * The settings of a preset the trader has not run live before (chart-only tests set to something other than their
@@ -100,7 +102,7 @@ export function cleanCfg(cfg: Record<string, unknown>): Cfg {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(cfg)) {
     const def = (AR_STRATEGY_DEFAULTS as unknown as Record<string, unknown>)[k];
-    if (def === undefined || k === 'gamma' || typeof v !== typeof def) continue;
+    if (def === undefined || k === 'gamma' || k === 'dropSpreadVolume' || typeof v !== typeof def) continue;
     if (typeof v === 'number' && !Number.isFinite(v)) continue;
     out[k] = v;
   }

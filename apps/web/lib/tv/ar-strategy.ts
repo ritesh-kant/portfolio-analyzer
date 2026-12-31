@@ -420,7 +420,8 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    */
   rangeLastPush: boolean;
   /**
-   * Off by default (2026-12-30): leave calendar-spread volume out of the recorded-tick footprint. The feed's day volume
+   * Always on for NSE futures, no setting (the user's choice, 2026-12-31); kept here so a trade records what it was taken
+   * on, and any saved value is ignored (`dropGamma`, `resolveCfg`): leave calendar-spread volume out of the recorded-tick footprint. The feed's day volume
    * includes it, the candles do not; in the last days before expiry it is several times the real volume. Read where the
    * footprint is built (`withoutSpreadVolume`), not in this file. OURS: a data repair, nothing he teaches.
    */
@@ -1286,7 +1287,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   rangeEffort: false,
   rangeWick: false,
   rangeLastPush: false,
-  dropSpreadVolume: false,
+  dropSpreadVolume: true,
   oneCandle: false,
   range2Share: 0.25,
   range2Move: 0.5,

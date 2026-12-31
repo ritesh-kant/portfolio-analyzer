@@ -1014,9 +1014,9 @@ export function TvChart({
   // NSE futures and stocks: candles the tick recorder covered get a footprint from recorded volume (exact per ~1 s) instead
   // of the 1-minute estimate. See lib/tv/tick-footprint.ts.
   const tickSteps = useTickSteps(symbol, fpData, replayEnd == null);
-  // the AR strategy's `dropSpreadVolume`: the ticks without calendar-spread volume, for its rules and the footprint drawn
+  // NSE futures: the ticks without calendar-spread volume, for the AR strategy's rules and the footprint drawn (always)
   // (the newest minute's candle may still be behind the ticks, so that minute stays as it is)
-  const dropSpreads = indicators.some((i) => i.type === 'arstrat' && !i.hidden && i.arStrat?.dropSpreadVolume === true);
+  const dropSpreads = symbol.endsWith('.NFO');
   const tickSeries: TickSeries = useMemo(
     () => (dropSpreads ? { ...tickSteps.series, steps: withoutSpreadVolume(tickSteps.series.steps, subBars.slice(0, -1)) } : tickSteps.series),
     [dropSpreads, tickSteps.series, subBars],

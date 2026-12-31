@@ -89,6 +89,11 @@ export interface SessionData {
 }
 
 /** An MCX future's Upstox instrument key (MCX_FO|…). */
+/**
+ * Whether the ticks of this contract must be cleaned of calendar-spread volume: NSE futures. A cash stock has no spreads, and
+ * MCX was never measured.
+ */
+export const hasSpreadVolume = (key: string | undefined) => !!key && key.startsWith('NSE_FO|');
 export const isMcxKey = (key: string | undefined) => !!key && key.startsWith('MCX_FO|');
 
 /**
@@ -142,8 +147,10 @@ export function fiveMinute(minutes: Bar[]): Bar[] {
 /** The strategy's settings for NSE: the chart's NSE defaults, the shared AR Strategy settings on top. */
 export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, keepFlowRule = false): ArStrategyCfg {
   // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
-  const { gamma: _old, ...rest } = saved ?? {};
+  // so is `dropSpreadVolume` (always on since 2026-12-31): an off saved before then is ignored
+  const { gamma: _old, dropSpreadVolume: _fixed, ...rest } = saved ?? {};
   void _old;
+  void _fixed;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
   // 'range', its v2 'range2' and 'minute' are chart-only test rules (2026-12-02 / 12-20 / 12-23): the trader keeps the decision tree
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
@@ -270,8 +277,9 @@ export function prepareRun(
   // the 1-minute candles that have closed: the flat-time exit (`flatExact`) is read from the one ending at the flat minute
   const closedMinutes = minutes.filter((m) => m.time + 60 <= nowS);
   const run = (cfg: ArStrategyCfg, priceCost: (price: number) => number = (price) => costPoints(costCfg, price), prior?: TickSeries['steps'], decisionsOnly = false) => {
-    // made-up ticks (`syntheticTicks`) hold no spread trades
-    const clean = cfg.dropSpreadVolume === true && series && !syntheticTicks ? withoutSpreads(series) : null;
+    // always on for NSE futures; only an explicit false (an old trade checked again) reads the ticks as recorded.
+    // Made-up ticks (`syntheticTicks`) hold no spread trades.
+    const clean = cfg.dropSpreadVolume !== false && hasSpreadVolume(data.contract.key) && series && !syntheticTicks ? withoutSpreads(series) : null;
     const stacksFor = clean ? (cleanStacks ??= stacksOf(clean.footprints)) : rawStacks;
     const priorTape = cfg.sessionProfile === 'ticks' ? (prior ?? priorSteps(data.priorTicks)) : undefined;
     return runArStrategy(bars, {
@@ -779,9 +787,11 @@ export interface TradeChartData {
 
 /**
  * The candles and footprints of a recorded session for its review chart: the same footprint code and inputs as the
- * strategy run (`buildRun`), for the session day and the day before it only.
+ * strategy run (`buildRun`), for the session day and the day before it only. `cfg`: the settings the trade was taken with,
+ * so that the chart shows the volume it was decided on; without them, as recorded (a trade from before 2026-12-31 was taken
+ * on the ticks as they came).
  */
-export function sessionChart(data: SessionData): TradeChartData {
+export function sessionChart(data: SessionData, cfg: Pick<Partial<ArStrategyCfg>, 'dropSpreadVolume'> = {}): TradeChartData {
   const open = sessionOpen(data.day, data.contract.key);
   const minutes = data.minutes.filter((m) => m.time >= open).sort((a, b) => a.time - b.time);
   const before = data.bars5.filter((b) => b.time < open);
@@ -791,7 +801,9 @@ export function sessionChart(data: SessionData): TradeChartData {
   const bars = [...prev5, ...fiveMinute(minutes)];
   const sub = [...data.bars1.filter((b) => b.time >= prevOpen && b.time < open), ...minutes];
   const estimated = buildFootprints(bars, sub, CANDLE_SECS, data.step, false);
-  const tickFps = data.ticks.length ? buildTickFootprints(bars, volumeSteps(data.ticks), CANDLE_SECS, data.step) : [];
+  const series = volumeSteps(data.ticks);
+  if (cfg.dropSpreadVolume === true && hasSpreadVolume(data.contract.key)) series.steps = withoutSpreadVolume(series.steps, minutes);
+  const tickFps = data.ticks.length ? buildTickFootprints(bars, series, CANDLE_SECS, data.step) : [];
   return {
     bars,
     footprints: mergeFootprints(estimated, tickFps),

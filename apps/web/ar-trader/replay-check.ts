@@ -133,13 +133,14 @@ async function main(): Promise<number> {
     }
   }
   // a preset's first trade says what it ran that day, whatever is live now
-  for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: t.settings });
+  // (a trade that does not say so was taken before calendar-spread volume was left out: it is checked as it was decided)
+  for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: { ...t.settings, dropSpreadVolume: t.settings.dropSpreadVolume === true } });
   console.log(`${data.day} · ${data.contract.symbol} · ${data.minutes.length} minutes, ${data.ticks.length} ticks · ${booked.length} booked`);
   let ok = true;
   for (const [id, { name, cfg }] of cfgs) {
     const own = booked.filter((t) => idOf(t.preset) === id);
     console.log(`${name ?? 'the chart’s settings'}:`);
-    const differs = own.filter((t) => JSON.stringify(t.settings) !== JSON.stringify(cfg));
+    const differs = own.filter((t) => JSON.stringify({ ...t.settings, dropSpreadVolume: t.settings.dropSpreadVolume === true }) !== JSON.stringify(cfg));
     if (differs.length) console.log(`  ⚠ ${differs.length} trade(s) were taken with other settings (changed mid-session); compared with the first trade's`);
     const r = checkSession(data, cfg, own, declined, bookFromS);
     for (const m of r.mismatches) console.log(`  ✗ ${m.key} ${m.field}: live ${JSON.stringify(m.live)} ≠ replay ${JSON.stringify(m.replay)}`);

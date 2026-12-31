@@ -33,13 +33,15 @@ export async function GET(req: Request) {
     const id = `${account}:${market}:${t.day}`;
     const meta = await store.sessions.findOne({ _id: id }, { projection: { updatedAt: 1, contract: 1 } });
     if (!meta) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
-    let hit = cache.get(id);
+    // one chart per way of reading the ticks: the trade's own settings decide which volume it was taken on
+    const chartKey = `${id}|${t.settings.dropSpreadVolume === true}`;
+    let hit = cache.get(chartKey);
     if (!hit || hit.updatedAt !== meta.updatedAt) {
       const s = await store.loadSession(account, t.day, market);
       if (!s) return NextResponse.json({ error: `no recorded session for ${t.day}` }, { status: 404 });
-      hit = { updatedAt: meta.updatedAt, chart: sessionChart(s.data), gamma: s.data.gamma ?? [] };
+      hit = { updatedAt: meta.updatedAt, chart: sessionChart(s.data, t.settings), gamma: s.data.gamma ?? [] };
       if (cache.size > 30) cache.delete(cache.keys().next().value!);
-      cache.set(id, hit);
+      cache.set(chartKey, hit);
     }
     // the levels the strategy could see at the confirmation candle's close
     const asOf = t.confirmTime + CANDLE_SECS;

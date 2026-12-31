@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { prepareRun } from '../../ar-trader/core.ts';
-import { CHART_ONLY_KEYS, traderPart, untestedLive } from './ar-shared.ts';
+import { gunzipSync } from 'node:zlib';
+import { prepareRun, resolveCfg, sessionChart, sessionClose, sessionOpen } from '../../ar-trader/core.ts';
+import { checkSession } from '../../ar-trader/replay-check.ts';
+import { ticksFeed } from '../../ar-trader/replay-feed.ts';
+import { DEFAULT_CONTROL } from '../../ar-trader/store.ts';
+import { Trader } from '../../ar-trader/trader.ts';
+import { cleanCfg, dropGamma, savedCfg, traderPart, untestedLive } from './ar-shared.ts';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults } from './ar-strategy.ts';
 import { buildTickFootprints, volumeSteps, withoutSpreadVolume } from './tick-footprint.ts';
 
@@ -13,11 +19,14 @@ const minute = (time, volume) => ({ time, open: 100, high: 100, low: 100, close:
 const vols = (steps) => steps.map((s) => s.vol);
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 
-test('off by default on every market, and never carried to the live trader', () => {
-  for (const d of [AR_STRATEGY_DEFAULTS, arStrategyDefaults('Asia/Kolkata'), arStrategyDefaults('America/New_York')]) assert.equal(d.dropSpreadVolume, false);
-  assert.ok(CHART_ONLY_KEYS.includes('dropSpreadVolume'));
-  assert.deepEqual(traderPart({ dropSpreadVolume: true }), {});
-  assert.ok(untestedLive({ dropSpreadVolume: true }).includes('dropSpreadVolume'));
+test('always on: the default everywhere, and no saved setting can turn it off', () => {
+  for (const d of [AR_STRATEGY_DEFAULTS, arStrategyDefaults('Asia/Kolkata'), arStrategyDefaults('America/New_York')]) assert.equal(d.dropSpreadVolume, true);
+  for (const dropSpreadVolume of [true, false]) {
+    assert.equal(resolveCfg({ dropSpreadVolume }, true).dropSpreadVolume, true);
+    assert.equal(savedCfg('futures', { dropSpreadVolume }).dropSpreadVolume, true);
+    for (const f of [traderPart, dropGamma, cleanCfg]) assert.deepEqual(f({ dropSpreadVolume }), {});
+    assert.deepEqual(untestedLive({ dropSpreadVolume }), []);
+  }
 });
 
 test('ticks that fit their candle stay exactly as they are', () => {
@@ -70,7 +79,7 @@ test('no look-ahead: later steps and candles never change an earlier minute', ()
   assert.ok(full.every((s, k) => s.vol >= s.q && s.vol <= steps[k].vol));
 });
 
-test('in a session run: spread volume put into the ticks is gone from the footprint, and only when asked', () => {
+test('in a session run: spread volume put into the ticks is gone from the footprint, always for a future and never for a cash stock', () => {
   const open = Date.parse('2026-12-28T09:15:00+05:30') / 1000;
   const run = (spread) => {
     const ticks = [];
@@ -105,6 +114,67 @@ test('in a session run: spread volume put into the ticks is gone from the footpr
   fixed.forEach((f, k) => assert.ok(Math.abs(f.delta - deltas[k]) < 0.1 * f.total, `candle ${k}: ${f.delta} vs ${deltas[k]}`));
   const d = arStrategyDefaults('Asia/Kolkata');
   const out = (x, cfg) => JSON.stringify(x.p.run({ ...d, ...cfg }));
-  for (const odd of [undefined, false, 0, 1, 'true']) assert.equal(out(dirty, { dropSpreadVolume: odd }), out(dirty, {}), String(odd));
+  assert.equal(out(dirty, {}), out(dirty, { dropSpreadVolume: true }));
+  const tape = (key) => {
+    const p = prepareRun({ ...dirty.data, contract: { ...dirty.data.contract, key } }, open + 1800, { recordedOnly: true });
+    return JSON.stringify(p.run(d)) === JSON.stringify(p.run({ ...d, dropSpreadVolume: false }));
+  };
+  assert.equal(tape('NSE_EQ|1'), true);
   assert.ok(sum(total(dirty.p)) > sum(total(clean.p)));
+});
+
+test('the review chart draws the volume the trade was taken on: cleaned only for a trade that used the repair', () => {
+  const open = Date.parse('2026-12-28T09:15:00+05:30') / 1000;
+  const ticks = [];
+  const minutes = [];
+  let v = 0;
+  for (let m = 0; m < 20; m++) {
+    for (let s = 0; s < 60; s += 5) {
+      v += 10 + (s === 30 ? 5000 : 0);
+      ticks.push({ t: (open + m * 60 + s) * 1000, p: 1000 + (s % 3), q: 4, v, bp: null, bq: null, ap: null, aq: null });
+    }
+    minutes.push({ time: open + m * 60, open: 1000, high: 1002, low: 1000, close: 1000, volume: 120 });
+  }
+  const data = { day: '2026-12-28', contract: { symbol: 'X26DECFUT.NFO', key: 'NSE_FO|1', expiry: '2026-12-29', lotSize: 1, tickSize: 0.1 }, step: 1, bars5: [], bars1: [], daily: [], minutes, ticks };
+  const third = (cfg) => Math.round(sessionChart(data, cfg).footprints[2].total);
+  assert.equal(third(), 25_600);
+  assert.equal(third({}), 25_600);
+  assert.equal(third({ dropSpreadVolume: false }), 25_600);
+  assert.equal(third({ dropSpreadVolume: true }), 600);
+});
+
+// A recorded expiry session (not in git) through the live trader's own loop: each minute's candle comes late, with the
+// first update after it, and every candle is decided once. It must book what one replay after the close takes.
+const SESSION = new URL('../../../signal-engine/data/ticks/ar-sessions/2026-12-28_NSE_FO_58909_AXISBANK.json.gz', import.meta.url);
+const PRESET = new URL('../../../signal-engine/data/ticks/ar-sessions/base-preset.json', import.meta.url);
+test('live: with the repair the trader books the same trades as the replay', { skip: !existsSync(SESSION) || !existsSync(PRESET) }, async () => {
+  const d = JSON.parse(gunzipSync(readFileSync(SESSION)).toString('utf8'));
+  const cfg = { ...JSON.parse(readFileSync(PRESET, 'utf8')).cfg, dropSpreadVolume: false };
+  const open = sessionOpen(d.day) * 1000;
+  const end = sessionClose(d.day, d.contract.key) * 1000 + 60_000;
+  let clock = open - 600_000;
+  const trader = new Trader({
+    mode: 'live', account: 'test', store: null, localDir: null, log: () => {}, evalEveryMs: 300_000, settleMs: 3000, heartbeatEveryMs: 1e15, saveEveryMs: 1e15,
+    tickSource: 'feed', enabledWithoutStore: true, wallNow: () => clock, gammaSnapshot: async () => null, gammaEveryMs: 1e15,
+    backfillMinutes: async () => d.minutes.filter((m) => (m.time + 80) * 1000 <= clock),
+  });
+  trader.control = { ...DEFAULT_CONTROL, _id: 'nifty', updatedAt: 0, enabled: true, lots: 1, lives: [{ name: 'repair', market: 'futures', cfg, appliedAt: 0 }] };
+  await trader.init({ contract: d.contract, history: d, day: d.day, nowMs: clock, priorTicks: d.priorTicks, gamma: [] });
+  trader.data.step = d.step;
+  const candle = (b) => ({ interval: 'I1', open: b.open, high: b.high, low: b.low, close: b.close, vol: b.volume, ts: b.time * 1000 });
+  const feed = ticksFeed(d.ticks, [], d.day);
+  const minutes = [...d.minutes];
+  const gamma = [...(d.gamma ?? [])].sort((a, b) => a.asOf - b.asOf);
+  let k = 0;
+  for (clock = open; clock <= end; clock += 1000) {
+    for (; k < feed.length && feed[k].at <= clock; k += 1) {
+      const ohlc = [];
+      while (minutes.length && (minutes[0].time + 60) * 1000 + 1500 <= feed[k].at) ohlc.push(candle(minutes.shift()));
+      trader.onMarket({ ...feed[k].m, ohlc }, feed[k].at);
+    }
+    while (gamma.length && gamma[0].asOf * 1000 <= clock) trader.data.gamma = [...trader.data.gamma, gamma.shift()];
+    await trader.step(clock);
+  }
+  await trader.finish(end);
+  assert.deepEqual(checkSession(d, trader.cfg, trader.trades(), new Set(), trader.bookFromS), { compared: 2, mismatches: [], missing: [], extra: [] });
 });
