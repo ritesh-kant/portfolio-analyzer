@@ -147,7 +147,7 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   sessionRequireStack: 'Previous-day: stacked orders',
 };
 
-const SHARES = new Set<string>(['gammaDeadShare', 'flipShare', 'rangeShare', 'range2Share', 'edgeShare', 'counterRank', 'valueStackSpread', 'gammaBreakeven', ...LOCATION_SOURCES.map((s) => `${s}TrendUsedShare`)]);
+const SHARES = new Set<string>(['gammaDeadShare', 'flipShare', 'rangeShare', 'range2Share', 'edgeShare', 'counterRank', 'valueStackSpread', 'compositeMeet', 'gammaBreakeven', ...LOCATION_SOURCES.map((s) => `${s}TrendUsedShare`)]);
 const CLOCKS = new Set<string>(['windowStart', 'windowEnd', 'flatAt']);
 /** Settings the trader never uses: the location model's stamp, fixed ones, and the continuation test. */
 const UNUSED = /^(locVersion|gamma|footprint|continuation|cont[A-Z].*|ibRead)$/;

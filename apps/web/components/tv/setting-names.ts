@@ -140,6 +140,7 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   eqhInsideFib: 'Broken equal highs: only inside the Fib zone',
   compositeLevels: '30-day composite value-area high / low as locations',
   compositePoc: '30-day composite: its POC is a location too',
+  compositeMeet: '30-day composite: only where an edge meets the previous session’s value edge (share of its height)',
   compositeRequireOutside: '30-day composite: zone outside the previous session’s value area',
   compositeRequireStack: '30-day composite: fill in a stacked-imbalance zone',
   compositeFillRatio: '30-day composite: stacked imbalance ratio',

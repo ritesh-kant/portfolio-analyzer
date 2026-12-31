@@ -17,7 +17,7 @@ import {
   VOL_UP_DEFAULT,
 } from '../../lib/tv/indicator-defs';
 import { arMarket } from '../../lib/tv/ar';
-import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, arStrategyDefaults, type FvgMode, fvgMode, type FvgTrade, fvgTradeOf, type EqhTrade, eqhTradeOf, LOCATION_SOURCES, LOCATION_TURN_KEYS, type LocationSource, migrateLocations, type MtfBiasMode, mtfBiasMode, stampLocations, turnModesOf, type ValueBiasMode, type WeeklyMode, weeklyMode } from '../../lib/tv/ar-strategy';
+import { AR_STRATEGY_DEFAULTS, type ArStrategyCfg, arStrategyDefaults, COMPOSITE_MEET, compositeMeetOf, type FvgMode, fvgMode, type FvgTrade, fvgTradeOf, type EqhTrade, eqhTradeOf, LOCATION_SOURCES, LOCATION_TURN_KEYS, type LocationSource, migrateLocations, type MtfBiasMode, mtfBiasMode, stampLocations, turnModesOf, type ValueBiasMode, type WeeklyMode, weeklyMode } from '../../lib/tv/ar-strategy';
 import { CVD_ANCHORS, type CvdAnchor } from '../../lib/tv/cvd';
 import { GEX_LINES, type GexConvention, gexHistogramMode, gexLineColor, gexLineOn } from '../../lib/tv/gex';
 import { GexHistogramField } from './gex-histogram';
@@ -669,7 +669,7 @@ const GROUP_KEYS = {
     'weeklyLevels', 'weeklyRequireOutside', 'weeklyRequireStack', 'weeklyFillRatio', 'weeklyInsideFib',
     'equalHighs', 'eqhTrade', 'eqhRequireOutside', 'eqhRequireStack', 'eqhFillRatio', 'eqhInsideFib',
     ...LOCATION_TURN_KEYS,
-    'compositeLevels', 'compositePoc', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
+    'compositeLevels', 'compositePoc', 'compositeMeet', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', 'compositeInsideFib',
     'usSessionLevels', 'oldLevels',
   ],
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
@@ -910,6 +910,7 @@ export function ArStrategyFields({
   const weeklyOn = weeklyMode(v) !== 'off';
   const eqhOn = v.equalHighs === true;
   const compositeOn = v.compositeLevels === true;
+  const meetOn = compositeOn && compositeMeetOf(v) > 0;
   const usOn = v.usSessionLevels === true;
   const oldOn = v.oldLevels === true;
   const noLocation = !v.fibZones && !v.gammaLocations && v.sessionLevels !== 'on' && !v.ibLevels && v.valueMigration !== true && v.valueStack !== true && !fvgOn && !weeklyOn && !eqhOn && !compositeOn && !usOn && !oldOn;
@@ -960,8 +961,8 @@ export function ArStrategyFields({
         eqhOn ? `broken equal highs retested from above (long only${eqhTradeOf(v) === 'k41n' ? ', his absorption entry' : ''})${nested(v.eqhInsideFib === true)}` : null,
         eqhOn && v.eqhRequireOutside ? 'equal-highs zone outside the previous value area' : null,
         eqhOn && v.eqhRequireStack ? `equal-highs fill in a ${fillRatio('eqhFillRatio')}× stacked imbalance` : null,
-        compositeOn ? `30-day composite value-area high and low${v.compositePoc === true ? ' and POC' : ''}${nested(v.compositeInsideFib !== false)}` : null,
-        compositeOn && v.compositeRequireOutside ? 'composite zone outside the previous value area' : null,
+        compositeOn ? `30-day composite value-area high and low${meetOn ? ' where they meet the previous session’s value edge' : v.compositePoc === true ? ' and POC' : ''}${nested(v.compositeInsideFib !== false)}` : null,
+        compositeOn && !meetOn && v.compositeRequireOutside ? 'composite zone outside the previous value area' : null,
         compositeOn && v.compositeRequireStack ? `composite fill in a ${fillRatio('compositeFillRatio')}× stacked imbalance` : null,
         usOn ? 'Asia, London, overnight and regular-session levels (US markets only)' : null,
         oldOn ? 'older weekly, daily and 4-hour highs and lows' : null,
@@ -2033,21 +2034,32 @@ export function ArStrategyFields({
           onChange: (on) => set({ equalHighs: on }),
           offNote: 'Off (default): equal highs are not read and add no location.',
         })}
-        {sub('30-day composite levels (test)', ['compositeLevels', 'compositePoc', 'compositeInsideFib', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', ...turnKeys('composite')], <>
+        {sub('30-day composite levels (test)', ['compositeLevels', 'compositePoc', 'compositeMeet', 'compositeInsideFib', 'compositeRequireOutside', 'compositeRequireStack', 'compositeFillRatio', ...turnKeys('composite')], <>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
           One volume profile over the last 30 calendar days; its value area is where 70% of the volume traded. In his course
           (video WEHgjZhg5bI 20:28–21:15) the composite is one of the finer levels he marks inside the premium or discount
-          zone. He never shows an entry at one. The only composite level in his recorded trades is the value-area high, as
-          a place to be careful: on 31 Jul he moved his stop up as a long got near it (GfyeI6OozqA 13:58).
+          zone. He shows one entry at a composite edge: a short on 2 Sep where its value-area low met the value-area high of
+          the session before (A9EfGw52UvI 4:06 and 13:12; the checkbox below). On 31 Jul the composite&apos;s value-area high
+          was a place to be careful: he moved his stop up as a long got near it (GfyeI6OozqA 13:58).
         </div>
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          Ours: taking a trade there at all (long from above if sellers fail, short from below if buyers fail), the value-area
-          low, the band (the gamma level band × ATR), a close through the band cancelling it, only sessions finished before
+          Ours: taking a trade at an edge on its own, the long from above (if sellers fail; he shows the short from below, if
+          buyers fail), the band (the gamma level band × ATR), a close through the band cancelling it, only sessions finished before
           today, at least 10 of them, and the target of a level on its own (the nearer of the next composite level and the
           next previous-session level, else today&apos;s high / low). The Location line says how many sessions were used and
           when the chart holds less than 30 days. Chart only, the AR auto trader does not read it.
         </div>
         {insideFibCheck('compositeInsideFib', 'a composite level (cVAH / cVAL)')}
+        <Check
+          label="Only where an edge meets the previous session’s value edge (his 2 Sep example)"
+          changed={changed('compositeMeet')}
+          checked={compositeMeetOf(v) > 0}
+          onChange={(on) => set({ compositeMeet: on ? COMPOSITE_MEET : 0 })}
+          hint="The two edges make one zone, from the one to the other. Off (default): each edge counts on its own."
+        />
+        {compositeMeetOf(v) > 0 && (
+          <NumberField label="Meets = within this share of the previous value area’s height (ours, 0.25)" changed={changed('compositeMeet')} value={compositeMeetOf(v)} min={0.05} step={0.05} onChange={(n) => set({ compositeMeet: Math.min(2, Math.max(0.05, n)) })} />
+        )}
         <Check
           label="Also trade its POC (he uses it as context only)"
           changed={changed('compositePoc')}

@@ -2294,14 +2294,15 @@ the recaps `xaaKabrd9lM`, `ARUBelnCD3A`, `GfyeI6OozqA` in full, with frames 14:0
 | Which level? | Not said there. In that example he then boxes the overnight VAL and the day session's POC, **nothing at the composite**. His software draws lines at the session profiles' levels but none at the composite's | frames 21:36, 22:55; `eFWFD_fpW1Q` 11:00 |
 | **VAH** in a real trade | 31 Jul, long from 28,040–28,080: "we're approaching basically the composite profile value area high. So, I need to be careful … I trail the stop right below the open of this one minute candle". Out for about 50 points; price went on up | `GfyeI6OozqA` 13:58–14:21 |
 | **POC** | Context only: the big high-volume node is where "all the business is being done" | `eFWFD_fpW1Q` 10:56–11:13 |
-| **VAL** | Never mentioned | — |
-| Entry at any of them | **Never shown.** The 22 and 28 Jul recaps do not mention the composite | — |
+| **VAL** | *Corrected 2026-12-31.* 2 Sep 2026: beside the prior regular session's VAH, together his "morning ceiling" 29,177–29,217 | `A9EfGw52UvI` 4:06–5:23 |
+| Entry at any of them | *Corrected 2026-12-31.* **One:** the short of 2 Sep 2026 in that area. None at a composite edge on its own. The 22 and 28 Jul recaps do not mention the composite | `A9EfGw52UvI` 12:40–13:49 |
 | Only inside the Fib zone? | That is the one setting in which he lists it as a level | `WEHgjZhg5bI` 20:28–21:07 |
 | Direction, cancel, target | Not said for the composite. In general: accepted past the level = off; the range's other end is the draw | 23:01–23:33 |
 | What it covers | 30 days, overnight and regular sessions together, up to now | `eFWFD_fpW1Q` 10:48; frame 21:36 |
 
 So a composite level is a place where he is **careful with an open trade**, and one of the things he may stack inside
-premium / discount. Entering there is our reading, not something he shows.
+premium / discount. Entering at an edge on its own is our reading, not something he shows. (`A9EfGw52UvI` was studied the day after
+this was built, so its trade was missing here; see "Where a composite edge meets yesterday's" below.)
 
 **The calculation matches his chart.** 28 Oct 2026, 14:09 ET, read off frame 21:36, against our Yahoo NQ bars to the same minute:
 
@@ -2369,8 +2370,53 @@ full 30 days (18–21 finished sessions).
 **Not adopted.** It made the trader's config worse in every form, and the +₹509 for the POC version on the defaults rests
 on one NIFTY trade (+₹3,239) at a level he does not trade. The numbers are far too small to prove anything (1–11 trades), and the
 trader's preset was chosen on these same days. But he shows no entry here either, so there is no case for switching it on.
-What he does show, tightening the stop as an open trade nears the composite VAH, is an exit rule and is **not built**.
+(He does show one, where two edges meet: next section.) What he also shows, tightening the stop as an open trade nears the composite VAH, is an exit rule and is **not built**.
 The settings card was type-checked, not looked at in the browser.
+
+## Where a composite edge meets yesterday's — `compositeMeet` (built 2026-12-31, off by default, chart-only, not adopted)
+
+**His example**, one, `A9EfGw52UvI` (uploaded 6 Sep 2026, trade of 2 Sep), transcript re-read 2026-12-31. The value-area low of the 30-day
+composite sat "basically right next to" the value-area high of the regular session before; he marked both as one area, 29,177–29,217
+(4:06–5:23). Up into it and failing: back to where value was built. Accepted past it: open to higher value (5:23–6:12). Buyers were
+aggressive without progress, sellers pushed price out, and he took the short, "also being that this is also premium" (12:40–13:49).
+
+**Built:** with `compositeLevels` on, `compositeMeet` > 0 replaces the single edges by one zone per pair of edges that meet
+(`compositeMeetsAt`). Touch, footprint confirmation, cancel and stop are the shared ones. The Location line names the zone, or the
+nearest pair and how far apart it is. On NQ the previous session is the regular one, 09:30–16:00 (`priorRegularValueAt`).
+
+**Ours, not his:** how near is near (he gives no number): at most 0.25 of the previous value area's height. That is his 40-point box
+over about 158 points, and `valueStackSpread`'s number; it was fixed before the first replay and no other was tried. Any pair of
+edges (he shows composite low with session high), the long from above, the zone from edge to edge but at least a single level's band,
+one close through it cancelling it, the target (the next level outside the zone). `compositeRequireOutside` is not asked for these zones.
+**Not built:** the trade for higher prices once price is accepted past the area.
+
+**Against his chart:** our hourly NQ bars give the composite low at 29,171–29,186 the evening before (his box starts at 29,177), but the
+prior regular high at 29,223–29,242 (≈29,195 on his screen), so on hourly bars the two are about 40–60 points apart and mostly miss the limit
+of about 40. Finer NQ bars for that day are not recorded. Read at 09:00 the composite low moves between 29,115 and 29,186 with the row count.
+
+**Replay**, `imb_fixedR_against4h` (live version), 239 recorded sessions, 30 Nov – 30 Dec 2026, after charges:
+
+| | Trades | Winners | Net ₹ | Median ₹ | Net without best |
+|---|---|---|---|---|---|
+| Off | 30 | 24 | +61,312 | +1,565 | +49,110 |
+| **Meeting zone, inside premium / discount (as his)** | 30 | 24 | +61,312 | +1,565 | +49,110 |
+| Meeting zone, anywhere | 31 | 25 | +63,050 | +1,588 | +50,848 |
+| Single edges, inside premium / discount | 32 | 25 | +73,326 | +1,565 | +58,097 |
+| Single edges, anywhere | 37 | 27 | +63,490 | +1,541 | +51,288 |
+
+The one extra trade is no new trade: ICICIBANK, 11 Dec 14:35, long, is already taken at yesterday's value high with the same entry, stop
+and target, and is booked a second time (+₹1,738). Single edges inside premium / discount: two trades, −₹3,215 and +₹15,229.
+
+| Meeting zones, 239 sessions | |
+|---|---|
+| Sessions with one | 70 (both highs 31, both lows 24, composite low with session high as in his example 9, composite high with session low 6) |
+| Sessions in which price reached one, inside premium / discount / anywhere | 37 / 50 |
+| Trades | 0 / 1 |
+
+Anywhere, 32 confirmed setups were refused: 14 sideways, 7 against the trend, 4 volume, 3 time, 3 choppy, 1 reward.
+
+**No verdict:** not one new trade. Nothing speaks for or against it, so it stays off. Settings without the key: identical in 239 of 239 sessions,
+on the preset and on the defaults. Tests: `lib/tv/ar-composite-meet.test.mjs` (8). The settings card was type-checked, not looked at in the browser.
 
 ## Four confirmation switches, F-025 to F-028 (built 2026-12-24, kept off by default 2026-12-29)
 

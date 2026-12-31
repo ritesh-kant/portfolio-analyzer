@@ -4,7 +4,8 @@ import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, COMPOSITE_MIN_SESSIONS, compo
 import { CHART_ONLY_KEYS, traderPart, untestedLive } from './ar-shared.ts';
 
 // `compositeLevels` (WEHgjZhg5bI 20:28–21:15: "the composite of the past 30 days" among the finer levels inside premium;
-// GfyeI6OozqA 13:58–14:13: the composite value-area high as friction, never an entry). Trading at one is OURS. Off by
+// GfyeI6OozqA 13:58–14:13: the composite value-area high as friction). Trading at one on its own is OURS; where
+// it meets yesterday's value edge, as in his short of 2 Sep 2026, is `compositeMeet` (ar-composite-meet.test.mjs). Off by
 // default, so a saved preset (or the trader's control doc) trades exactly as before.
 
 const TZ = 'Asia/Kolkata';

@@ -50,7 +50,7 @@ import { type StackZone, zoneAt } from './stacked-imbalance.ts';
 import { aggregateBars, wallClock } from './timeframes.ts';
 import type { Bar, FootprintCandle } from './types';
 import { tickSessionProfile } from './tick-profile.ts';
-import { type MarkedLevel, type MarkedName, oldLevelsAt, tradingDay, usSessionLevelsAt } from './marked-levels.ts';
+import { type MarkedLevel, type MarkedName, oldLevelsAt, priorRegularValueAt, tradingDay, usSessionLevelsAt } from './marked-levels.ts';
 import { VALUE_AREA, type VolumeProfile, buildProfile, profileOver, valueAreaOf } from './volume-profile.ts';
 
 /**
@@ -775,13 +775,15 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    * course). On his chart of 28 Oct 2026 (frame 21:36) it holds every session, overnight and regular: POC about
    * 29,840, value about 29,000–30,830; our NQ bars up to the same minute (30 calendar days, 70 %, 200 rows) give 29,835
    * and 29,000–30,815. A two-humped month is unstable: the same read at that morning's 09:30 is 30,637 and 29,789–31,617.
-   * HE NEVER SHOWS AN ENTRY AT ONE. The only composite level in his recorded trades is the VAH, as friction: long from
+   * One entry at a composite edge is shown (corrected 2026-12-31; this said there was none): the short of 2 Sep 2026 at the
+   * composite's VAL where it met the VAH of the regular session before (`A9EfGw52UvI` 4:06–6:12, 13:12), see
+   * `compositeMeet`. No entry at a composite edge on its own. In another trade the VAH is friction: long from
    * 28,040–28,080 on 31 Jul 2026, "we're approaching basically the composite profile value area high. So, I need to be
    * careful … I trail the stop right below the open of this one minute candle" (`GfyeI6OozqA` 13:58–14:13). The POC and
    * its high-volume node are context: "all the business is being done in this area" (`eFWFD_fpW1Q` 10:56–11:13), hence
    * `compositePoc`, off.
-   * OURS (`compositeLevelsAt`): trading them at all in either direction (above = long if sellers fail there, below =
-   * short if buyers fail), the VAL, the band (`gammaBand` × ATR), a close through the band cancelling it, sessions
+   * OURS (`compositeLevelsAt`): trading an edge on its own, the long from above (he shows the short from below, buyers
+   * failing), the band (`gammaBand` × ATR), a close through the band cancelling it, sessions
    * finished before today only (his includes today so far; NQ adds the overnight at 09:30 ET), at least
    * `COMPOSITE_MIN_SESSIONS` sessions, and the target of a level traded on its own: the nearer of the next composite
    * level and a previous-session level's target. Inside the Fib zone the target is the leg's end, as for every nested level.
@@ -793,6 +795,23 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    * It is still a target for the other two.
    */
   compositePoc: boolean;
+  /**
+   * `compositeLevels`: only where an edge of the composite's value area nearly meets one of the previous session's, as one
+   * zone (2026-12-31). HIS, one worked example (`A9EfGw52UvI`, 2 Sep 2026): "a level between 29,217 and 29,177 … we had
+   * the prior RTH value area high … we also had value area low of the composite profile … they're basically right next to
+   * each other" (4:06–5:23), marked before the regular session. Up into it and failing = back to where value was built;
+   * accepted past it = open to higher value (5:23–6:12). He took the short: buyers aggressive without progress, then
+   * sellers push price out of the area, "also being that this is also premium" (12:40–13:49).
+   * OURS (`compositeMeetsAt`): how near is near. The number is the largest gap between the two edges, as a share of the
+   * previous session's value-area height. He gives none; `COMPOSITE_MEET` (0.25) is his 40-point box over that session's
+   * height of about 158 points (our hourly NQ bars), and what `valueStackSpread` uses. Also ours: any pair of value edges
+   * (he shows composite low with session high), both directions, the zone from edge to edge but never thinner than a single
+   * level's band, and a close through it cancelling it. The previous session is the regular one, on NQ too
+   * (09:30–16:00). The POC is no edge, so `compositePoc` adds nothing here; `compositeRequireOutside` is not asked, since
+   * the zone sits on that session's value edge. The accepted-past-it trade is not built.
+   * 0 (default, and any preset without the key or with a stray value) = every composite edge on its own, as before.
+   */
+  compositeMeet: number;
   /**
    * The levels of a market that trades around the clock, as locations (2026-12-24): high and low of the Asia, London and
    * overnight sessions, the overnight value area, and the value area of the regular session before (09:30–16:00 New York).
@@ -1362,6 +1381,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   eqhTrade: 'k41n',
   compositeLevels: false,
   compositePoc: false,
+  compositeMeet: 0,
   usSessionLevels: false,
   oldLevels: false,
   ibMinutes: 60,
@@ -1742,6 +1762,8 @@ interface Leg {
   eq?: EqualHighs;
   /** A `compositeLevels` zone: cVAH, cVAL or (with `compositePoc`) cPOC. */
   cp?: boolean;
+  /** `compositeMeet`: the two value edges this composite zone lies between. */
+  meet?: { lo: number; hi: number };
   /** A marked level: 'us' = `usSessionLevels`, 'old' = `oldLevels`. */
   mk?: 'us' | 'old';
   /** A weekly zone reached outside any Fib zone (`weeklyInsideFib`): when, for `levelFailure` (the touch itself is cleared). */
@@ -1872,6 +1894,8 @@ const levelName = (l: { name: string; price: number; kind: LevelKind; labels: st
   // `weeklyLevels`: "wVAH 25890.00 (weekly value area, developing week of 12-15, 3 sessions)"
   if (l.kind === 'weekly') return `${l.name} ${l.price.toFixed(2)} (weekly value area${l.labels[0] ? `, ${l.labels[0]}` : ''})`;
   // `compositeLevels`: "cVAH 25890.00 (30-day composite, 21 sessions)"
+  // with `compositeMeet`: "cVAL + pVAH 29177.00–29195.00 (30-day composite edge meets the previous session's, 21 sessions)"
+  if (l.kind === 'composite' && l.labels[1]) return `${l.name} ${l.labels[1]} (30-day composite edge meets the previous session's, ${l.labels[0]})`;
   if (l.kind === 'composite') return `${l.name} ${l.price.toFixed(2)} (30-day composite${l.labels[0] ? `, ${l.labels[0]}` : ''})`;
   // `usSessionLevels`: "Asia high 25439.00 (this night, also overnight high)"; `oldLevels`: "weekly low 24217.50 (12-04)"
   if (l.kind === 'us session' || l.kind === 'old') return `${l.name} ${l.price.toFixed(2)}${l.labels[0] ? ` (${l.labels[0]})` : ''}`;
@@ -2809,14 +2833,29 @@ function runArStrategyOne(
    * included) and a previous-session level's target. The composite's levels lie weeks of trading apart, so alone they
    * would often be out of reach for a trade closed the same day.
    */
-  const compositeTarget = (dir: 'long' | 'short', from: number, i: number, skip: number): { name: string; price: number } | null => {
+  const compositeTarget = (dir: 'long' | 'short', from: number, i: number, skip: number, meet?: Leg['meet']): { name: string; price: number } | null => {
     const long = dir === 'long';
-    let best = sessionTarget(sessionStart > 0 ? levelsAt(sessionStart) : [], dir, from, bars, sessionStart, i, skip);
+    // `compositeMeet`: neither edge of the zone is a target of a trade at it
+    const own = (p: number) => meet != null && p >= meet.lo - 1e-9 && p <= meet.hi + 1e-9;
+    const prior = sessionStart > 0 ? levelsAt(sessionStart) : [];
+    let best = sessionTarget(meet ? prior.filter((l) => !own(l.price)) : prior, dir, from, bars, sessionStart, i, skip);
     for (const l of compositeAt(sessionStart, wkAsOf).levels) {
+      if (own(l.price)) continue;
       if (Math.abs(l.price - skip) < 1e-9 || (long ? l.price <= from : l.price >= from)) continue;
       if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
     }
     return best;
+  };
+  const meetMax = compositeMeetOf(cfg);
+  /** `compositeMeet`: the previous session's value edges: its regular hours on a market that trades around the clock. */
+  const priorValues = new Map<number, { vah: number; val: number } | null>();
+  const priorValueAt = (asOf: number): { vah: number; val: number } | null => {
+    if (!priorValues.has(asOf)) {
+      const at = (n: SessionLevel['name']) => levelsAt(sessionStart).find((l) => l.name === n)?.price;
+      const [vah, val] = market.hasAsia ? [] : [at('pVAH'), at('pVAL')];
+      priorValues.set(asOf, market.hasAsia ? priorRegularValueAt(bars, opts.fineBars ?? null, chartSecs, tz, market.window, asOf, cfg.valueRows) : vah != null && val != null ? { vah, val } : null);
+    }
+    return priorValues.get(asOf)!;
   };
   const usOn = cfg.usSessionLevels === true && market.hasAsia;
   const oldOn = cfg.oldLevels === true;
@@ -3509,21 +3548,29 @@ function runArStrategyOne(
       const cp = compositeAt(sessionStart, wkAsOf);
       // marked before the open, so on the first candle the open says which side price is on (as `weeklyLevels`)
       const ref = i === wkAsOf ? b.open : b.close;
-      for (const l of cp.levels) {
+      // `compositeMeet`: one zone per pair of edges that meet, instead of each edge on its own
+      const meets = meetMax > 0 ? compositeMeetsAt(cp.levels, priorValueAt(wkAsOf), meetMax).meets : null;
+      const zones: (SessionLevel & Partial<CompositeMeet>)[] = meets ?? cp.levels;
+      for (const l of zones) {
         if (l.name === 'cPOC' && cfg.compositePoc !== true) continue;
+        const meet = l.lo != null && l.hi != null ? { lo: l.lo, hi: l.hi } : undefined;
+        // the zone: the level's band, and with two edges at least from the one to the other
+        const top = Math.max(l.price + sBand, meet?.hi ?? -Infinity);
+        const bottom = Math.min(l.price - sBand, meet?.lo ?? Infinity);
         for (const dir of ['up', 'down'] as const) {
           const key = `c${wkAsOf}|${l.name}|${dir}`;
           let s = sLegs.get(key) ?? null;
           const again = s?.dead && s.deadAt != null && s.deadAt < i && s.trades < cfg.legTrades;
-          if ((!s || again) && (dir === 'up' ? ref > l.price + sBand : ref < l.price - sBand)) {
+          if ((!s || again) && (dir === 'up' ? ref > top : ref < bottom)) {
             const made = makeSessionLeg(l, dir, sBand, i);
             made.cp = true;
+            if (meet) made.meet = meet;
             if (i === wkAsOf) {
               made.fromOpen = i;
               made.seen = i - 1; // `bring` reads this candle too
             }
-            made.level = { ...made.level!, kind: 'composite', labels: [`${cp.sessions} sessions`] };
-            if (cfg.compositeRequireOutside === true) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
+            made.level = { ...made.level!, kind: 'composite', labels: [`${cp.sessions} sessions`, ...(meet ? [`${meet.lo.toFixed(2)}–${meet.hi.toFixed(2)}`] : [])] };
+            if (cfg.compositeRequireOutside === true && !meet) made.insideValue = insidePriorValue(made.zoneNear, made.zoneFar);
             made.trades = s?.trades ?? 0;
             s = made;
             sLegs.set(key, s);
@@ -3531,10 +3578,10 @@ function runArStrategyOne(
           if (!s || s.dead) continue;
           if (s.touchIndex == null) {
             // the band follows ATR until price reaches it
-            s.zoneNear = dir === 'up' ? l.price + sBand : l.price - sBand;
-            s.zoneFar = dir === 'up' ? l.price - sBand : l.price + sBand;
+            s.zoneNear = dir === 'up' ? top : bottom;
+            s.zoneFar = dir === 'up' ? bottom : top;
           }
-          const t = compositeTarget(dir === 'up' ? 'long' : 'short', l.price, i, l.price);
+          const t = compositeTarget(dir === 'up' ? 'long' : 'short', l.price, i, l.price, meet);
           [s.target, s.targetName] = t ? [t.price, t.name] : [NaN, undefined];
           sessLegs.push(s);
         }
@@ -3901,7 +3948,7 @@ function runArStrategyOne(
       if (rvol) checks.environment = volumeCheck(checks.environment, rvol(i), cfg.minVolume, b.time, chartSecs, shownTz);
       if (cfg.ibRead && ibRange) checks.environment = firstHourNote(checks.environment, ibRange.hi - ibRange.lo, ibRanges);
       mtf = mtfAt ? mtfAt(i) : null;
-      if (cpNote) checks.location = compositeNote(checks.location, sessionStart > 0 ? compositeAt(sessionStart, wkAsOf) : null, b.close);
+      if (cpNote) checks.location = compositeNote(checks.location, sessionStart > 0 ? compositeAt(sessionStart, wkAsOf) : null, b.close, sessionStart > 0 && meetMax > 0 ? compositeMeetsAt(compositeAt(sessionStart, wkAsOf).levels, priorValueAt(wkAsOf), meetMax) : null);
       if (vmOn) checks.location = migrationNote(checks.location, migrationAt(sessionStart), b.close, cfg.valueMigrationFlip === true ? readAt(i, true) : null);
       if (vsOn) checks.location = stackNote(checks.location, valueStackOf(sessionStart), b.close, stackOptsOf(cfg));
       return checks;
@@ -4029,7 +4076,7 @@ function runArStrategyOne(
           leg.targetName = t?.name;
         } else if (leg.cp && leg.level) {
           // a composite level traded on its own (OURS); inside a Fib zone the leg's end replaces it below
-          const t = compositeTarget(dir, entryPx, i, leg.level.price);
+          const t = compositeTarget(dir, entryPx, i, leg.level.price, leg.meet);
           target = t ? t.price : NaN;
           leg.targetName = t?.name;
         } else if (leg.mk && leg.level) {
@@ -5410,7 +5457,7 @@ const MIN_LEVEL_SESSION_SECS = 3 * 3600;
 
 /** A previous-session level (`sessionLevels`): PDH, PDL, pVAH, pPOC or pVAL. */
 export interface SessionLevel {
-  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}` | 'wVAH' | 'wPOC' | 'wVAL' | 'EQH' | 'cVAH' | 'cPOC' | 'cVAL' | MarkedName;
+  name: 'PDH' | 'PDL' | 'pVAH' | 'pPOC' | 'pVAL' | `pLVN ${number}` | 'wVAH' | 'wPOC' | 'wVAL' | 'EQH' | 'cVAH' | 'cPOC' | 'cVAL' | `${'cVAH' | 'cVAL'} + ${'pVAH' | 'pVAL'}` | MarkedName;
   price: number;
   /** Where a value-area level came from when `sessionProfile` is 'ticks': the ticks, or the candles (not covered). */
   src?: 'ticks' | 'fallback';
@@ -5860,13 +5907,47 @@ export function compositeLevelsAt(bars: Bar[], fine: Bar[] | null, secs: number,
   return { levels: levels.filter((l) => Number.isFinite(l.price)), sessions: n, covers, label };
 }
 
+/** `compositeMeet`: the share the settings screen switches on (OURS, from his one example; see the setting). */
+export const COMPOSITE_MEET = 0.25;
+/** `compositeMeet` as a number; 0 = off, also for an absent or stray value. */
+export const compositeMeetOf = (cfg: Pick<ArStrategyCfg, 'compositeMeet'>): number =>
+  typeof cfg.compositeMeet === 'number' && Number.isFinite(cfg.compositeMeet) && cfg.compositeMeet > 0 ? cfg.compositeMeet : 0;
+
+/** `compositeMeet`: a value edge of the composite beside one of the previous session; `price` is the middle. */
+export interface CompositeMeet extends SessionLevel {
+  lo: number;
+  hi: number;
+}
+
+/**
+ * `compositeMeet`: the pairs of value-area edges, one of the 30-day composite and one of the previous session, at most
+ * `max` × the previous session's value-area height apart; each composite edge with its nearest one. `words` say it on the
+ * location line, with the nearest pair when none meets.
+ */
+export function compositeMeetsAt(levels: SessionLevel[], prior: { vah: number; val: number } | null, max: number): { meets: CompositeMeet[]; words: string } {
+  const edges = levels.filter((l): l is SessionLevel & { name: 'cVAH' | 'cVAL' } => l.name === 'cVAH' || l.name === 'cVAL');
+  if (!edges.length || !prior || !(prior.vah > prior.val)) return { meets: [], words: 'its edges cannot be compared with the previous session’s value area' };
+  const limit = max * (prior.vah - prior.val);
+  const pairs = edges.map((l): CompositeMeet => {
+    const high = Math.abs(prior.vah - l.price) <= Math.abs(prior.val - l.price);
+    const other = high ? prior.vah : prior.val;
+    return { name: `${l.name} + ${high ? 'pVAH' : 'pVAL'}`, price: (l.price + other) / 2, lo: Math.min(l.price, other), hi: Math.max(l.price, other) };
+  });
+  const meets = pairs.filter((p) => p.hi - p.lo <= limit + 1e-9);
+  const near = pairs.reduce((a, b) => (b.hi - b.lo < a.hi - a.lo ? b : a));
+  const words = meets.length
+    ? `meets the previous session’s value edge: ${meets.map((m) => `${m.name} ${m.lo.toFixed(2)}–${m.hi.toFixed(2)}`).join(', ')}`
+    : `no edge meets the previous session’s: nearest ${near.name}, ${(near.hi - near.lo).toFixed(2)} apart (limit ${limit.toFixed(2)}, ours)`;
+  return { meets, words };
+}
+
 /** `compositeLevels`: write the composite on the location line, with the sessions behind it. Words only. */
-export function compositeNote(check: Check, cp: CompositeRead | null, price: number): Check {
+export function compositeNote(check: Check, cp: CompositeRead | null, price: number, meet: { words: string } | null = null): Check {
   const at = (n: SessionLevel['name']) => cp?.levels.find((l) => l.name === n)?.price;
   const [vah, poc, val] = [at('cVAH'), at('cPOC'), at('cVAL')];
   const words =
     vah != null && poc != null && val != null
-      ? `30-day composite (${cp!.label}): value ${val.toFixed(2)}–${vah.toFixed(2)}, POC ${poc.toFixed(2)}, price ${price > vah ? 'above' : price < val ? 'below' : 'inside'} it`
+      ? `30-day composite (${cp!.label}): value ${val.toFixed(2)}–${vah.toFixed(2)}, POC ${poc.toFixed(2)}, price ${price > vah ? 'above' : price < val ? 'below' : 'inside'} it${meet ? `; ${meet.words}` : ''}`
       : `30-day composite not read: ${cp?.label ?? '0 sessions'} (at least ${COMPOSITE_MIN_SESSIONS} finished sessions needed, our minimum)`;
   return { ...check, text: `${check.text} · ${words}`, ...(check.lines ? { lines: [...check.lines, { state: 'pass' as CheckState, text: words }] } : {}) };
 }

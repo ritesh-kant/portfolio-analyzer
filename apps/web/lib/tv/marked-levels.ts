@@ -138,6 +138,17 @@ export function usSessionLevelsAt(
 }
 
 /**
+ * Value-area high and low of the last full regular session (`day`, 09:30–16:00 New York) before candle `asOf`: the rVAH
+ * and rVAL of `usSessionLevelsAt`, under their own names also where they share a price with another level.
+ */
+export function priorRegularValueAt(bars: Bar[], fine: Bar[] | null, secs: number, tz: string, day: { start: number; end: number }, asOf: number, rows: number): { vah: number; val: number } | null {
+  const levels = usSessionLevelsAt(bars, fine, secs, tz, [], day, asOf, rows);
+  const at = (n: MarkedName) => (levels.find((l) => l.name === n) ?? levels.find((l) => l.label.split(', ').includes(`also ${n}`)))?.price;
+  const [vah, val] = [at('rVAH'), at('rVAL')];
+  return vah != null && val != null ? { vah, val } : null;
+}
+
+/**
  * The nearest older high above `price` and the nearest older low below it, on the weekly, the daily and the 4-hour chart.
  * HIS: before every week he marks "the nearest highs and lows on the daily, weekly and 4-hour chart" (`5BVfxjVlwvc`
  * 4:21), as the areas and targets of that week. He does not say how large a high must be.
