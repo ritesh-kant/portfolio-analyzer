@@ -2471,3 +2471,9 @@ Replay (239 sessions, 30 Nov to 30 Dec, net of charges, spread repair on in both
 trades identical; the other (TCS 22 Dec) has the same exit price under another name, because its saved settings are older than `gammaPositiveRunner`.
 
 Tests: `lib/tv/tick-full.test.mjs`, `lib/tv/replay-check.test.mjs`.
+
+## The flat-by time is the minute it says — `flatExact` (always on since 2026-12-31, no setting)
+
+A flat-by time of 15:22 used to close trades at 15:25, with the 5-minute candle that reached it. An open trade now closes at the 1-minute close ending at the flat-by time, and a stop or target after it no longer counts. The checkbox is
+gone and a saved off is ignored (the user's choice). Ours: he gives no such rule. Without 1-minute candles, and for the NQ paper trader (which passes none), the candle's close is used.
+Replay (239 sessions, 30 Nov to 30 Dec, net of charges), live settings: the same 30 trades, 8 with another exit price, +₹64,491 → +₹61,312. The older trades keep their record: `pnpm ar:check` reads each as it was taken.

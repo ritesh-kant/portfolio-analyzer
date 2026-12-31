@@ -208,7 +208,7 @@ test('flat time, exact (flatExact): the trade closes at the close of the minute 
   assert.notEqual(exact.exit, bars[e].close);
   // switched off, or no minutes given: the close of the candle that reaches the flat time, as before
   // off by default, too
-  assert.equal(AR_STRATEGY_DEFAULTS.flatExact, false);
+  assert.equal(AR_STRATEGY_DEFAULTS.flatExact, true);
   for (const old of [go({ flatExact: false }, mins), go({}, undefined)]) {
     assert.equal(old.outcome, 'time');
     assert.equal(old.exit, bars[e].close);

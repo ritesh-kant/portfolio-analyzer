@@ -28,6 +28,14 @@ test('always on: the default everywhere, and no saved setting can turn it off', 
   }
 });
 
+test('the exact flat-by exit is always on too: no saved setting can turn it off', () => {
+  for (const flatExact of [true, false]) {
+    assert.equal(resolveCfg({ flatExact }, true).flatExact, true);
+    for (const market of ['futures', 'stocks', 'crypto']) assert.equal(savedCfg(market, { flatExact }).flatExact, true);
+    for (const f of [traderPart, dropGamma, cleanCfg]) assert.deepEqual(f({ flatExact }), {});
+  }
+});
+
 test('the opening candle counts once its trades add up to the candle, and only with `full`', () => {
   const series = volumeSteps(steady(0.2, 900));
   const bars = [yesterday, bar(OPEN, 600), bar(OPEN + 300, 600), bar(OPEN + 600, 600)];

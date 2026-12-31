@@ -231,7 +231,8 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   /** Close any open trade at the close of the candle that ends at or after this minute (market's clock). */
   flatAt: number;
   /**
-   * Close at the flat minute itself instead of the close of the candle that reaches it: at the close of the 1-minute
+   * Always on, no setting (the user's choice, 2026-12-31); kept here so a trade records what it was taken on, and any saved
+   * value is ignored (`dropGamma`, `resolveCfg`). Close at the flat minute itself instead of the close of the candle that reaches it: at the close of the 1-minute
    * candle ending at `flatAt` (a 15:22 flat on 5-minute candles: 15:22, not the 15:20 candle's close at 15:25). Stops and
    * targets are then read only up to that minute. Needs the 1-minute candles (`minutes`); without them the candle's
    * close is used, as before.
@@ -1221,7 +1222,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   windowStart: 9 * 60 + 30,
   windowEnd: 16 * 60,
   flatAt: 16 * 60,
-  flatExact: false,
+  flatExact: true,
   minRR: 1.5,
   targetR: 0,
   targetCap: false,

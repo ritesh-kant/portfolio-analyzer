@@ -147,11 +147,12 @@ export function fiveMinute(minutes: Bar[]): Bar[] {
 /** The strategy's settings for NSE: the chart's NSE defaults, the shared AR Strategy settings on top. */
 export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, keepFlowRule = false): ArStrategyCfg {
   // gamma is fixed ('levels') since 2026-11-29: a `gamma` stored before then is ignored
-  // so are `dropSpreadVolume` and `fullTicks` (always on since 2026-12-31): an off saved before then is ignored
-  const { gamma: _old, dropSpreadVolume: _spread, fullTicks: _full, ...rest } = saved ?? {};
+  // so are `dropSpreadVolume`, `fullTicks` and `flatExact` (always on since 2026-12-31): an off saved before then is ignored
+  const { gamma: _old, dropSpreadVolume: _spread, fullTicks: _full, flatExact: _flat, ...rest } = saved ?? {};
   void _old;
   void _spread;
   void _full;
+  void _flat;
   // the trader confirms only on recorded ticks, whatever the chart's exploration switch says (2026-11-30)
   // 'range', its v2 'range2' and 'minute' are chart-only test rules (2026-12-02 / 12-20 / 12-23): the trader keeps the decision tree
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)

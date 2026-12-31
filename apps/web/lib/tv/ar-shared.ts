@@ -14,18 +14,20 @@ type Cfg = Partial<ArStrategyCfg>;
 const perMarket = new Set<string>(AR_PER_MARKET);
 
 /** Settings with one fixed value: whatever was saved for them is ignored. */
-const FIXED_KEYS: readonly string[] = ['gamma', 'dropSpreadVolume', 'fullTicks'];
+const FIXED_KEYS: readonly string[] = ['gamma', 'dropSpreadVolume', 'fullTicks', 'flatExact'];
 
 /**
  * Gamma is fixed since 2026-11-29 ('levels', "as he trades it"; the switch was removed): a `gamma` saved before then,
  * in a chart's settings or the service's, is ignored so it cannot override the default. So are the data
- * repairs `dropSpreadVolume` and `fullTicks`, always on since 2026-12-31 (their checkboxes were removed).
+ * repairs `dropSpreadVolume` and `fullTicks`, and the exit at the exact flat-by minute
+ * (`flatExact`), always on since 2026-12-31 (their checkboxes were removed).
  */
 export function dropGamma(cfg: Cfg | null | undefined): Cfg {
   const out: Record<string, unknown> = { ...(cfg ?? {}) };
   delete out.gamma;
   delete out.dropSpreadVolume;
   delete out.fullTicks;
+  delete out.flatExact;
   return out as Cfg;
 }
 

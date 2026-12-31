@@ -681,7 +681,7 @@ test('ar-trader book: a dropped trade is closed at the flat time; one the strate
   see(day.slice(0, -1), OPEN + (flat - 1) * 60);
   assert.equal(t.status, 'open');
   see(day, OPEN + flat * 60);
-  assert.deepEqual([t.status, t.outcome, t.exit, t.exitTime], ['closed', 'time', 100.5, OPEN + (flat - 5) * 60]);
+  assert.deepEqual([t.status, t.outcome, t.exit, t.exitTime], ['closed', 'time', 100.5, OPEN + flat * 60]);
 
   const back = dropped();
   back.see(mins(15, [[101, 99]]), OPEN + 960);

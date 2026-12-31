@@ -88,8 +88,8 @@ export function checkSession(
   return out;
 }
 
-/** A trade's settings with both data repairs (`dropSpreadVolume`, `fullTicks`) as they were when it was taken. */
-const asTaken = (cfg: ArStrategyCfg): ArStrategyCfg => ({ ...cfg, dropSpreadVolume: cfg.dropSpreadVolume === true, fullTicks: cfg.fullTicks === true });
+/** A trade's settings with what is always on since 2026-12-31 (`dropSpreadVolume`, `fullTicks`, `flatExact`) as it was when it was taken. */
+const asTaken = (cfg: ArStrategyCfg): ArStrategyCfg => ({ ...cfg, dropSpreadVolume: cfg.dropSpreadVolume === true, fullTicks: cfg.fullTicks === true, flatExact: cfg.flatExact === true });
 
 async function main(): Promise<number> {
   const { values: a } = parseArgs({
@@ -139,7 +139,7 @@ async function main(): Promise<number> {
     }
   }
   // a preset's first trade says what it ran that day, whatever is live now
-  // (a trade that does not say so was taken before a data repair was always on: it is checked as it was decided)
+  // (a trade that does not say so was taken before these were always on: it is checked as it was decided)
   for (const t of [...booked].reverse()) cfgs.set(idOf(t.preset), { name: t.preset ?? null, cfg: asTaken(t.settings) });
   console.log(`${data.day} · ${data.contract.symbol} · ${data.minutes.length} minutes, ${data.ticks.length} ticks · ${booked.length} booked`);
   let ok = true;

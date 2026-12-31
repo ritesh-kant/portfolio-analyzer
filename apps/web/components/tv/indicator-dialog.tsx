@@ -676,7 +676,7 @@ const GROUP_KEYS = {
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
   exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'afterTarget', 'afterTargetStop', ...OLD_RUNNER_KEYS],
-  session: ['windowStart', 'windowEnd', 'flatAt', 'flatExact', 'allowWarnings'],
+  session: ['windowStart', 'windowEnd', 'flatAt', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
 const GROUP_IDS = Object.keys(GROUP_KEYS) as GroupId[];
@@ -2702,20 +2702,12 @@ export function ArStrategyFields({
         </>)}
       </Group>
       <Group title="Session" {...group('session')} summary={sessionPlan}>
-        {sub('Trade window', ['windowStart', 'windowEnd', 'flatAt', 'flatExact'], <>
+        {sub('Trade window', ['windowStart', 'windowEnd', 'flatAt'], <>
         {time('Trade window from', v.windowStart, 'windowStart')}
         {time('Trade window to', v.windowEnd, 'windowEnd')}
         {time('Flat by', v.flatAt, 'flatAt')}
-        <Check
-          label="Exit at the exact flat-by minute"
-          changed={changed('flatExact')}
-          checked={v.flatExact}
-          onChange={(on) => set({ flatExact: on })}
-        />
         <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
-          Off by default. On: an open trade closes at the 1-minute close ending at the flat-by time (flat by 15:22 → 15:22), and a stop or
-          target after that minute no longer counts. Off: it closes at the close of the candle that reaches it (on 5-minute
-          candles, 15:25). Needs 1-minute data; without it the candle&apos;s close is used.
+          An open trade closes at exactly this minute, from the 1-minute candles. Without them it closes with the candle that reaches it.
         </div>
         </>)}
         {sub('Warnings', ['allowWarnings'], <>
