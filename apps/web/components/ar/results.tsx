@@ -46,7 +46,7 @@ const lot = (row: Row) => {
   return n == null ? '–' : row.trade.add ? `2 × ${(n / 2).toLocaleString('en-IN')}` : n.toLocaleString('en-IN');
 };
 /** "₹5.68 L": lakhs, short enough for a column. */
-const lakh = (n: number | null) => (n == null ? '–' : `₹${(n / 100_000).toFixed(2)} L`);
+export const lakh = (n: number | null) => (n == null ? '–' : `₹${(n / 100_000).toFixed(2)} L`);
 const charges = (row: Row) => {
   const cost = COLUMNS.charges(row);
   return cost == null ? '–' : money(cost);
@@ -85,12 +85,13 @@ function SortHead({ by, name, className = '', title, sort, onSort, children }: S
   );
 }
 
-export function SizeHeads({ room, ...sorting }: Sorting & { room: Room }) {
+/** `many`: each trade is several lots (the money simulator). */
+export function SizeHeads({ room, many = false, ...sorting }: Sorting & { room: Room; many?: boolean }) {
   return (
     <>
-      <SortHead {...sorting} by="size" name="Lot size" className={wide} title="Units in one lot: what each trade bought or sold" />
-      <SortHead {...sorting} by="price" name="Lot price" className={room.cell} title="The full price of one lot: entry price × lot size (1 L = ₹1,00,000)" />
-      <SortHead {...sorting} by="deposit" name="You pay" className={room.cell} title="The deposit (margin) for one lot, estimated from typical rates. It is locked while the trade is open and freed when it closes. Your broker shows the exact amount" />
+      <SortHead {...sorting} by="size" name={many ? 'Quantity' : 'Lot size'} className={wide} title={many ? 'Units bought or sold: all lots of the trade' : 'Units in one lot: what each trade bought or sold'} />
+      <SortHead {...sorting} by="price" name={many ? 'Full price' : 'Lot price'} className={room.cell} title={`The full price of ${many ? 'all lots: entry price × quantity' : 'one lot: entry price × lot size'} (1 L = ₹1,00,000)`} />
+      <SortHead {...sorting} by="deposit" name="You pay" className={room.cell} title="The deposit (margin) for the trade, estimated from typical rates. It is locked while the trade is open and freed when it closes. Your broker shows the exact amount" />
       <SortHead {...sorting} by="charges" name="Charges" className={wide} title="Brokerage, taxes and exchange fees for the buy and the sell, plus one tick of slippage on each. Already taken off the net" />
     </>
   );
@@ -109,16 +110,16 @@ export function SizeCells({ room, ...row }: Row & { room: Room }) {
 
 const small = `${line} sm:hidden`;
 /** These columns where they do not fit: lines under the symbol, the exit and the net (named in the net's heading). */
-export const LotLines = ({ room, ...row }: Row & { room: Room }) => (
+export const LotLines = ({ room, many = false, ...row }: Row & { room: Room; many?: boolean }) => (
   <>
-    <span className={small}>Lot {lot(row)}</span>
+    <span className={small}>{many ? 'Qty' : 'Lot'} {lot(row)}</span>
     <span className={room.line}>Price {lakh(COLUMNS.price(row))}</span>
   </>
 );
 export const DepositLine = ({ room, ...row }: Row & { room: Room }) => <span className={room.line}>Pay {lakh(COLUMNS.deposit(row))}</span>;
 export const PhoneCharges = (row: Row) => <span className={small}>{charges(row)}</span>;
 export const NetHead = (sorting: Sorting) => <SortHead {...sorting} by="net" name="Net"><span className="block sm:hidden">Charges</span></SortHead>;
-const chip = (on: boolean) =>
+export const chip = (on: boolean) =>
   `min-h-7 rounded px-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7ea4ff] ${on ? 'bg-[#2962ff]/30 text-white' : 'bg-[#1e222d] hover:bg-[#2a2e39]'}`;
 
 /** How a trade differs from the other side's; the rest are the same. */
@@ -149,6 +150,12 @@ export function LocationChips({ trades, picked, onPick }: { trades: { source?: L
   );
 }
 
+/** What the account had to hold, and the net as a share of it. */
+export function capitalOf(items: Parameters<typeof peakMargin>[0], net: number): { value: string; back: string } {
+  const peak = peakMargin(items);
+  return { value: peak ? money(Math.round(peak / 1000) * 1000) : '–', back: peak ? `${net < 0 ? '−' : ''}${Math.abs((100 * net) / peak).toFixed(1)}%` : '' };
+}
+
 /** The preset's replay: four numbers, its trades, and where the other setups stopped. */
 export function Results({ items, preset, compared, was, onOpen }: {
   items: RecordedComparison[];
@@ -173,11 +180,7 @@ export function Results({ items, preset, compared, was, onOpen }: {
   const pct = (n: number) => `${Math.round(100 * n)}%`;
   const won = covered.flatMap((i) => i.b).filter((t) => t.net > 0).length;
   const lost = covered.flatMap((i) => i.b).filter((t) => t.net < 0).length;
-  // what the account had to hold, and the net as a share of it
-  const capital = (side: 'a' | 'b', net: number) => {
-    const peak = peakMargin(covered.map((i) => ({ session: i.session, trades: i[side] })));
-    return { value: peak ? money(Math.round(peak / 1000) * 1000) : '–', back: peak ? `${net < 0 ? '−' : ''}${Math.abs((100 * net) / peak).toFixed(1)}%` : '' };
-  };
+  const capital = (side: 'a' | 'b', net: number) => capitalOf(covered.map((i) => ({ session: i.session, trades: i[side] })), net);
   const [capitalWas, capitalNow] = [capital('a', a.net), capital('b', b.net)];
   const cards: { name: string; value: string; note?: string; was: string; color?: string; hint?: string }[] = [
     { name: 'Net after costs', value: money(b.net), was: money(a.net), color: tone(b.net), hint: b.gross != null && b.costs != null ? `${money(b.gross)} before costs, ${money(b.costs)} costs` : undefined },

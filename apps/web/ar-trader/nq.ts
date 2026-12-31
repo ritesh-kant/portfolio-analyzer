@@ -136,7 +136,7 @@ function run(inp: Inputs, cfg: ArStrategyCfg, nowS: number): Run {
 function cfgFrom(shared: Partial<ArStrategyCfg> | undefined): ArStrategyCfg {
   // NQ's own per-market defaults (trade window, flat time, breakeven in points) + every chart's shared settings;
   // gamma fixed ('levels'); and only recorded ticks confirm, whatever the chart's exploration switch says
-  return { ...arStrategyDefaults(TZ), ...migrateLocations(sharedPart(dropGamma(shared))), footprint: 'ticks', afterTarget: 'exit' };
+  return { ...arStrategyDefaults(TZ), ...migrateLocations(sharedPart(dropGamma(shared))), footprint: 'ticks', afterTarget: 'exit', stations: 'off' };
 }
 
 async function main(): Promise<number> {

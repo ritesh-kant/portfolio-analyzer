@@ -1835,7 +1835,6 @@ export function TvChart({
       ctl.abort();
     };
   }, [ready, arStratOn, symbol, gammaAt]);
-  const breakevenCosts = arStratCfg?.arStrat?.breakevenCosts ? testerCosts : null;
   const arState = useMemo(() => {
     if (!arAny || !tf.intraday || bars.length < 2) return null;
     const needSessions = !!(arSessCfg || arAvrCfg || arStratCfg);
@@ -1879,9 +1878,10 @@ export function TvChart({
     // NSE futures: compare volume only with days since the previous expiry (this contract as the front month)
     const expiry = /\.NFO$|1!$/i.test(symbol) ? /· (\d{4}-\d{2}-\d{2})$/.exec(meta?.name ?? '')?.[1] : undefined;
     const volumeSince = expiry ? nseFrontMonthSince(expiry) : null;
-    // breakeven past the charges (`breakevenCosts`): the Strategy Tester's own cost settings, so its net agrees
+    // stops that cover the charges (`breakevenCosts`, `afterTargetStop: 'costs'`): the Strategy Tester's own cost settings, so
+    // its net agrees. Always given: a compared version run here may use them when the chart's own settings do not
     const contract = meta?.lotSize ? { lotSize: meta.lotSize, tickSize: meta.tickSize } : undefined;
-    const costPts = breakevenCosts ? (price: number) => testerCostPoints(breakevenCosts, price, contract) : undefined;
+    const costPts = (price: number) => testerCostPoints(testerCosts, price, contract);
     const tapeCut = replayEnd == null ? Infinity : replayEnd * 1000;
     const tapeSteps = tickSeries.steps.length ? tickSeries.steps.filter((x) => x.t < tapeCut) : undefined;
     // the closed 1-minute candles, for the flat-by exit at its exact minute (`flatExact`)
@@ -2007,7 +2007,7 @@ export function TvChart({
     arStratCfg,
     arStackCfg,
     arDpdCfg,
-    breakevenCosts,
+    testerCosts,
     footprints,
     drawn,
     stratParts,

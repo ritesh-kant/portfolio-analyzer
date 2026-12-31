@@ -119,5 +119,75 @@
     "it lost in both halves of the days"
    ]
   }
+ },
+ {
+  "id": "R-006",
+  "title": "Yesterday's value area from real trades, not from volume smeared evenly over each candle",
+  "set": [
+   "sessionProfile=ticks"
+  ],
+  "near": [],
+  "copy": null,
+  "commit": "981c9e6fa034ce00022a4016759a0165e9c38b41",
+  "preset": "imb_fixedR_against4h",
+  "text": "1cc733219d6e678955ffb3770e815d734ae64c15",
+  "day": "2026-12-30",
+  "state": "rejected",
+  "engine": "c22aa620386de4500f9c851abb2d81839931a0b5",
+  "screen": {
+   "days": 22,
+   "changed": 6,
+   "total": -11688,
+   "withoutBestDay": -11688,
+   "halves": [
+    -3450,
+    -8239
+   ],
+   "symbols": 4,
+   "wide": {
+    "changed": 0,
+    "total": 0
+   },
+   "near": [],
+   "rejectedFor": [
+    "it lost money (−₹11,688)",
+    "it lost in both halves of the days"
+   ]
+  }
+ },
+ {
+  "id": "R-007",
+  "title": "No trades at yesterday's thin spots: hardly anyone traded there, so hardly anyone has a reason to de",
+  "set": [
+   "sessionLvn=false"
+  ],
+  "near": [],
+  "copy": null,
+  "commit": "981c9e6fa034ce00022a4016759a0165e9c38b41",
+  "preset": "imb_fixedR_against4h",
+  "text": "9f4033cb196f750d6f2c9768018a7195b809de5b",
+  "day": "2026-12-31",
+  "state": "rejected",
+  "engine": "c22aa620386de4500f9c851abb2d81839931a0b5",
+  "screen": {
+   "days": 22,
+   "changed": 2,
+   "total": -2383,
+   "withoutBestDay": -2981,
+   "halves": [
+    -2981,
+    598
+   ],
+   "symbols": 2,
+   "wide": {
+    "changed": 0,
+    "total": 0
+   },
+   "near": [],
+   "rejectedFor": [
+    "it lost money (−₹2,383)",
+    "it lost in one half of the days"
+   ]
+  }
  }
 ]

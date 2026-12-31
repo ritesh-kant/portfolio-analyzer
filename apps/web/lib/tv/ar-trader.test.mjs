@@ -8,7 +8,7 @@ import { checkSession } from '../../ar-trader/replay-check.ts';
 import { controlCfg } from '../../ar-trader/store.ts';
 import { alertText, daySummary } from '../../ar-trader/telegram.ts';
 import { Trader } from '../../ar-trader/trader.ts';
-import { cleanCfg, refusedLive, untestedLive } from './ar-shared.ts';
+import { CHART_ONLY_KEYS, cleanCfg, refusedLive, untestedLive } from './ar-shared.ts';
 import { arAutoStatusLine } from './ar-auto.ts';
 
 // The AR auto paper trader (apps/web/ar-trader/): feed decoding, candles, the paper book and the replay check.
@@ -418,6 +418,14 @@ test('afterTarget is for the chart and replay only: the trader always takes the 
   assert.equal(refusedLive({ runner: true, afterTarget: 'exit' }), null);
   assert.match(refusedLive({ afterTarget: 'add' }), /second lot/);
   assert.match(refusedLive({ afterTarget: 'keep' }), /keeps the trade/);
+  for (const k of ['afterTarget', 'afterTargetStop', 'afterTargetStopR']) assert.ok(CHART_ONLY_KEYS.includes(k), k);
+});
+
+test('stations is for the chart and replay only: the trader never moves the stop at a level, and such a preset cannot go live', () => {
+  for (const keep of [false, true]) assert.equal(resolveCfg({ stations: 'all' }, keep).stations, 'off');
+  assert.equal(refusedLive({ stations: 'off' }), null);
+  for (const stations of ['all', 'positive']) assert.match(refusedLive({ stations }), /levels on the way/);
+  assert.ok(CHART_ONLY_KEYS.includes('stations'));
 });
 
 test('untestedLive names the preset settings the trader has not run live before', () => {

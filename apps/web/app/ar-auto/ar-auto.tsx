@@ -1,24 +1,20 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BookedTrade } from '../../ar-trader/core';
+import type { LiveControl } from '../../ar-trader/broker/guards';
+import { isNseTradingDay } from '../../ar-trader/calendar';
 import { ArLivePanel } from '../../components/ar-live-panel';
 import { GoLive, offNote } from '../../components/ar/go-live';
-import { RefreshButton, Switch, field, link, tone } from '../../components/ar/ui';
+import { RefreshButton, Switch, field, link, plural, tone } from '../../components/ar/ui';
 import { type Preset, idOf, useArPresets } from '../../components/ar/use-ar-presets';
-import { SOURCE_NAMES } from '../../components/tv/location-funnel';
-import { LocationTag, TurnTags } from '../../components/tv/location-tag';
 import type { ArPrice, ArPricesResponse, ArTradesResponse } from '../../lib/tv/ar-auto';
-import { tradeLocation } from '../../lib/tv/ar-location';
+import { type FutureWatch, marketClock, shownDay } from '../../lib/tv/ar-live-view';
 import { sumMoney, tradeMoney } from '../../lib/tv/ar-money';
-import type { PresetMarket } from '../../lib/tv/ar-presets';
 import {
   DEFAULT_PERIOD,
   NO_TOTALS,
   type Period,
   type PeriodMode,
-  type PresetTotals,
   fromIstInput,
   inRange,
   istDay,
@@ -33,45 +29,31 @@ import {
 } from '../../lib/tv/ar-review';
 import { openOnChart } from '../../lib/tv/open-chart';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
+import { DayBars, DaySummary } from './day';
+import { OpenTrades, WaitingList } from './open-trades';
 import { EquityCurve, PnlCalendar } from './overview';
+import { PresetTable, type PresetRow } from './preset-table';
 import { ReplayBar } from './replay-bar';
+import { heading, muted, panel, toggle } from './styles';
 import { TradeDetail } from './trade-detail';
-import { CHART, type Running, UNKNOWN, cash, groupOf, marketTypeOf, outcomeOf, presetName, priceTime, runningOf, timeOf, whenOf } from './trade-text';
+import { TradeTable, exportCsv } from './trade-table';
+import { CHART, UNKNOWN, cash, dayText, groupOf, marketTypeOf, runningOf, timeOf, weekdayText } from './trade-text';
 
 /**
- * AR auto: what the live presets are doing. One row per preset with its switch and its result for the chosen period;
- * picking a row narrows everything below it (result, curve, trades) to that preset.
+ * AR auto: what the live presets are doing. First the day (its result, the open trades, what the other futures wait
+ * for, the trades it closed), then the results so far and every earlier trade. The period and the picked preset
+ * narrow the results and the earlier trades only: the day is always whole.
  */
 
 const REFRESH_MS = 30_000;
-/** How often the prices of open trades are read. */
+/** How often the prices of open trades, and what each future waits for, are read. */
 const PRICES_MS = 5000;
-const PERIODS: [PeriodMode, string][] = [['week', 'This week'], ['month', 'This month'], ['all', 'All time'], ['custom', 'Choose dates']];
-const MARKETS: ['all' | PresetMarket, string][] = [['all', 'All'], ['futures', 'Futures'], ['stocks', 'Stocks']];
+const PERIODS: [PeriodMode, string][] = [['all', 'All time'], ['week', 'This week'], ['month', 'This month'], ['custom', 'Choose dates']];
 const ACCOUNTS: Record<string, string> = { live: 'Live paper', 'nq-paper': 'NQ paper', replay: 'Replay test' };
 const accountName = (a: string) => ACCOUNTS[a] ?? a;
-const shortDay = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
-
-/** Columns a phone leaves out, so the result always fits. */
-const wide = 'hidden sm:table-cell';
-const th = 'whitespace-nowrap px-2 py-2 text-left text-[12px] sm:px-2.5 font-normal text-[#9598a1]';
-const td = 'whitespace-nowrap px-2 py-2.5 sm:px-2.5';
-/** The result column stays in view when the list is wider than its place. */
-const pinned = 'sticky right-0';
-const focus = 'rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7ea4ff]';
-const toggle = (on: boolean) => `min-h-8 rounded px-3 text-[13px] font-semibold ${on ? 'bg-[#2a2e39] text-white' : 'text-[#9598a1] hover:text-white'} ${focus}`;
-
-/** One line of the preset table. */
-interface Row {
-  id: string;
-  name: string;
-  market: PresetMarket;
-  /** When it went live; null = not live. */
-  since: number | null;
-  totals: PresetTotals;
-  /** The saved preset, when it still exists: what its switch turns on. */
-  preset?: Preset;
-}
+const MODES: Record<LiveControl['mode'], [string, string]> = { off: ['Paper money, real orders off', muted], shadow: ['Paper money, shadow orders on', muted], live: ['Real orders on', 'font-semibold text-[#f7525f]'] };
+/** How many earlier trades are listed before "Show all". */
+const FEW = 10;
 
 export function ArAuto() {
   const { presets, live, error: presetError, reload, setLive } = useArPresets();
@@ -83,15 +65,21 @@ export function ArAuto() {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<Preset | null>(null);
   const [period, setPeriodState] = useState<Period>(DEFAULT_PERIOD);
-  const [market, setMarket] = useState<'all' | PresetMarket>('all');
   /** The chosen preset row; null = all presets. */
   const [picked, setPicked] = useState<string | null>(null);
-  const [view, setView] = useState<'curve' | 'calendar'>('curve');
+  const [view, setView] = useState<'curve' | 'calendar'>('calendar');
   const [month, setMonth] = useState<string | null>(null);
   const [day, setDay] = useState('');
   const [cancelled, setCancelled] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const detail = useRef<HTMLElement>(null);
+  const [everything, setEverything] = useState(false);
+  /** The trade picked in each list: an open one, one of the day's closed ones, an earlier one. */
+  const [chosen, setChosen] = useState<{ open: string | null; day: string | null; earlier: string | null }>({ open: null, day: null, earlier: null });
+  const [mode, setMode] = useState<LiveControl['mode'] | null>(null);
+  const [watch, setWatch] = useState<FutureWatch[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  const openPart = useRef<HTMLDivElement>(null);
+  const dayPart = useRef<HTMLDivElement>(null);
+  const earlierPart = useRef<HTMLDivElement>(null);
 
   const loadTrades = useCallback(async (acc: string) => {
     const r = await fetch(`/api/chart/ar-auto/trades?account=${encodeURIComponent(acc)}`, { cache: 'no-store' });
@@ -105,7 +93,9 @@ export function ArAuto() {
     const q = new URLSearchParams(window.location.search);
     const acc = q.get('account') || 'live';
     setAccount(acc);
-    setSelected(q.get('key'));
+    const key = q.get('key');
+    // whichever list it is in
+    setChosen({ open: key, day: key, earlier: key });
     let stored: string | null = null;
     try {
       stored = window.localStorage.getItem(periodKey(acc));
@@ -135,21 +125,22 @@ export function ArAuto() {
     return () => clearInterval(timer);
   }, [refresh, reload]);
 
-  // prices only matter while something is open
-  const anyOpen = res?.trades.some((t) => t.status === 'open') ?? false;
   useEffect(() => {
-    if (!account || !anyOpen) return;
+    if (!account) return;
     const ctl = new AbortController();
     const read = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
         const r = await fetch(`/api/chart/ar-auto/prices?account=${encodeURIComponent(account)}`, { cache: 'no-store', signal: ctl.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        setPrices(((await r.json()) as ArPricesResponse).prices);
+        const body = (await r.json()) as ArPricesResponse;
+        setPrices(body.prices);
+        setWatch(body.watch);
       } catch {
         // keep the last ones, shown with their time instead of as live
         if (!ctl.signal.aborted) setPrices((old) => Object.fromEntries(Object.entries(old).map(([m, p]) => [m, { ...p, live: false }])));
       }
+      if (!ctl.signal.aborted) setNow(Date.now());
     };
     void read();
     const timer = setInterval(() => void read(), PRICES_MS);
@@ -157,7 +148,7 @@ export function ArAuto() {
       ctl.abort();
       clearInterval(timer);
     };
-  }, [account, anyOpen]);
+  }, [account]);
 
   const setPeriod = (p: Period) => {
     setPeriodState(p);
@@ -172,59 +163,80 @@ export function ArAuto() {
 
   const isLive = account === 'live';
   const all = useMemo(() => res?.trades ?? [], [res]);
-  const inPeriod = useMemo(() => {
-    const range = periodRange(period, Date.now());
-    return all.filter((t) => inRange(t, range) && (market === 'all' || marketTypeOf(t) === market));
-  }, [all, period, market]);
-
+  const currency = all.find((t) => t.currency)?.currency;
   /** The open trades whose price is known, by key. */
-  const running = useMemo(() => new Map(inPeriod.flatMap((t) => { const r = runningOf(t, prices); return r ? [[t.key, r] as const] : []; })), [inPeriod, prices]);
+  const running = useMemo(() => new Map(all.flatMap((t) => { const r = runningOf(t, prices); return r ? [[t.key, r] as const] : []; })), [all, prices]);
 
-  const rows = useMemo<Row[]>(() => {
-    const totals = totalsByPreset(inPeriod.map((t) => ({ id: groupOf(t), at: tradeTimeMs(t), open: t.status === 'open', net: tradeMoney(t)?.net ?? null, unrealized: running.get(t.key)?.money.net ?? null })));
+  // the day: open trades, the ones it closed
+  const openTrades = useMemo(() => all.filter((t) => t.status === 'open').sort((a, b) => timeOf(b) - timeOf(a)), [all]);
+  const working = useMemo(() => all.filter((t) => t.status === 'working'), [all]);
+  const today = istDay(now);
+  // another account (a replay, the NQ one) has no "today": its last session opens the page
+  const focusDay = shownDay(now, all.filter((t) => t.status !== 'cancelled').map((t) => t.day), isLive ? isNseTradingDay : () => false);
+  const dayTrades = useMemo(() => all.filter((t) => t.status === 'closed' && t.day === focusDay).sort((a, b) => timeOf(b) - timeOf(a)), [all, focusDay]);
+  const dayTrade = dayTrades.find((t) => t.key === chosen.day) ?? dayTrades[0] ?? null;
+  const dayName = focusDay === today ? `Today, ${weekdayText(focusDay)}` : weekdayText(focusDay);
+
+  const rows = useMemo<PresetRow[]>(() => {
+    const totals = totalsByPreset(all.map((t) => ({ id: groupOf(t), at: tradeTimeMs(t), open: t.status === 'open', net: tradeMoney(t)?.net ?? null })));
     const saved = new Map((presets ?? []).map((p) => [idOf(p), p]));
-    const lives = isLive ? (live?.lives ?? []).filter((l) => market === 'all' || l.market === market) : [];
-    const liveRows = lives.map((l): Row => ({ id: idOf(l), name: l.name, market: l.market, since: l.appliedAt, totals: totals.get(idOf(l)) ?? NO_TOTALS, preset: saved.get(idOf(l)) }));
+    const lives = isLive ? (live?.lives ?? []) : [];
+    const liveRows = lives.map((l): PresetRow => ({ id: idOf(l), name: l.name, market: l.market, since: l.appliedAt, totals: totals.get(idOf(l)) ?? NO_TOTALS, preset: saved.get(idOf(l)) }));
     const past = [...totals]
       .filter(([id]) => !liveRows.some((r) => r.id === id))
       .sort(([, a], [, b]) => b.last - a.last)
-      .map(([id, sums]): Row => {
-        const t = inPeriod.find((x) => groupOf(x) === id)!;
+      .map(([id, sums]): PresetRow => {
+        const t = all.find((x) => groupOf(x) === id)!;
         const name = id === UNKNOWN ? 'Preset not recorded' : id === CHART ? 'The chart’s settings' : t.preset!;
         return { id, name, market: marketTypeOf(t), since: null, totals: sums, preset: isLive ? saved.get(id) : undefined };
       });
     return [...liveRows, ...past];
-  }, [inPeriod, running, presets, live, isLive, market]);
+  }, [all, presets, live, isLive]);
   const row = rows.find((r) => r.id === picked) ?? null;
 
+  // the results: the chosen period, of the picked preset or of all
+  const inPeriod = useMemo(() => {
+    const range = periodRange(period, Date.now());
+    return all.filter((t) => inRange(t, range));
+  }, [all, period]);
   const mine = useMemo(() => (row ? inPeriod.filter((t) => groupOf(t) === row.id) : inPeriod), [inPeriod, row]);
-  const currency = mine.find((t) => t.currency)?.currency;
   const closed = useMemo(() => mine.flatMap((t) => { const m = tradeMoney(t); return m ? [{ t, m }] : []; }), [mine]);
   const sum = useMemo(() => sumMoney(closed.map((c) => c.m)), [closed]);
-  const openTrades = useMemo(() => mine.filter((t) => t.status === 'open'), [mine]);
-  const openNow = openTrades.flatMap((t) => running.get(t.key) ?? []);
-  // unknown while one of them has no price: a part would read as the whole
-  const unrealized = openNow.length === openTrades.length ? openNow.reduce((a, r) => a + r.money.net, 0) : null;
-  const oldPrice = openNow.filter((r) => !r.price.live).sort((a, b) => a.price.at - b.price.at)[0]?.price;
   const stats = useMemo(() => reviewStats(closed.map(({ t, m }) => ({ key: t.key, day: t.day, at: tradeTimeMs(t), net: m.net }))), [closed]);
   const labels = useMemo(() => new Map(mine.map((t) => [t.key, `${t.market} ${t.dir}`])), [mine]);
+  // the bars follow the picked preset, else the live one: how it does by itself is what the page is for
+  const barsOf = row ?? rows.find((r) => r.since != null) ?? null;
+  const barDays = useMemo(
+    () => (barsOf ? reviewStats(inPeriod.flatMap((t) => { const m = groupOf(t) === barsOf.id ? tradeMoney(t) : null; return m ? [{ key: t.key, day: t.day, at: tradeTimeMs(t), net: m.net }] : []; })).days : stats.days),
+    [barsOf, inPeriod, stats],
+  );
+  const name = row?.name ?? 'All presets';
 
-  // orders that never filled stay out of the list unless asked for (or linked to)
-  const linkedKey = selected;
+  // earlier trades: everything the day above does not show, or one session picked in the calendar
   const listed = useMemo(
     () => mine
-      .filter((t) => (!day || t.day === day) && (cancelled || t.status !== 'cancelled' || t.key === linkedKey))
+      .filter((t) => (day ? t.day === day : t.status !== 'open' && t.status !== 'working' && !(t.status === 'closed' && t.day === focusDay)) && (cancelled || t.status !== 'cancelled' || t.key === chosen.earlier))
       .sort((a, b) => timeOf(b) - timeOf(a)),
-    [mine, day, cancelled, linkedKey],
+    [mine, day, focusDay, cancelled, chosen.earlier],
   );
   const cancelledCount = mine.filter((t) => t.status === 'cancelled' && (!day || t.day === day)).length;
-  const trade = listed.find((t) => t.key === selected) ?? listed[0] ?? null;
+  const earlier = listed.find((t) => t.key === chosen.earlier) ?? null;
+  // a trade picked from the curve can be far down the list
+  const shownRows = everything ? listed : listed.filter((t, i) => i < FEW || t === earlier);
 
-  const open = (key: string) => {
-    if (day && all.find((t) => t.key === key)?.day !== day) setDay('');
-    setSelected(key);
-    // stacked under the list on a small screen: bring it into view
-    if (!window.matchMedia('(min-width: 1280px)').matches) requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'start' }));
+  const pickEarlier = (key: string) => {
+    // picking the shown one again puts its chart away
+    const next = key === chosen.earlier ? null : key;
+    setChosen((c) => ({ ...c, earlier: next }));
+    if (next) requestAnimationFrame(() => earlierPart.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
+  /** A trade picked on the curve: shown in the list it is in. */
+  const showTrade = (key: string) => {
+    const part = openTrades.some((t) => t.key === key) ? 'open' : dayTrades.some((t) => t.key === key) ? 'day' : 'earlier';
+    if (part === 'earlier' && day && all.find((t) => t.key === key)?.day !== day) setDay('');
+    setChosen((c) => ({ ...c, [part]: key }));
+    const place = { open: openPart, day: dayPart, earlier: earlierPart }[part];
+    requestAnimationFrame(() => place.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
   const showOnChart = (f: TradeFocus) => {
     if (openOnChart(f)) setMessage(null);
@@ -250,37 +262,40 @@ export function ArAuto() {
       await reload();
     }, enabled ? '' : 'No new trades from any preset. Open ones are managed to their exit.');
 
-  const status = !live ? null : !live.enabled ? (['Paused', 'text-[#f5a623]'] as const) : live.running ? (['Running', 'text-[#26a69a]'] as const) : (['Not running now', 'text-[#9598a1]'] as const);
+
+  const clock = marketClock(now, isNseTradingDay);
+  const nextOpen = clock.next ? `opens ${weekdayText(clock.next)}, 09:15` : '';
+  const newest = Math.max(0, ...Object.values(prices).filter((p) => p.live).map((p) => p.at));
+  // stopped during market hours is a fault; stopped outside them is normal
+  const [status, statusTone, statusNote] = !live
+    ? ['', '', '']
+    : !live.enabled ? ['Paused', 'text-[#f5a623]', 'no new trades']
+    : live.running ? ['Running', 'text-[#26a69a]', newest ? `last price ${Math.max(0, Math.round((now - newest) / 1000))} s ago` : 'no price yet']
+    : clock.open ? ['Not running', 'text-[#f5a623]', 'the market is open, but the trader is not answering']
+    : ['Market closed', muted, nextOpen];
   const waiting = live?.trader === 'one' ? rows.filter((r) => r.since != null && r.market === 'futures').slice(1) : [];
   const others = (res?.accounts ?? []).filter((a) => a !== account);
-  const calendarMonth = month ?? ([...stats.days.keys()].sort().pop() ?? istDay(Date.now())).slice(0, 7);
+  const calendarMonth = month ?? ([...stats.days.keys()].sort().pop() ?? today).slice(0, 7);
+  const dot = statusTone.replace('text-', 'bg-');
 
   return (
-    <div className="ar-page ar-review px-4 py-4 text-[13px] lg:px-10">
-      <header className="flex flex-wrap items-center gap-3">
+    <div className="ar-page ar-review px-4 py-5 text-[13px] lg:px-10">
+      <header className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <h1 className="text-[20px] font-bold text-white">AR auto{account && !isLive ? <span className="ml-2 text-[14px] font-semibold text-[#9598a1]">{accountName(account)}</span> : null}</h1>
-        <div role="group" aria-label="Market" className="flex rounded-md border border-[#363a45]">
-          {MARKETS.map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={market === id} onClick={() => { setMarket(id); setPicked(null); setDay(''); }} className={toggle(market === id)}>{label}</button>
-          ))}
-        </div>
-        <select aria-label="Period" value={period.mode} onChange={(e) => setPeriod({ ...period, mode: e.target.value as PeriodMode, ...(e.target.value === 'custom' && period.from == null ? { from: Date.now() - 7 * 86_400_000 } : {}) })} className={field}>
-          {PERIODS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
-        {period.mode === 'custom' && (
-          <span className="flex flex-wrap items-center gap-2 text-[#9598a1]">
-            <input type="datetime-local" aria-label="From" value={period.from != null ? toIstInput(period.from) : ''} max={period.to != null ? toIstInput(period.to) : undefined} onChange={(e) => setPeriod({ ...period, from: fromIstInput(e.target.value) })} className={field} />
-            to
-            <input type="datetime-local" aria-label="To (empty is now)" title="Leave empty for now" value={period.to != null ? toIstInput(period.to) : ''} min={period.from != null ? toIstInput(period.from) : undefined} onChange={(e) => setPeriod({ ...period, to: fromIstInput(e.target.value) })} className={field} />
-          </span>
+        {isLive && status && (
+          <p className="flex items-center gap-2">
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dot}`} />
+            <span role="status" className={`font-semibold ${statusTone}`}>{status}</span>
+            <span className={muted}>{statusNote}</span>
+          </p>
         )}
-        <div className="ml-auto flex items-center gap-3">
-          {isLive && live && status && (
-            <>
-              <span role="status" className={status[1]} title={live.enabled && !live.running ? 'The trader starts by itself on market days' : undefined}>{status[0]}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2">
+          {isLive && mode && <span className={`basis-full sm:basis-auto ${MODES[mode][1]}`}>{MODES[mode][0]}</span>}
+          {isLive && live && (
+            <span className="flex items-center gap-2.5">
               <span aria-hidden="true">Take new trades</span>
               <Switch on={live.enabled} label="Take new trades" disabled={busy} onChange={(on) => void takeTrades(on)} />
-            </>
+            </span>
           )}
           <RefreshButton onRefresh={() => Promise.all([refresh(), reload()])} />
         </div>
@@ -310,88 +325,136 @@ export function ArAuto() {
         <p role="status" className="mt-6 text-[#9598a1]">Loading trades…</p>
       ) : (
         <>
-          <PresetTable rows={rows} market={market} total={sumTotals(rows.map((r) => r.totals))} picked={row?.id ?? null} currency={all.find((t) => t.currency)?.currency} live={isLive}
-            canTrade={(m) => live?.traded.includes(m) ?? false} busy={busy}
-            onPick={(id) => { setPicked(id); setDay(''); }}
-            onSwitch={(r, on) => {
-              if (!on) void act(() => setLive(r, false), offNote(live, r));
-              else if (r.preset) setAsking(r.preset);
-            }}
-          />
-          {isLive && <div className="mt-3"><ArLivePanel /></div>}
-
-          {(closed.length > 0 || openTrades.length > 0) && (
-            <section aria-label="Result" className="mt-5 grid rounded-lg border border-[#2a2e39] bg-[#171b26] md:grid-cols-[minmax(240px,28%)_minmax(0,1fr)]">
-              <div className="border-b border-[#2a2e39] p-4 md:border-b-0 md:border-r">
-                <p className="truncate text-[12px] text-[#9598a1]">{row?.name ?? 'All presets'}</p>
-                <p className={`text-[28px] font-bold leading-9 tabular-nums ${tone(sum.net)}`}>{cash(sum.net, currency)}</p>
-                <p className="text-[12px] text-[#9598a1]">realized, net after costs</p>
-                {openTrades.length > 0 && (
-                  <p className="mt-2" title="What the open trades would make if closed at the last price, after costs">
-                    <span className={`text-[18px] font-bold tabular-nums ${unrealized == null ? 'text-[#9598a1]' : tone(unrealized)}`}>{unrealized == null ? '–' : cash(unrealized, currency)}</span>
-                    <span className="ml-2 text-[12px] text-[#9598a1]">unrealized, {openTrades.length} open{unrealized == null ? ', no price yet' : oldPrice ? `, price at ${priceTime(oldPrice)}` : ''}</span>
-                  </p>
-                )}
-                <dl className="mt-2">
-                  {([
-                    ['Before costs', cash(sum.gross, currency)],
-                    ['Costs', cash(-sum.charges, currency)],
-                    ['Win rate', closed.length ? `${Math.round((100 * stats.wins) / closed.length)}% of ${closed.length}` : '–'],
-                    ['Largest fall', cash(stats.maxDrawdown, currency)],
-                  ] as const).map(([label, value]) => (
-                    <div key={label} className="flex justify-between gap-3 border-t border-[#2a2e39] py-2" title={label === 'Largest fall' ? 'From the highest running net to the lowest point after it' : undefined}>
-                      <dt className="text-[#9598a1]">{label}</dt>
-                      <dd className="tabular-nums">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-              <div className="min-w-0 p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="text-[14px] font-semibold text-white">{view === 'curve' ? 'Running net' : 'Net by day'}</h2>
-                  <div role="group" aria-label="View" className="flex">
-                    {(['curve', 'calendar'] as const).map((v) => (
-                      <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={toggle(view === v)}>{v === 'curve' ? 'Curve' : 'Calendar'}</button>
-                    ))}
-                  </div>
-                </div>
-                {!closed.length ? (
-                  <p className="text-[#9598a1]">No closed trades yet.</p>
-                ) : view === 'curve' ? (
-                  <EquityCurve stats={stats} cur={currency} labels={labels} selected={trade?.key ?? null} onSelect={open} />
-                ) : (
-                  <PnlCalendar month={calendarMonth} onMonth={setMonth} days={stats.days} cur={currency} day={day} onDay={setDay} />
-                )}
-              </div>
-            </section>
+          {(isLive || all.length > 0) && (
+            <DaySummary title={dayName} closed={dayTrades.flatMap((t) => tradeMoney(t) ?? [])} open={openTrades} running={running} currency={currency} />
+          )}
+          {(isLive || openTrades.length > 0) && (
+            <div ref={openPart} className="scroll-mt-20">
+              <OpenTrades trades={openTrades} working={working} running={running} picked={chosen.open} now={now} onPick={(key) => setChosen((c) => ({ ...c, open: key }))} onOpen={showOnChart} />
+            </div>
           )}
 
-          <div className="mt-5 grid items-start gap-5 xl:grid-cols-2">
-            <section aria-label="Trades" className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <h2 className="text-[14px] font-semibold text-white">Trades</h2>
-                {day && <button type="button" onClick={() => setDay('')} className={link}>Only {shortDay(Date.parse(`${day}T12:00:00+05:30`))} · show all</button>}
-              </div>
-              {listed.length ? (
-                <TradeTable trades={listed} running={running} selected={trade?.key ?? null} onOpen={open} />
-              ) : (
-                <p className="mt-2 text-[#9598a1]">{!all.length ? 'No trades yet.' : market === 'all' && !row ? 'No trades in this period.' : 'None in this period.'}</p>
-              )}
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px]">
-                {cancelledCount > 0 && (
-                  <button type="button" aria-pressed={cancelled} onClick={() => setCancelled(!cancelled)} className={link}>
-                    {cancelled ? 'Hide' : 'Show'} {cancelledCount} order{cancelledCount === 1 ? '' : 's'} that never filled
-                  </button>
-                )}
-                {listed.length > 0 && <button type="button" onClick={() => exportCsv(listed, account!)} className={link}>Download CSV</button>}
-              </div>
-            </section>
-            {trade && (
-              <aside ref={detail} aria-label="Selected trade" className="min-w-0 scroll-mt-20 rounded-lg border border-[#2a2e39] bg-[#171b26] p-4">
-                <TradeDetail key={trade.key} trade={trade} running={running.get(trade.key) ?? null} onOpen={showOnChart} />
-              </aside>
-            )}
+          <div className="mt-6 grid items-start gap-x-5 gap-y-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,480px)]">
+            <div ref={dayPart} className="min-w-0 scroll-mt-20">
+              <section aria-label="Closed trades of the day">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <h2 className={heading}>Closed {focusDay === today ? 'today' : `on ${dayText(focusDay)}`}</h2>
+                  {dayTrades.length > 1 && <span className={muted}>pick a trade to see its chart</span>}
+                </div>
+                <div className="mt-3 space-y-3">
+                  {dayTrades.length ? (
+                    <TradeTable label="Closed trades of the day" trades={dayTrades} running={running} selected={dayTrade?.key ?? null} onPick={(key) => setChosen((c) => ({ ...c, day: key }))} />
+                  ) : (
+                    <p className={`${panel} px-5 py-4 ${muted}`}>{all.length ? 'No trade has closed yet.' : 'No trades yet.'}</p>
+                  )}
+                  {dayTrade && <aside aria-label="Selected trade" className={`${panel} p-5`}><TradeDetail key={dayTrade.key} trade={dayTrade} onOpen={showOnChart} /></aside>}
+                </div>
+              </section>
+            </div>
+            <div className="min-w-0 space-y-6">
+              {isLive && <WaitingList watch={watch} prices={prices} status={live?.running ? 'Reading the futures…' : clock.next ? `The trader is not running. The market ${nextOpen}.` : 'The trader is not running.'} />}
+              <section aria-label="Presets">
+                <div className="mb-3 flex items-baseline gap-3"><h2 className={heading}>Presets</h2><span className={muted}>all time</span></div>
+                <PresetTable rows={rows} total={sumTotals(rows.map((r) => r.totals))} picked={row?.id ?? null} currency={currency} live={isLive}
+                  canTrade={(m) => live?.traded.includes(m) ?? false} busy={busy}
+                  onPick={(id) => { setPicked(id); setDay(''); }}
+                  onSwitch={(r, on) => {
+                    if (!on) void act(() => setLive(r, false), offNote(live, r));
+                    else if (r.preset) setAsking(r.preset);
+                  }}
+                />
+                {isLive && <div className="mt-3"><ArLivePanel onMode={setMode} /></div>}
+              </section>
+            </div>
           </div>
+
+          <section aria-label="Results so far" className="mt-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-baseline gap-x-3"><h2 className={heading}>Results so far</h2><span className={muted}>closed trades, net after costs</span></div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select aria-label="Period" value={period.mode} onChange={(e) => setPeriod({ ...period, mode: e.target.value as PeriodMode, ...(e.target.value === 'custom' && period.from == null ? { from: Date.now() - 7 * 86_400_000 } : {}) })} className={field}>
+                  {PERIODS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+                {period.mode === 'custom' && (
+                  <span className="flex flex-wrap items-center gap-2 text-[#9598a1]">
+                    <input type="datetime-local" aria-label="From" value={period.from != null ? toIstInput(period.from) : ''} max={period.to != null ? toIstInput(period.to) : undefined} onChange={(e) => setPeriod({ ...period, from: fromIstInput(e.target.value) })} className={field} />
+                    to
+                    <input type="datetime-local" aria-label="To (empty is now)" title="Leave empty for now" value={period.to != null ? toIstInput(period.to) : ''} min={period.from != null ? toIstInput(period.from) : undefined} onChange={(e) => setPeriod({ ...period, to: fromIstInput(e.target.value) })} className={field} />
+                  </span>
+                )}
+              </div>
+            </div>
+            {!closed.length && !barDays.size ? (
+              <p className={`${panel} mt-3 px-5 py-4 ${muted}`}>No closed trades in this period{row ? ` for ${row.name}` : ''}.</p>
+            ) : (
+              <div className="mt-3 grid items-start gap-5 xl:grid-cols-[minmax(0,480px)_minmax(0,1fr)]">
+                <div className="min-w-0 space-y-5">
+                  {barDays.size > 0 && <DayBars title={barsOf?.name ?? 'All trades'} days={barDays} today={today} currency={currency} />}
+                  <div className={`${panel} p-5`}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="min-w-0 truncate text-[14px] font-bold text-white">{name}</h3>
+                      <p className={`text-[22px] font-bold tabular-nums ${tone(sum.net)}`}>{cash(sum.net, currency)}</p>
+                    </div>
+                    <dl className="mt-2">
+                      {([
+                        ['Before costs', cash(sum.gross, currency)],
+                        ['Costs', cash(-sum.charges, currency)],
+                        ['Won', closed.length ? `${Math.round((100 * stats.wins) / closed.length)}% of ${closed.length}` : '–'],
+                        ['Largest fall', cash(stats.maxDrawdown, currency)],
+                      ] as const).map(([label, value]) => (
+                        <div key={label} className="flex justify-between gap-3 border-t border-[#2a2e39] py-2" title={label === 'Largest fall' ? 'From the highest running net to the lowest point after it' : undefined}>
+                          <dt className={muted}>{label}</dt>
+                          <dd className="font-semibold tabular-nums">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                </div>
+                <div className={`${panel} min-w-0 p-5`}>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-[14px] font-bold text-white">{view === 'curve' ? 'Running net' : 'Net by day'} <span className={`font-medium ${muted}`}>{row ? row.name : 'all presets'}</span></h3>
+                    <div role="group" aria-label="View" className="flex">
+                      {(['curve', 'calendar'] as const).map((v) => (
+                        <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={toggle(view === v)}>{v === 'curve' ? 'Curve' : 'Calendar'}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {!closed.length ? (
+                    <p className={muted}>No closed trades in this period.</p>
+                  ) : view === 'curve' ? (
+                    <EquityCurve stats={stats} cur={currency} labels={labels} selected={chosen.earlier} onSelect={showTrade} />
+                  ) : (
+                    <PnlCalendar month={calendarMonth} onMonth={setMonth} days={stats.days} cur={currency} day={day} onDay={(d) => { setDay(d); if (d) requestAnimationFrame(() => earlierPart.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }} />
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section aria-label="Earlier trades" className="mt-8">
+            <div ref={earlierPart} className="flex scroll-mt-20 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 className={heading}>{day ? `Trades on ${dayText(day)}` : 'Earlier trades'}</h2>
+              <span className={muted}>{plural(listed.length, 'trade')}{row ? ` of ${row.name}` : ''}</span>
+              {day && <button type="button" onClick={() => setDay('')} className={link}>Show all days</button>}
+            </div>
+            <div className="mt-3 space-y-3">
+              {earlier && <aside aria-label="Selected earlier trade" className={`${panel} p-5`}><TradeDetail key={earlier.key} trade={earlier} onOpen={showOnChart} /></aside>}
+              {listed.length ? (
+                <TradeTable label="Earlier trades" trades={shownRows} running={running} selected={earlier?.key ?? null} showDay onPick={pickEarlier} />
+              ) : (
+                <p className={`${panel} px-5 py-4 ${muted}`}>None in this period.</p>
+              )}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+              {listed.length > shownRows.length && <button type="button" onClick={() => setEverything(true)} className={link}>Show all {listed.length}</button>}
+              {cancelledCount > 0 && (
+                <button type="button" aria-pressed={cancelled} onClick={() => setCancelled(!cancelled)} className={link}>
+                  {cancelled ? 'Hide' : 'Show'} {cancelledCount} order{cancelledCount === 1 ? '' : 's'} that never filled
+                </button>
+              )}
+              {mine.length > 0 && <button type="button" onClick={() => exportCsv(mine.filter((t) => cancelled || t.status !== 'cancelled'), account!)} className={link}>Download CSV</button>}
+            </div>
+          </section>
 
           {others.length > 0 && (
             <p className="mt-6 text-[12px] text-[#9598a1]">
@@ -410,146 +473,4 @@ export function ArAuto() {
       )}
     </div>
   );
-}
-
-const share = (t: PresetTotals) => (t.trades ? `${Math.round((100 * t.wins) / t.trades)}%` : '–');
-
-function PresetTable({ rows, market, total, picked, currency, live, canTrade, busy, onPick, onSwitch }: {
-  rows: Row[];
-  market: 'all' | PresetMarket;
-  total: PresetTotals;
-  picked: string | null;
-  currency?: string;
-  /** The live account: rows say since when they run, and carry a switch. */
-  live: boolean;
-  canTrade: (market: PresetMarket) => boolean;
-  busy: boolean;
-  onPick: (id: string | null) => void;
-  onSwitch: (row: Row, on: boolean) => void;
-}) {
-  const cells = (t: PresetTotals) => (
-    <>
-      <td className={`${td} ${wide} text-right`}>{t.open || '–'}</td>
-      <td className={`${td} ${wide} text-right ${t.open && t.unrealized != null ? tone(t.unrealized) : ''}`}>{t.open && t.unrealized != null ? cash(t.unrealized, currency) : '–'}</td>
-      <td className={`${td} text-right`}>{t.trades}</td>
-      <td className={`${td} ${wide} text-right`}>{share(t)}</td>
-      <td className={`${td} text-right font-semibold ${t.trades ? tone(t.net) : ''}`}>{t.trades ? cash(t.net, currency) : '–'}</td>
-    </>
-  );
-  const line = (on: boolean) => `cursor-pointer border-b border-[#1f2430] last:border-0 ${on ? 'bg-[#1e2a4a]' : 'hover:bg-[#1e222d]'}`;
-  return (
-    <div className="mt-4 overflow-x-auto rounded-lg border border-[#2a2e39] bg-[#171b26]">
-      <table className="w-full tabular-nums sm:min-w-[720px]">
-        <caption className="sr-only">Presets. Picking one shows only its trades below.</caption>
-        <thead>
-          <tr className="border-b border-[#2a2e39]">
-            <th scope="col" className={th}>Preset</th>
-            <th scope="col" className={`${th} ${wide}`}>Market</th>
-            {live && <th scope="col" className={`${th} ${wide}`}>Live since</th>}
-            <th scope="col" className={`${th} ${wide} text-right`}>Open</th>
-            <th scope="col" className={`${th} ${wide} text-right`} title="What the open trades would make if closed at the last price, after costs">Unrealized</th>
-            <th scope="col" className={`${th} text-right`}>Trades</th>
-            <th scope="col" className={`${th} ${wide} text-right`}>Win rate</th>
-            <th scope="col" className={`${th} text-right`}>Net<span className="hidden sm:inline"> after costs</span></th>
-            {live && <th scope="col" className={`${th} text-right`}>Live</th>}
-          </tr>
-        </thead>
-        <tbody>
-          <tr className={line(picked == null)} onClick={() => onPick(null)}>
-            <th scope="row" className={`${td} text-left font-semibold text-white`}><button type="button" aria-current={picked == null ? 'true' : undefined} className={focus}>All presets</button></th>
-            <td className={`${td} ${wide}`} />
-            {live && <td className={`${td} ${wide}`} />}
-            {cells(total)}
-            {live && <td className={td} />}
-          </tr>
-          {rows.map((r) => (
-            <tr key={r.id} className={line(picked === r.id)} onClick={() => onPick(r.id)}>
-              <th scope="row" className={`${td} max-w-[150px] truncate sm:max-w-[320px] text-left font-semibold ${live && r.since == null ? 'text-[#9598a1]' : 'text-[#d1d4dc]'}`}>
-                <button type="button" aria-current={picked === r.id ? 'true' : undefined} className={focus} title={r.name}>{r.name}</button>
-              </th>
-              <td className={`${td} ${wide} text-[#9598a1]`}>{MARKETS.find(([id]) => id === r.market)?.[1] ?? 'Crypto & gold'}</td>
-              {live && <td className={`${td} ${wide} text-[#9598a1]`}>{r.since != null ? shortDay(r.since) : `Off, last trade ${shortDay(r.totals.last)}`}</td>}
-              {cells(r.totals)}
-              {live && (
-                <td className={`${td} text-right`} onClick={(e) => e.stopPropagation()}>
-                  {(r.preset || r.since != null) && (
-                    <Switch on={r.since != null} label={`${r.name} live`} disabled={busy || (r.since == null && !canTrade(r.market))} onChange={(on) => onSwitch(r, on)} />
-                  )}
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {live && !rows.some((r) => r.since != null) && (
-        <p className="border-t border-[#2a2e39] px-2.5 py-2.5 text-[#9598a1]">
-          {market === 'stocks' && !canTrade('stocks')
-            ? 'The trader records stocks but can’t trade them yet.'
-            : <>No {market === 'all' ? '' : market === 'stocks' ? 'stock ' : 'futures '}preset is live. <Link href="/ar" className={link}>Choose one on AR Strategy</Link></>}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function TradeTable({ trades, running, selected, onOpen }: { trades: BookedTrade[]; running: Map<string, Running>; selected: string | null; onOpen: (key: string) => void }) {
-  return (
-    <div className="mt-1 max-h-[780px] overflow-auto">
-      <table className="w-full tabular-nums">
-        <thead className="sticky top-0 z-[1] bg-[#131722]">
-          <tr className="border-b border-[#363a45]">
-            <th scope="col" className={th}>Time</th>
-            <th scope="col" className={th}>Symbol</th>
-            <th scope="col" className={`${th} ${wide}`}>Preset</th>
-            <th scope="col" className={`${th} ${wide}`}>Side</th>
-            <th scope="col" className={`${th} ${wide}`}>Location</th>
-            <th scope="col" className={th}>Exit</th>
-            <th scope="col" className={`${th} ${pinned} bg-[#131722] text-right`}>Net</th>
-          </tr>
-        </thead>
-        <tbody>
-          {trades.map((t) => {
-            const open = running.get(t.key);
-            const m = open?.money ?? tradeMoney(t);
-            const on = t.key === selected;
-            const at = tradeLocation(t);
-            return (
-              <tr key={t.key} onClick={() => onOpen(t.key)} className={`cursor-pointer border-b border-[#1f2430] ${on ? 'bg-[#1e2a4a]' : 'bg-[#131722] hover:bg-[#1e222d]'}`}>
-                <td className={`${td} text-[#9598a1]`}>{whenOf(t)}</td>
-                <th scope="row" className={`${td} text-left font-semibold`}>
-                  <button type="button" aria-current={on ? 'true' : undefined} aria-label={`${t.market}, show this trade`} className={focus}>{t.market}</button>
-                </th>
-                <td className={`${td} ${wide} max-w-[180px] truncate text-[#9598a1]`} title={presetName(t)}>{t.preset === undefined ? '–' : presetName(t)}</td>
-                <td className={`${td} ${wide}`}>{t.dir === 'long' ? 'Long' : 'Short'}</td>
-                <td className={`${td} ${wide} !whitespace-normal`}>{at ? <LocationTag source={at.source} location={at.where} /> : '–'}<TurnTags trade={t} /></td>
-                <td className={td}>{outcomeOf(t)}</td>
-                <td className={`${td} ${pinned} bg-inherit text-right ${m ? tone(m.net) : 'text-[#9598a1]'}`}>{m ? cash(m.net, t.currency) : '–'}{open && <span className="block text-[11px] text-[#9598a1]">unrealized{open.price.live ? '' : ` at ${priceTime(open.price)}`}</span>}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** The listed trades as a CSV download, one row per trade, with the page's own numbers. */
-function exportCsv(trades: BookedTrade[], account: string) {
-  const head = ['date', 'time_ist', 'symbol', 'preset', 'side', 'location', 'level', 'status', 'exit_reason', 'entry', 'exit', 'stop', 'target', 'qty', 'points', 'r', 'gross', 'costs', 'net'];
-  const cell = (v: unknown) => {
-    const s = v == null ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const n2 = (v: number | null | undefined) => (v == null ? '' : v.toFixed(2));
-  const lines = trades.map((t) => {
-    const m = tradeMoney(t);
-    const at = tradeLocation(t);
-    return [t.day, toIstInput(timeOf(t) * 1000).slice(11), t.market, t.preset ?? '', t.dir, at ? SOURCE_NAMES[at.source] : '', at?.where, t.status, t.outcome, n2(t.entry), n2(t.exit), n2(t.stop), n2(t.target), t.qty, n2(t.points), n2(t.r), n2(m?.gross), n2(m?.charges.total), n2(m?.net)].map(cell).join(',');
-  });
-  const url = URL.createObjectURL(new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `ar-auto-${account}-trades.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
 }

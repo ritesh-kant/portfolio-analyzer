@@ -1,4 +1,5 @@
 import type { AccountView, BookedTrade, TradeChartData } from '../../ar-trader/core.ts';
+import type { FutureWatch } from './ar-live-view.ts';
 import type { GammaLevel, GammaRegime } from './gamma-history.ts';
 import type { Heartbeat } from '../../ar-trader/store.ts';
 
@@ -44,6 +45,8 @@ export interface ArPrice {
 export interface ArPricesResponse {
   account: string;
   prices: Record<string, ArPrice>;
+  /** What each future is waiting for right now; empty while the trader is not running. */
+  watch: FutureWatch[];
 }
 
 /** GET /api/chart/ar-auto/trade-chart: one trade's review chart, rebuilt from its recorded session. */

@@ -675,7 +675,7 @@ const GROUP_KEYS = {
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
-  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'targetR', 'afterTarget', 'afterTargetStop', ...OLD_RUNNER_KEYS],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'stations', 'targetR', 'nearTarget', 'afterTarget', 'afterTargetStop', 'afterTargetStopR', ...OLD_RUNNER_KEYS],
   session: ['windowStart', 'windowEnd', 'flatAt', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
@@ -842,20 +842,33 @@ export function ArStrategyFields({
   const oldRunner = afterTarget === 'exit' && v.runner === true;
   // what falling back to the new stop gives, before charges; a second lot loses the way back from the target
   const lots = afterTarget === 'add' ? 2 : 1;
-  const heldR = (v.targetR ?? 0) > 0 ? (v.targetR ?? 0) * (v.afterTargetStop === 'middle' ? (lots === 2 ? 0 : 0.5) : lots === 2 ? -1 : 0) : null;
+  const stopTo = v.afterTargetStop ?? 'entry';
+  const stopR = v.afterTargetStopR ?? defaults.afterTargetStopR ?? 1;
+  const nearOn = v.nearTarget === 'exit' || v.nearTarget === 'both';
+  const stationsOn = v.stations === 'all' || v.stations === 'positive';
+  // with the nearest level as the target, `targetR` is not used
+  const fixedR = nearOn ? 0 : (v.targetR ?? 0);
+  // the first lot's result at the new stop, in R; null where it hangs on a target that is not a fixed R
+  const firstR = stopTo === 'entry' ? 0 : stopTo === 'distance' ? stopR : fixedR > 0 ? fixedR / 2 : null;
+  const heldR = firstR == null ? null : lots === 1 ? firstR : fixedR > 0 ? 2 * firstR - fixedR : null;
+  const noRoom = stopTo === 'distance' && fixedR > 0 && stopR >= fixedR;
   const heldText =
-    heldR == null
+    stopTo === 'costs'
+      ? 'you come out about even after all charges'
+      : heldR == null
       ? null
       : heldR === 0
-        ? 'you come out even'
+        ? 'you come out even before charges'
         : heldR > 0
-          ? `you keep ${r1(heldR)} R`
-          : `you lose ${r1(-heldR)} R`;
+          ? `you keep ${r1(heldR)} R before charges`
+          : `you lose ${r1(-heldR)} R before charges`;
   const afterTargetNote = oldRunner
     ? 'This preset still has the old rule: once a candle closes beyond the target, the stop moves up behind it. Its own settings are no longer shown. Any other choice replaces it.'
     : afterTarget === 'exit'
       ? 'The trade closes when price reaches the target.'
-      : `${heldText ? `If price falls back to that stop, ${heldText} before charges, in place of the ${r1(v.targetR ?? 0)} R you would have taken. ` : ''}Otherwise it holds until the flat-by time. Chart and replay only: a preset with this cannot go live.`;
+      : noRoom
+        ? `The target is ${r1(fixedR)} R from the entry, so a stop at ${r1(stopR)} R has no room: the profit is taken as usual. Set less than ${r1(fixedR)} R.`
+      : `${heldText ? `If price falls back to that stop, ${heldText}${fixedR > 0 ? `, in place of the ${r1(fixedR)} R you would have taken` : ''}. ` : ''}Otherwise it holds until the flat-by time. Chart and replay only: a preset with this cannot go live.`;
   const exitPlan = [
     !beOn
       ? 'No breakeven'
@@ -865,9 +878,10 @@ export function ArStrategyFields({
             : ''
         }`,
     v.trail === 'off' ? 'no trailing stop' : v.trail === 'candle' ? 'trail behind each candle' : 'trail past the 15-min POC',
-    `${(v.targetR ?? 0) > 0 ? `target ${r1(v.targetR ?? 0)} R` : 'target the next level'}${
+    ...(stationsOn && !nearOn ? ['stop moves at levels on the way'] : []),
+    `${nearOn ? 'target the nearest level' : fixedR > 0 ? `target ${r1(fixedR)} R` : 'target the next level'}${
       afterTarget !== 'exit'
-        ? `, then ${afterTarget === 'add' ? 'add the same quantity' : 'keep the trade'} with the stop ${v.afterTargetStop === 'middle' ? 'halfway' : 'at the entry'}`
+        ? `, then ${afterTarget === 'add' ? 'add the same quantity' : 'keep the trade'} with the stop ${{ entry: 'at the entry', costs: 'at breakeven with charges', middle: 'halfway', distance: `${r1(stopR)} R from the entry` }[stopTo]}`
         : v.runner
           ? `, then the stop goes to ${(v.runnerLockR ?? 0) > 0 ? `${r1(v.runnerLockR ?? 0)} R` : 'the target'}${v.runnerTrail === 'off' ? ' and stays' : ' and trails'}`
           : ''
@@ -2659,9 +2673,28 @@ export function ArStrategyFields({
           tips: { on: 'On: click to turn the trailing stop off', off: 'Off: click to turn the trailing stop on' },
           offNote: beOn
             ? 'Off: after breakeven the stop stays at breakeven until the target or the flat time.'
-            : 'Off: the stop never moves; the trade ends at the stop, the target or the flat time.',
+            : stationsOn && !nearOn
+              ? 'Off: the stop moves only at the levels on the way (below).'
+              : 'Off: the stop never moves; the trade ends at the stop, the target or the flat time.',
         })}
-        {sub('Target', ['targetR'], <>
+        {sub('Levels on the way to the target', ['stations'], <>
+        <Check
+          label="Move the stop at levels on the way"
+          hint="His way with a far target: he keeps it, and when price takes a level on the way he moves the stop to the open of the running 5-minute candle (GfyeI6OozqA 8:43, 31 July 2026). Here the chart's candle is used. Levels: today's high or low at the entry signal, yesterday's levels, the weekly levels and the gamma levels, where those are switched on, from 1 R away (1 R = the distance from the entry to the stop) up to the target. If the candle already opened past the level, the stop goes to the level. The stop only ever gets closer. Which levels count, the 1 R and doing it at every level are ours. FVG trades taken his way keep their own stop. Test."
+          changed={changed('stations')}
+          checked={stationsOn}
+          onChange={(on) => set({ stations: on ? 'all' : 'off' })}
+        />
+        {/* in the warning colour, which stays on screen when "Explain each setting" is off */}
+        {stationsOn ? (
+          <div className="pb-1 text-[11px] leading-snug text-[#f7a600]">
+            {nearOn
+              ? 'No effect while the target is the nearest level: there is no level left on the way to it.'
+              : `The same setups are used and the target stays; only the stop moves.${v.stations === 'positive' ? ' Only in positive gamma.' : ''} Chart and replay only: a preset with this cannot go live.`}
+          </div>
+        ) : null}
+        </>)}
+        {sub('Target', ['targetR', 'nearTarget'], <>
         <NumberField
           label="Fixed target (R, 0 = next level)"
           hint="0 = aim at the next level (his). Above 0 = exit at that many R from the entry instead. Setups are still filtered by Min reward ÷ risk against the level target, so the same setups are taken. Test."
@@ -2671,8 +2704,20 @@ export function ArStrategyFields({
           step={0.5}
           onChange={(n) => set({ targetR: Math.min(10, n) })}
         />
+        <Check
+          label="Aim at the nearest level instead"
+          hint="The target becomes the closest level in the trade's direction that is at least 1 R away (1 R = the distance from the entry to the stop). It looks at today's high or low so far, yesterday's levels, the weekly levels, the gamma levels and the setup's own target, where those are switched on. Which levels count is ours; the 1 R is his. FVG and equal-highs trades taken his way keep their own target. Test."
+          changed={changed('nearTarget')}
+          checked={nearOn}
+          onChange={(on) => set({ nearTarget: on ? 'exit' : 'off' })}
+        />
+        {nearOn ? (
+          <div className="pb-1 text-[11px] leading-snug text-[#787b86]">
+            {`${v.nearTarget === 'both' ? 'A trade is skipped when even the very nearest level is closer than Min reward ÷ risk.' : 'The same trades are taken; only their exit changes. Levels closer than 1 R are passed over.'}${(v.targetR ?? 0) > 0 ? ` The fixed target of ${r1(v.targetR ?? 0)} R is not used.` : ''}`}
+          </div>
+        ) : null}
         </>)}
-        {sub('After the target', ['afterTarget', 'afterTargetStop', ...OLD_RUNNER_KEYS], <>
+        {sub('After the target', ['afterTarget', 'afterTargetStop', 'afterTargetStopR', ...OLD_RUNNER_KEYS], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           <HintLabel
             label="At the target"
@@ -2697,7 +2742,7 @@ export function ArStrategyFields({
           <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
             <HintLabel
               label="Stop goes to"
-              hint="Where the stop of the whole position goes at the target. It then stays there: breakeven and the trailing stop no longer move it. The first entry: as the video draws it. Halfway: the middle between the entry and the target, where two lots together come out even before charges (ours). A stop that is already closer stays where it is. Test."
+              hint="Where the stop of the whole position goes at the target. It then stays there: breakeven and the trailing stop no longer move it. The first entry: as the video draws it. Breakeven with all charges: where the whole trade nets about ₹0 after brokerage, taxes and fees (Strategy Tester costs). With one lot that is just past the entry; with two it is just past halfway, because the second lot was bought at the target. Halfway: the middle between the entry and the target, where two lots together come out even before charges. My own distance: as far from the entry as you set. All but the first are ours. A stop that is already closer stays where it is. Test."
             />
             <select
               value={v.afterTargetStop ?? 'entry'}
@@ -2705,9 +2750,22 @@ export function ArStrategyFields({
               {...controlStyle('afterTargetStop', 'w-56')}
             >
               <option value="entry">The first entry (video)</option>
-              <option value="middle">Halfway to the target (ours)</option>
+              <option value="costs">Breakeven with all charges</option>
+              <option value="middle">Halfway to the target</option>
+              <option value="distance">My own distance</option>
             </select>
           </label>
+        ) : null}
+        {afterTarget !== 'exit' && stopTo === 'distance' ? (
+          <NumberField
+            label="Distance from the entry (R)"
+            hint="1 R = your risk on the trade: the distance from the entry to its first stop. 1 puts the new stop one risk past the entry, on the profit side; 0 is the entry itself; -0.5 leaves half the first risk open. It must be less than the target's own distance."
+            changed={changed('afterTargetStopR')}
+            value={stopR}
+            min={-1}
+            step={0.1}
+            onChange={(n) => set({ afterTargetStopR: Math.min(10, n) })}
+          />
         ) : null}
         {/* in the warning colour, which stays on screen when "Explain each setting" is off: what it can cost */}
         <div className={`pb-1 text-[11px] leading-snug ${afterTarget === 'exit' && !oldRunner ? 'text-[#787b86]' : 'text-[#f7a600]'}`}>{afterTargetNote}</div>

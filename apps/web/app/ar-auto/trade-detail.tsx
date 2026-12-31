@@ -6,14 +6,14 @@ import { ArTradeChart } from '../../components/ar-trade-chart';
 import { button, tone } from '../../components/ar/ui';
 import { focusOf } from '../../components/tv/ar-auto-account';
 import { SOURCE_NAMES } from '../../components/tv/location-funnel';
+import { TurnTags } from '../../components/tv/location-tag';
 import { type ArTradeChartResponse, istClock } from '../../lib/tv/ar-auto';
 import { tradeLocation } from '../../lib/tv/ar-location';
 import { type TradeMoney, tradeMoney } from '../../lib/tv/ar-money';
 import { STEPS } from '../../lib/tv/ar-strategy';
 import type { TradeFocus } from '../../lib/tv/trade-focus';
-import { type Running, cash, marketTypeOf, outcomeOf, presetName, priceTime, whenOf } from './trade-text';
+import { cash, clockOf, lasted, levelOf, outcomeOf, presetName, px, sideOf, whenOf } from './trade-text';
 
-const px = (v: number | null | undefined) => (v == null ? '–' : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const hhmm = (t: number) => new Date((t + 19_800) * 1000).toISOString().slice(11, 16);
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
@@ -24,13 +24,9 @@ const STATE = {
   wait: ['…', 'text-[#9598a1]'],
 } as const;
 
-/** One booked trade: its recorded chart, its four prices, and the rest folded away. */
-export function TradeDetail({ trade: listed, running, onOpen }: { trade: BookedTrade; /** Set while it is open and its price is known. */ running: Running | null; onOpen: (focus: TradeFocus) => void }) {
-  const { key, account, updatedAt } = listed;
+/** A trade's recorded chart, and the full trade that comes with it (the list carries trades without their bulky detail). */
+export function useTradeChart({ key, account, updatedAt }: BookedTrade) {
   const [chart, setChart] = useState<{ key: string; data?: ArTradeChartResponse; error?: string } | null>(null);
-  // the list carries trades without their bulky detail; the chart response has the full trade
-  const full = chart?.key === key ? chart.data?.trade : undefined;
-  const t = full ?? listed;
   useEffect(() => {
     const ctl = new AbortController();
     fetch(`/api/chart/ar-auto/trade-chart?account=${encodeURIComponent(account)}&key=${encodeURIComponent(key)}`, { signal: ctl.signal, cache: 'no-store' })
@@ -44,58 +40,88 @@ export function TradeDetail({ trade: listed, running, onOpen }: { trade: BookedT
     return () => ctl.abort();
     // an open trade changes as it runs: read it again when it does
   }, [key, account, updatedAt]);
-
   const shown = chart?.key === key ? chart : null;
+  return { full: shown?.data?.trade, data: shown?.data, error: shown?.error };
+}
+
+export function TradeChart({ data, error }: { data?: ArTradeChartResponse; error?: string }) {
+  if (data) return <ArTradeChart data={data} />;
+  return (
+    <p role={error ? 'alert' : 'status'} className={`grid min-h-[260px] place-items-center rounded-lg bg-[#131722] p-4 text-[13px] ${error ? 'text-[#f7a1a8]' : 'text-[#9598a1]'}`}>
+      {error ? `The recorded chart could not be opened: ${error}` : 'Loading the recorded chart…'}
+    </p>
+  );
+}
+
+/** The rest of a trade, folded away. */
+export function TradeFolds({ t, loading }: { t: BookedTrade; loading: boolean }) {
   const money = tradeMoney(t);
-  const at = tradeLocation(t);
+  return (
+    <div>
+      <Fold title="Why it was taken"><Why t={t} loading={loading} /></Fold>
+      {money && <Fold title="Costs"><Costs m={money} t={t} /></Fold>}
+      <Fold title="Log and settings"><LogAndSettings t={t} loading={loading} /></Fold>
+    </div>
+  );
+}
+
+export function Facts({ facts }: { facts: [string, string][] }) {
+  return (
+    <dl className="flex flex-wrap gap-x-8 gap-y-3">
+      {facts.map(([label, value]) => (
+        <div key={label}>
+          <dt className="text-[12px] text-[#9598a1]">{label}</dt>
+          <dd className="text-[14px] font-semibold tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const ENDED: Record<string, string> = { target: 'hit its target', stop: 'hit its stop', breakeven: 'closed at breakeven', trail: 'closed by the trailing stop', time: 'closed at the end of the day' };
+
+/** One trade that is over: its result, its recorded chart, its prices, and the rest folded away. */
+export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onOpen: (focus: TradeFocus) => void }) {
+  const { full, data, error } = useTradeChart(listed);
+  const t = full ?? listed;
+  const money = tradeMoney(t);
+  const ended = t.status === 'closed' ? (ENDED[t.outcome ?? ''] ?? 'closed') : outcomeOf(t).toLowerCase();
   const facts: [string, string][] = [
     [t.entry == null ? 'Order price' : 'Entry', px(t.entry ?? t.limit)],
-    running ? [running.price.live ? 'Price now' : `Price at ${priceTime(running.price)}`, px(running.price.price)] : ['Exit', px(t.exit)],
+    ['Exit', px(t.exit)],
     ['Stop', px(t.stop)],
     ['Target', px(t.target)],
+    ['Quantity', `${t.qty} (${t.lots} lot${t.lots === 1 ? '' : 's'})`],
+    ...(t.entryTime != null && t.exitTime != null ? [['In the trade', lasted((t.exitTime - t.entryTime) * 1000)] as [string, string]] : []),
   ];
   return (
-    <>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[17px] font-bold text-white">
-            {t.market} {marketTypeOf(t) === 'futures' ? 'future ' : ''}{t.dir} <span className="ml-1 font-semibold text-[#9598a1]">{outcomeOf(t).toLowerCase()}</span>
-          </h2>
-          <p className="text-[12px] text-[#9598a1]">{whenOf(t)} · {presetName(t)}</p>
-          {at && <p className="mt-0.5 text-[13px] text-[#d1d4dc]">{SOURCE_NAMES[at.source]}{at.where && <span className="text-[#9598a1]">: {at.where}</span>}</p>}
-          {running && (
-            <p className="mt-1 text-[13px] text-[#9598a1]">
-              Unrealized <span className={`font-semibold tabular-nums ${tone(running.money.net)}`}>{cash(running.money.net, t.currency)}</span> after costs, {cash(running.money.gross, t.currency)} before
-            </p>
-          )}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-72">
+          <h3 className="text-[18px] font-bold text-white">
+            {t.market} <span className="font-semibold text-[#f5a623]">{sideOf(t)}</span> <span className={`font-semibold ${money ? tone(money.net) : 'text-[#9598a1]'}`}>{ended}</span>
+          </h3>
+          <p className="text-[#9598a1]">{whenOf(t)}{t.exitTime != null ? ` to ${clockOf(t.exitTime)}` : ''}, by {presetName(t)}</p>
+          <Location t={t} />
         </div>
-        <button type="button" onClick={() => onOpen(focusOf(t))} className={`${button} shrink-0`}>Open on chart</button>
+        <div className="flex items-center gap-4">
+          {money && <span className={`text-[22px] font-bold tabular-nums ${tone(money.net)}`}>{cash(money.net, t.currency)}</span>}
+          <button type="button" onClick={() => onOpen(focusOf(t))} className={`${button} shrink-0`}>Open on chart</button>
+        </div>
       </div>
-      <div className="mt-3">
-        {shown?.data ? (
-          <ArTradeChart data={shown.data} />
-        ) : (
-          <p role={shown?.error ? 'alert' : 'status'} className={`grid min-h-[260px] place-items-center rounded-lg bg-[#131722] p-4 text-[13px] ${shown?.error ? 'text-[#f7a1a8]' : 'text-[#9598a1]'}`}>
-            {shown?.error ? `The recorded chart could not be opened: ${shown.error}` : 'Loading the recorded chart…'}
-          </p>
-        )}
-      </div>
-      <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {facts.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-[12px] text-[#9598a1]">{label}</dt>
-            <dd className="text-[14px] font-semibold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {t.status === 'cancelled' && t.cancelReason && <p className="mt-2 text-[13px] text-[#b2b5be]">Cancelled: {t.cancelReason.replace(/\.$/, '')}.</p>}
-      <div className="mt-3">
-        <Fold title="Why it was taken"><Why t={t} loading={!full && !shown?.error} /></Fold>
-        {money && <Fold title="Costs"><Costs m={money} t={t} /></Fold>}
-        <Fold title="Log and settings"><LogAndSettings t={t} loading={!full && !shown?.error} /></Fold>
-      </div>
-    </>
+      <TradeChart data={data} error={error} />
+      <Facts facts={facts} />
+      {t.status === 'cancelled' && t.cancelReason && <p className="text-[#b2b5be]">Cancelled: {t.cancelReason.replace(/\.$/, '')}.</p>}
+      <TradeFolds t={t} loading={!full && !error} />
+    </div>
   );
+}
+
+/** The technique and the level a trade was taken at, with the strategy's own words behind it. */
+export function Location({ t }: { t: BookedTrade }) {
+  const at = tradeLocation(t);
+  if (!at) return null;
+  return <p className="text-[#9598a1]" title={at.where}>{SOURCE_NAMES[at.source]}: <span className="text-[#d1d4dc]">{levelOf(t)}</span> <TurnTags trade={t} /></p>;
 }
 
 function Fold({ title, children }: { title: string; children: ReactNode }) {

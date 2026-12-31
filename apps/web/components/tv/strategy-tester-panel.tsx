@@ -122,6 +122,8 @@ const settingText = (k: keyof ArStrategyCfg, v: unknown) =>
       ? v
         ? 'on'
         : 'off'
+      : (k === 'nearTarget' && v === 'exit') || (k === 'stations' && v === 'all')
+        ? 'on'
       : v === 'pullback'
         ? 'pull-back'
         : v === 'orderflow'

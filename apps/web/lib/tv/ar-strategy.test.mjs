@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, migrateLocations, runArStrategy, tradeClock } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
+import { COST_DEFAULTS, costPoints, tradeResults } from './strategy-tester.ts';
 
 const TZ = 'America/New_York';
 const H = 3600;
@@ -916,6 +917,132 @@ test('course rule (2026-11-30): positive gamma takes profit at the first level p
   assert.equal(runL(segments(200, HVL_FAIL), [tanuki(T0 + 8 * H)], { gammaPositiveTarget: 'first' }).trades[0].target, 120);
 });
 
+test('nearTarget (F-024): off by default; the nearest level of any kind, day highs included, when on', () => {
+  assert.equal(AR_STRATEGY_DEFAULTS.nearTarget, 'off');
+  // sellers fail at P1 120 after a top at about 150; C1 waits far above at 230
+  const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const snaps = [tanuki(T0 + 8 * H, { flip: 100, calls: [230], puts: [120] })];
+  const go = (cfg) => runL(bars, snaps, { minRR: 1, targetR: 2.2, ...cfg });
+  const old = go({}).trades[0];
+  const risk = old.entry - old.stop;
+  near(old.target, old.entry + 2.2 * risk, 'off: 2.2R as before');
+  assert.deepEqual(go({ nearTarget: 'off' }), go({}), 'off = absent');
+  assert.deepEqual(go({ nearTarget: 'odd' }), go({}), 'an odd value = off');
+  const top = Math.max(...bars.slice(0, old.confirmIndex + 1).map((b) => b.high));
+  assert.ok(top > old.entry + risk && top < 230, 'the day high so far lies between 1R and C1');
+  const t = go({ nearTarget: 'exit' }).trades[0];
+  assert.deepEqual([t.entryIndex, t.entry, t.stop, t.target, t.outcome], [old.entryIndex, old.entry, old.stop, top, 'target'], 'same entry and stop, out at the day high');
+  assert.equal(go({ nearTarget: 'both' }).trades[0].target, top);
+});
+
+test("nearTarget: a level under 1R is passed over by 'exit' and refuses the trade with 'both'", () => {
+  const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const at = (c2) => [tanuki(T0 + 8 * H, { flip: 100, calls: [230, c2], puts: [120] })];
+  const cfg = { gammaPositiveTarget: 'first', gammaNearLevel: 'skip', minRR: 1, targetR: 2.2 };
+  const base = runL(bars, at(160), cfg).trades[0];
+  const c2 = base.entry + 0.4 * (base.entry - base.stop);
+  const top = Math.max(...bars.slice(0, base.confirmIndex + 1).map((b) => b.high));
+  assert.equal(runL(bars, at(c2), { ...cfg, nearTarget: 'exit' }).trades[0].target, top);
+  const both = runL(bars, at(c2), { ...cfg, nearTarget: 'both' });
+  assert.equal(both.trades.some((t) => t.entryIndex === base.entryIndex), false);
+  assert.ok(both.skips.some((s) => s.reason.startsWith('reward ÷ risk 0.40 below 1 (target C2')));
+});
+
+test('nearTarget: a short aims at the day low, and nothing later than the confirming candle is read', () => {
+  const bars = segments(200, HVL_FAIL);
+  const snaps = [tanuki(T0 + 8 * H, { puts: [100] })];
+  const cfg = { minRR: 0.5, targetR: 2.2 };
+  const old = runL(bars, snaps, cfg).trades[0];
+  const low = Math.min(...bars.slice(0, old.confirmIndex + 1).map((b) => b.low));
+  assert.equal(old.dir, 'short');
+  const risk = old.stop - old.entry;
+  assert.ok(old.entry - low > risk && low > 100, `the day low ${low} lies between 1R and P1`);
+  for (const nearTarget of ['exit', 'both']) {
+    const t = runL(bars, snaps, { ...cfg, nearTarget }).trades[0];
+    assert.equal(t.target, low);
+    for (let n = t.entryIndex + 1; n <= bars.length; n++) {
+      const cut = runL(bars.slice(0, n), snaps, { ...cfg, nearTarget }).trades[0];
+      assert.deepEqual([cut.entry, cut.stop, cut.target], [t.entry, t.stop, t.target]);
+    }
+  }
+});
+
+test("nearTarget: with locations side by side, a trade at a gamma level also sees yesterday's levels", () => {
+  // each location runs on its own with the others switched off; the levels to aim at still come from the whole preset
+  // day 1: up to 160, back to about 125; day 2 starts there, sellers fail at P1 120
+  const cutAt = 47;
+  const bars = segments(100, [[156, 10], [134, 6], [121, 4], [185, 11]]).map((b, k) => (k < cutAt ? b : { ...b, time: b.time + 20 * H }));
+  const snaps = [tanuki(bars[cutAt].time, { flip: 100, calls: [230], puts: [120] })];
+  const go = (cfg) => runL(bars, snaps, { minRR: 1, targetR: 2.2, parallelZones: true, allowOverlap: true, sessionInsideFib: false, gammaInsideFib: false, ...cfg }).trades.find((t) => t.location.startsWith('gamma level P1'));
+  const pdh = Math.max(...bars.slice(0, cutAt).map((b) => b.high));
+  const [without, t] = ['off', 'on'].map((sessionLevels) => go({ sessionLevels, nearTarget: 'exit' }));
+  const risk = t.entry - t.stop;
+  assert.ok(Math.max(...bars.slice(cutAt, t.confirmIndex + 1).map((b) => b.high)) < t.entry + risk, 'the day high is under 1R');
+  assert.equal(without.target, 230, "yesterday's levels off: C1 is the nearest");
+  assert.ok(t.target >= t.entry + risk && t.target <= pdh, `one of yesterday's levels: ${t.target}`);
+  assert.deepEqual([t.entryIndex, t.entry, t.stop], [without.entryIndex, without.entry, without.stop]);
+});
+
+// a long at P1 120 with the day's high (160, about 5.3R) on the way to a target at 8R; `candles` follow the entry, in R
+const onTheWay = (candles, opts = {}) => {
+  const snaps = [tanuki(T0 + 8 * H, { flip: 100, calls: opts.calls ?? [230], puts: [120] })];
+  const base = segments(100, [[150, 10], [121, 6], [185, 11]]);
+  const cfg0 = { minRR: 0.3, targetR: 8 };
+  const t0 = runL(base, snaps, cfg0).trades[0];
+  const [e, r, k] = [t0.entry, t0.entry - t0.stop, t0.entryIndex];
+  const bars = base.slice(0, k + 1 + candles.length).map((b, i) => {
+    const c = candles[i - k - 1];
+    return c ? { ...b, open: e + c[0] * r, high: e + c[1] * r, low: e + c[2] * r, close: e + c[3] * r } : b;
+  });
+  const minutes = opts.minutes?.map(([o, h, l, c], n) => ({ time: bars[k + 1 + (opts.at ?? 0)].time + n * 60, open: e + o * r, high: e + h * r, low: e + l * r, close: e + c * r, volume: 1 }));
+  const go = (cfg) => runAr(bars, { timeZone: TZ, chartSecs: H, gamma: snaps, minutes, cfg: { ...ALL_DAY, entry: 'close', gamma: 'levels', gammaFresh: 1e7, breakeven: 0, trail: 'off', ...OLD_GAMMA, ...cfg0, ...cfg } }).trades[0];
+  return { e, r, k, go, top: Math.max(...bars.slice(0, k + 1).map((b) => b.high)) };
+};
+
+test('stations (F-039): off by default; at a level on the way the stop goes to the open of that candle', () => {
+  assert.equal(AR_STRATEGY_DEFAULTS.stations, 'off');
+  const { go, e, r, k, top } = onTheWay([[0, 4, -0.2, 3.8], [3.8, 5.5, 3.7, 5.4], [5.4, 5.6, 3.5, 3.6], [3.6, 4, 3, 3.5]]);
+  assert.ok(top > e + r && top < e + 5.5 * r && top > e + 4 * r);
+  assert.deepEqual(go({ stations: 'odd' }), go({}), 'an odd value = off');
+  assert.deepEqual(go({}).stopMoves, []);
+  for (const stations of ['all', 'positive']) {
+    const t = go({ stations });
+    assert.deepEqual(t.stopMoves.map((m) => m.index), [k + 2], 'a high made after the entry is no level: only the day high moves it');
+    near(t.stopMoves[0].price, e + 3.8 * r);
+    assert.deepEqual([t.entryIndex, t.stop, t.target, t.outcome, t.exitIndex], [go({}).entryIndex, go({}).stop, go({}).target, 'trail', k + 3]);
+    near(t.r, 3.8);
+  }
+});
+
+test('stations: price back at the new stop in the same candle ends the trade there, as the 1-minute candles tell', () => {
+  const candles = [[3.8, 5.5, 3.6, 5], [5, 5.2, 4.9, 5.1]];
+  const up = [3.9, 5.5, 3.9, 5.4], dip = [5.4, 5.4, 3.6, 4], still = [4, 5, 4, 5];
+  const after = onTheWay(candles, { minutes: [[3.8, 3.9, 3.8, 3.9], up, dip, still] });
+  const t = after.go({ stations: 'all' });
+  assert.deepEqual([t.outcome, t.exitIndex], ['trail', after.k + 1]);
+  near(t.r, 3.8);
+  // the dip came first: still in, with the stop moved
+  const before = onTheWay(candles, { minutes: [[3.8, 3.8, 3.6, 3.9], up, still] }).go({ stations: 'all' });
+  assert.equal(before.outcome, 'open');
+  near(before.stopNow, before.entry + 3.8 * (before.entry - before.stop));
+  // no minutes: only a close beyond the stop proves it
+  assert.equal(onTheWay(candles).go({ stations: 'all' }).outcome, 'open');
+  assert.equal(onTheWay([[3.8, 5.5, 3.6, 3.7], [3.7, 5, 3.7, 5]]).go({ stations: 'all' }).outcome, 'trail');
+});
+
+test('stations: a candle that opens past the level puts the stop on it; a level under 1R does nothing; the target still pays', () => {
+  const gap = onTheWay([[0, 4, -0.2, 3.8], [6, 6.5, 5.8, 6.2], [6.2, 6.4, 6, 6.1]]);
+  const g = gap.go({ stations: 'all' });
+  assert.equal(g.stopNow, gap.top);
+  // C1 at 130 is about half an R away
+  const near1 = onTheWay([[0, 2, -0.2, 1.8], [1.8, 2.5, 1.5, 2]], { calls: [130, 230] });
+  assert.ok(130 > near1.e && 130 < near1.e + near1.r);
+  assert.deepEqual(near1.go({ stations: 'all' }).stopMoves, []);
+  const through = onTheWay([[0, 4, -0.2, 3.8], [3.8, 8.5, 3.8, 8.2]]).go({ stations: 'all' });
+  assert.equal(through.outcome, 'target');
+  near(through.r, 8);
+});
+
 test('a gamma level too near to pay the minimum reward is skipped, not a reason to refuse (gammaNearLevel, 2026-12-22)', () => {
   const bars = segments(100, [[150, 10], [121, 6], [185, 11]]);
   const at = (c2) => [tanuki(T0 + 8 * H, { flip: 100, calls: [230, c2], puts: [120] })];
@@ -1374,6 +1501,58 @@ test("afterTargetStop 'middle': halfway to the target, where two lots together c
   near(take({ afterTarget: 'keep', afterTargetStop: 'middle' }).r, 1.1);
 });
 
+test("afterTargetStop 'costs': the whole position nets about nothing after charges, with one lot or two", () => {
+  const candles = [[0, 2.5, 1.9, 2], [2, 4, 1.9, 3.5], [3.5, 3.6, -0.5, -0.4], [-0.4, 0, -0.5, 0]];
+  // charges of a tenth of the risk per lot and round trip
+  const { take, e, r } = past(candles, (_, __, risk) => ({ costPoints: () => risk / 10 }));
+  const one = take({ afterTarget: 'keep', afterTargetStop: 'costs' });
+  near(one.exit, e + 0.1 * r, 'just past the entry');
+  near(one.r - 0.1, 0, 'one lot after its charges');
+  const two = take({ afterTarget: 'add', afterTargetStop: 'costs' });
+  near(two.exit, e + 1.2 * r, 'just past halfway');
+  near(two.r - 2 * 0.1, 0, 'two lots after both round trips');
+  assert.deepEqual([one.outcome, two.outcome], ['after', 'after']);
+  // the app's own calculator, on a future's real charges: never a loss, at most a few rupees over
+  const costs = { ...COST_DEFAULTS, instrument: 'NSEFUT' };
+  const lot = { lotSize: 100, tickSize: 0.1 };
+  const real = past(candles, () => ({ costPoints: (price) => costPoints(costs, price, lot) }));
+  for (const afterTarget of ['keep', 'add']) {
+    const t = real.take({ afterTarget, afterTargetStop: 'costs', targetR: 2.2 });
+    const [res] = tradeResults([t], costs, lot);
+    assert.ok(res.cost > 0 && res.net >= -0.01 && res.net < 0.05 * res.cost, `${afterTarget}: net ${res.net} on charges of ${res.cost}`);
+  }
+  // no charges known: plain breakeven
+  near(past(candles).take({ afterTarget: 'keep', afterTargetStop: 'costs' }).exit, e);
+});
+
+test("afterTargetStop 'distance': that many R from the entry, on either side of it", () => {
+  const { take, e, r } = past([[0, 2.5, 1.9, 2], [2, 4, 1.9, 3.5], [3.5, 3.6, -0.9, -0.8], [-0.8, 0, -0.9, 0]]);
+  const at = (afterTargetStopR, afterTarget = 'keep') => take({ afterTarget, afterTargetStop: 'distance', afterTargetStopR });
+  for (const d of [1.5, 1, 0, -0.5]) {
+    near(at(d).exit, e + d * r);
+    near(at(d).r, d);
+    near(at(d, 'add').r, 2 * d - 2.2);
+  }
+  assert.equal(AR_STRATEGY_DEFAULTS.afterTargetStopR, 1);
+  // never looser than the first stop
+  assert.equal(at(-3).stopMoves.length, 0);
+});
+
+test('afterTarget: a stop with no room below the target takes the profit, and adds nothing', () => {
+  const candles = [[0, 2.5, 1.9, 2], [2, 4, 1.9, 3.5]];
+  const { take } = past(candles);
+  for (const afterTarget of ['keep', 'add'])
+    for (const afterTargetStopR of [2.2, 3]) {
+      const t = take({ afterTarget, afterTargetStop: 'distance', afterTargetStopR });
+      assert.equal(t.outcome, 'target');
+      near(t.r, 2.2);
+      assert.equal(t.add, undefined);
+    }
+  // charges larger than the way to the target
+  const dear = past(candles, (_, __, risk) => ({ costPoints: () => 3 * risk })).take({ afterTarget: 'keep', afterTargetStop: 'costs' });
+  assert.equal(dear.outcome, 'target');
+});
+
 test('afterTarget: a move that never comes back pays both lots; breakeven and the trail no longer move the stop', () => {
   const { take, e } = past([[0, 2.5, 0.5, 2.3], [2.3, 4, 2.1, 3.9], [3.9, 6, 3.8, 5.9], [5.9, 6, 5, 5.2]]);
   const cfg = { afterTarget: 'add', breakeven: 0.5, breakevenUnit: 'R', trail: 'candle' };
@@ -1446,7 +1625,7 @@ test('afterTarget: held to the flat time, and a target reached on that candle is
 
 test('afterTarget, no look-ahead: any prefix gives the same checklist and finished trades', () => {
   const { bars } = past([[0, 2.5, 0.5, 2], [2, 4, 1.5, 3.5], [3.5, 3.6, -0.5, -0.4], [-0.4, 0, -0.5, 0]]);
-  for (const cfg of [{ afterTarget: 'add' }, { afterTarget: 'keep', afterTargetStop: 'middle' }]) {
+  for (const cfg of [{ afterTarget: 'add' }, { afterTarget: 'keep', afterTargetStop: 'middle' }, { afterTarget: 'add', afterTargetStop: 'costs' }, { afterTarget: 'keep', afterTargetStop: 'distance', afterTargetStopR: 0.5 }]) {
     const c = { entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, ...cfg };
     const full = run(bars, c);
     for (let k = 40; k <= bars.length; k++) {

@@ -20,8 +20,8 @@ const URL = '/api/chart/ar-auto/broker';
 
 const istMinute = (ms: number) => Math.floor((ms + 19_800_000) / 60_000) % 1440;
 
-/** The state of real (or shadow) orders, the kill switch and the guardrails. */
-export function ArLivePanel() {
+/** The state of real (or shadow) orders, the kill switch and the guardrails. `onMode` hears whether real orders are on. */
+export function ArLivePanel({ onMode }: { onMode?: (mode: LiveControl['mode']) => void }) {
   const [v, setV] = useState<LiveView | null>(null);
   const [error, setError] = useState('');
   const [sure, setSure] = useState(false);
@@ -50,6 +50,10 @@ export function ArLivePanel() {
     const timer = setInterval(() => void load(), 5000);
     return () => clearInterval(timer);
   }, [load]);
+  const mode = v?.mode;
+  useEffect(() => {
+    if (mode) onMode?.(mode);
+  }, [mode, onMode]);
 
   const post = (body: object): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const act = (action: 'kill' | 'disarm') => {

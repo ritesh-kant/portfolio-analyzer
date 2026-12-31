@@ -1,5 +1,8 @@
 import type { BookedTrade } from '../../ar-trader/core';
+import { SOURCE_NAMES } from '../../components/tv/location-funnel';
 import type { ArPrice } from '../../lib/tv/ar-auto';
+import { levelWords } from '../../lib/tv/ar-live-view';
+import { tradeLocation } from '../../lib/tv/ar-location';
 import { type TradeMoney, openMoney } from '../../lib/tv/ar-money';
 import { type PresetMarket, presetId } from '../../lib/tv/ar-presets';
 
@@ -44,3 +47,23 @@ export function cash(v: number, currency = '₹'): string {
   const n = Math.round(v);
   return `${n < 0 ? '−' : ''}${currency}${Math.abs(n).toLocaleString('en-IN')}`;
 }
+
+/** "1,221.10". */
+export const px = (v: number | null | undefined) => (v == null ? '–' : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+/** "31 Dec" from a session day ("2026-12-31"). */
+export const dayText = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+/** "Thu 31 Dec". */
+export const weekdayText = (day: string) => `${new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })} ${dayText(day)}`;
+/** "09:55" on the IST clock, from unix seconds. */
+export const clockOf = (s: number) => new Date((s + 19_800) * 1000).toISOString().slice(11, 16);
+/** "2 h 7 min". */
+export const lasted = (ms: number) => {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+export const sideOf = (t: Pick<BookedTrade, 'dir'>) => (t.dir === 'long' ? 'Long' : 'Short');
+/** Where a trade was taken, in plain words; '' when it does not say. */
+export const levelOf = (t: BookedTrade) => {
+  const at = tradeLocation(t);
+  return at ? levelWords(at.where) || SOURCE_NAMES[at.source] : '';
+};

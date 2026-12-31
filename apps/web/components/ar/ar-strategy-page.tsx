@@ -15,6 +15,7 @@ import { ArStrategyFields } from '../tv/indicator-dialog';
 import { changes } from '../tv/strategy-tester-panel';
 import { Brokers } from './brokers';
 import { DeltaRecorder } from './delta-recorder';
+import { MoneyControls, type Need, useMoney } from './money-sim';
 import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { type LiveSide, Together } from './together';
@@ -72,11 +73,13 @@ const NOT_LIVE: Partial<Record<PresetMarket, { switch: string; note: string }>> 
 };
 
 /** The name offered for a copy: "stocks-fib" from "fib", "futures-fib", "stock_fib" or "crypto-fib". */
-const copyName = (name: string, to: PresetMarket) => `${to}-${name.replace(/^(futures?|stocks?|crypto)[-_]/, '')}`;
+const copyName = (name: string, to: PresetMarket) => `${to}-${baseName(name)}`;
+/** A preset's name without its market in front: "fib" and "stock-fib" are the same preset in two markets. */
+const baseName = (name: string) => name.replace(/^(futures?|stocks?|crypto)[-_]/i, '');
 const COPY = Object.fromEntries(MARKETS.map((m) => [m.id, m.copy])) as Record<PresetMarket, string>;
 
 type Ask =
-  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset; /** Asked from the list: what is open stays open. */ stay?: boolean }
+  | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset; /** Asked from the list: what is open stays open. */ stay?: boolean; /** A name already used there is synced (overwritten), not refused. */ sync?: boolean }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'update'; preset: Preset }
   | { kind: 'delete'; preset: Preset };
@@ -100,6 +103,9 @@ export function ArStrategyPage() {
   const { presets, live } = store$;
   const [view, setViewState] = useState<View | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [money$, setMoney] = useMoney();
+  /** The least money that takes every trade of the live presets, once they are added up. */
+  const [need, setNeed] = useState<Need | null>(null);
   const [busy, setBusy] = useState(false);
   const [brokers, setBrokers] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
@@ -142,6 +148,8 @@ export function ArStrategyPage() {
   const full = (cfg: Settings) => fullOf(market, cfg);
   const mine = useMemo(() => (presets ?? []).filter((p) => p.market === market), [presets, market]);
   const liveOf = (p: Pick<Preset, 'name' | 'market'>) => live?.lives.find((l) => presetId(l.name, l.market) === idOf(p));
+  /** As the list shows them: the live ones first, each group by name. */
+  const listed = [...mine].sort((a, b) => Number(!!liveOf(b)) - Number(!!liveOf(a)) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
   const canTrade = live?.traded.includes(market) ?? false;
   const selected = mine.find((p) => idOf(p) === view?.open[market]) ?? mine.find((p) => liveOf(p)) ?? mine[0] ?? null;
   /** A preset's settings with the edits not saved yet. */
@@ -174,7 +182,7 @@ export function ArStrategyPage() {
   // the live presets as the trader runs them: a preset saved again since is still live with its older version
   const liveSides: LiveSide[] = mine.flatMap((p) => {
     const l = liveOf(p);
-    return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
+    return l ? [{ id: idOf(p), name: p.name, cfg: full(l.cfg ?? p.settings), since: l.appliedAt, ...(l.outdated && l.cfg ? { version: appliedOn(l.appliedAt) } : {}) }] : [];
   });
   const together = liveSides.length > 1 && !!view?.together?.[market];
   const { replay, downloaded, tallyOf, runAgain, refresh } = useReplay(
@@ -251,11 +259,29 @@ export function ArStrategyPage() {
     } else if (openOnChart(focus)) setMessage(null);
     else setMessage({ text: 'The browser blocked the chart tab. Allow pop-ups for this site, then click the trade again.', bad: true });
   };
-  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset; stay?: boolean } = {}) =>
+  const askName = (title: string, action: string, name: string, cfg: Settings, to: PresetMarket = market, more: { rename?: Preset; from?: Preset; stay?: boolean; sync?: boolean } = {}) =>
     setAsk({ kind: 'name', title, action, name, settings: cfg, market: to, ...more });
-  const submitName = (name: string) => {
+  const presetAt = (name: string, at: PresetMarket) => presets.find((p) => idOf(p) === presetId(name, at));
+  /** A copy to stocks or crypto & gold overwrites the preset of that name there, once ("Sync"); a futures preset is never overwritten by one. */
+  const canSync = (to: PresetMarket) => to !== 'futures';
+  const copyTo = (p: Preset, to: PresetMarket, stay: boolean): MenuItem => {
+    const name = copyName(p.name, to);
+    const same = (q: Preset) => q.market === to && baseName(q.name).toLowerCase() === baseName(p.name).toLowerCase();
+    const there = canSync(to) ? (presetAt(name, to) ?? presets.find(same)) : undefined;
+    return [`${there ? 'Sync to' : 'Copy to'} ${COPY[to]}`, () => askName(`Copy to ${COPY[to]}`, 'Copy', there?.name ?? name, cfgFor(editedOf(p), market, to), to, { stay, sync: canSync(to) })];
+  };
+  /** What syncing these settings to a preset does to it, in a line. */
+  const syncNote = (there: Preset, cfg: Settings) => {
+    const n = changes(arDefaults(there.market), fullOf(there.market, there.settings), fullOf(there.market, cfg)).length;
+    const draft = view.drafts[idOf(there)];
+    const edits = draft && !sameCfg(fullOf(there.market, draft), fullOf(there.market, there.settings));
+    return `Already in ${COPY[there.market]}${n ? `. Syncing now will change ${plural(n, 'setting')}` : ' with the same settings'}.${edits ? ' Its unsaved edits will be dropped.' : ''}`;
+  };
+  const submitName = (typed: string) => {
     if (ask?.kind !== 'name') return;
     const { rename, from, stay } = ask;
+    const there = ask.sync ? presetAt(typed, ask.market) : undefined;
+    const name = there?.name ?? typed;
     const next = { name, market: ask.market, settings: rename ? rename.settings : fullOf(ask.market, ask.settings) };
     void act(async () => {
       await store$.save(next, rename?.name);
@@ -264,6 +290,7 @@ export function ArStrategyPage() {
         const drafts = { ...v.drafts, ...(old ? { [idOf(next)]: old } : {}) };
         if (rename && idOf(rename) !== idOf(next)) delete drafts[idOf(rename)];
         if (from) delete drafts[idOf(from)]; // its unsaved changes are the new preset's now
+        if (there) delete drafts[idOf(there)]; // edits of the version just replaced
         if (rename) {
           const renamed = (id: string | undefined) => (id === idOf(rename) ? idOf(next) : id);
           return { open: { ...v.open, [market]: selected === rename ? idOf(next) : v.open[market] }, compare: { ...v.compare, [market]: renamed(v.compare[market]) }, drafts };
@@ -273,7 +300,7 @@ export function ArStrategyPage() {
       });
       if (!stay) setAside(null);
       else if (rename) setAside((id) => (id === idOf(rename) ? idOf(next) : id));
-    }, `${rename ? 'Renamed to' : 'Saved'} “${name}”${next.market === market ? '' : ` in ${COPY[next.market]}`}.`);
+    }, `${rename ? 'Renamed to' : there ? 'Synced to' : 'Saved'} “${name}”${next.market === market ? '' : ` in ${COPY[next.market]}`}.`);
   };
   const toggleLive = (p: Preset, on: boolean) => {
     if (on) setAsk({ kind: 'live', preset: p, settings: editedOf(p), unsaved: unsavedOf(p) });
@@ -298,7 +325,7 @@ export function ArStrategyPage() {
       ...(on?.outdated && (stay || dirty) ? [[dirty ? 'Make saved version live…' : 'Update live…', () => setAsk({ kind: 'update', preset: p })] as const] : []),
       ['Save as new', () => askName('Save as a new preset', 'Save', `${p.name} 2`, edited, market, { from: p, stay })],
       ['Rename', on ? null : () => askName('Rename preset', 'Rename', p.name, p.settings, market, { rename: p, stay })],
-      ...MARKETS.filter((m) => m.id !== market).map((m) => [`Copy to ${m.copy}`, () => askName(`Copy to ${m.copy}`, 'Copy', copyName(p.name, m.id), cfgFor(edited, market, m.id), m.id, { stay })] as const),
+      ...MARKETS.filter((m) => m.id !== market).map((m) => copyTo(p, m.id, stay)),
       ['Use on the chart', () => {
         writeShared(full(edited));
         setChartCfg(readShared());
@@ -317,7 +344,7 @@ export function ArStrategyPage() {
   const besideLive = beside && liveOf(beside);
 
   /** The days to replay, and how far that is. */
-  const days = (
+  const pickDays = (
     <>
       <select id="ar-days" value={range.mode} onChange={(e) => setRange({ mode: e.target.value as DayRange['mode'] })} className={field}>
         <option value="recent">Last {DEFAULT_DAYS} days</option>
@@ -333,13 +360,16 @@ export function ArStrategyPage() {
         </>
       )}
       {range.mode === 'downloaded' && downloaded !== undefined && <span>{downloaded ?? 'Nothing downloaded on this computer'}</span>}
-      {/* always there and always as wide, so nothing below moves when a replay starts or ends */}
-      <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
-        {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
-          : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
-      </span>
     </>
   );
+  // always there and always as wide, so nothing below moves when a replay starts or ends
+  const covered = (
+    <span className="min-h-5 min-w-40 tabular-nums sm:ml-auto sm:text-right">
+      {replay.running ? (replay.total ? `Replaying ${replay.done} of ${replay.total}` : 'Finding sessions…')
+        : replay.items && !replay.error && `${plural(symbols, one)}, ${plural(replay.items.length, 'session')}`}
+    </span>
+  );
+  const days = <>{pickDays}{covered}</>;
 
   return (
     <div className="ar-page flex min-h-[calc(100vh-4rem)] flex-col">
@@ -392,7 +422,7 @@ export function ArStrategyPage() {
                 </button>
               </li>
             )}
-            {mine.map((p) => {
+            {listed.map((p) => {
               const shownHere = p === selected && !together;
               const t = tallyOf(full(p.settings));
               const on = !!liveOf(p);
@@ -462,12 +492,14 @@ export function ArStrategyPage() {
               <h2 className="text-[18px] font-bold text-white">All live presets</h2>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
                 <label htmlFor="ar-days">Replayed over</label>
-                {days}
+                {pickDays}
+                <MoneyControls setting={money$} need={need} onChange={setMoney} />
+                {covered}
               </div>
               {replay.error && (
                 <p role="alert" className="mt-4 text-[13px] text-[#f7a1a8]">{replay.error} <button type="button" onClick={() => runAgain()} className={link}>Try again</button></p>
               )}
-              <Together key={market} sides={liveSides} replay={replay} onOpen={showOnChart} onPreset={open} />
+              <Together key={market} setting={money$} onSetting={setMoney} onNeed={setNeed} sides={liveSides} replay={replay} onOpen={showOnChart} onPreset={open} />
             </>
           ) : !selected || !settings || !side ? (
             <Empty
@@ -580,7 +612,14 @@ export function ArStrategyPage() {
           action={ask.action}
           initial={ask.name}
           busy={busy}
-          taken={(name) => presets.some((p) => idOf(p) === presetId(name, ask.market) && !(ask.rename && idOf(p) === idOf(ask.rename)))}
+          taken={(name) => {
+            const there = presetAt(name, ask.market);
+            return !ask.sync && !!there && !(ask.rename && idOf(there) === idOf(ask.rename));
+          }}
+          syncs={(name) => {
+            const there = ask.sync && presetAt(name, ask.market);
+            return there ? { title: `Sync to ${COPY[ask.market]}`, note: syncNote(there, ask.settings) } : null;
+          }}
           onClose={() => setAsk(null)}
           onSubmit={submitName}
         />
@@ -785,31 +824,34 @@ function More({ items, note }: { items: MenuItem[]; note?: string }) {
   );
 }
 
-function NameDialog({ title, action, initial, busy, taken, onClose, onSubmit }: {
+function NameDialog({ title, action, initial, busy, taken, syncs, onClose, onSubmit }: {
   title: string;
   action: string;
   initial: string;
   busy: boolean;
   taken: (name: string) => boolean;
+  /** The preset of that name is overwritten: what the dialog says then. */
+  syncs: (name: string) => { title: string; note: string } | null;
   onClose: () => void;
   onSubmit: (name: string) => void;
 }) {
   const [name, setName] = useState(initial);
   const trimmed = name.trim();
   const problem = trimmed && taken(trimmed) ? 'That name is already used.' : '';
+  const sync = trimmed ? syncs(trimmed) : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (trimmed && !problem) onSubmit(trimmed);
   };
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Dialog title={sync?.title ?? title} onClose={onClose}>
       <form onSubmit={submit}>
         <label htmlFor="ar-name" className="mt-3 block text-[#b2b5be]">Name</label>
         <input id="ar-name" autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} aria-describedby="ar-name-problem" className={`${field} mt-1 w-full`} />
-        <p id="ar-name-problem" aria-live="polite" className="mt-1 min-h-5 text-[12px] text-[#f7a1a8]">{problem}</p>
+        <p id="ar-name-problem" aria-live="polite" className={`mt-1 min-h-5 text-[12px] ${problem ? 'text-[#f7a1a8]' : 'text-[#b2b5be]'}`}>{problem || sync?.note}</p>
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={onClose} className={button}>Cancel</button>
-          <button type="submit" disabled={!trimmed || !!problem || busy} className={primary}>{action}</button>
+          <button type="submit" disabled={!trimmed || !!problem || busy} className={primary}>{sync ? 'Sync' : action}</button>
         </div>
       </form>
     </Dialog>

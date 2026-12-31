@@ -33,9 +33,12 @@ export function EquityCurve({
   labels,
   selected,
   onSelect,
+  balance,
 }: {
   stats: ReviewStats;
   cur?: string;
+  /** The money it started with: the curve reads as a balance instead of a running net. */
+  balance?: number;
   /** What each trade is called in its tooltip ("TCS long"), by key. */
   labels: Map<string, string>;
   selected: string | null;
@@ -66,7 +69,8 @@ export function EquityCurve({
   const spread = [...new Set([0, Math.floor((curve.length - 1) / 3), Math.floor(((curve.length - 1) * 2) / 3), curve.length - 1])];
   // one label per session: several trades on a day would repeat its date
   const marks = spread.filter((i, n) => spread.slice(0, n).every((j) => curve[j]!.day !== curve[i]!.day));
-  const final = signed(last.cum, cur);
+  const amount = (v: number) => (balance == null ? null : `₹${Number(((balance + v) / 100_000).toFixed(2))} L`);
+  const final = amount(last.cum) ?? signed(last.cum, cur);
   const tip = hover != null ? curve[hover] : undefined;
   const tipX = hover != null ? x(hover + 1) : 0;
   const tipY = tip ? y(tip.cum) : 0;
@@ -75,13 +79,13 @@ export function EquityCurve({
     <svg
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={`Running net P&L after each of ${curve.length} closed trades, ending at ${final}${stats.low < 0 ? `, lowest ${signed(stats.low, cur)}` : ''}`}
+      aria-label={`${balance == null ? 'Running net P&L' : 'Balance'} after each of ${curve.length} closed trades, ending at ${final}${stats.low < 0 ? `, lowest ${signed(stats.low, cur)}` : ''}`}
       className="ar-equity"
     >
       {ticks.map((v) => (
         <g key={v}>
           <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className={v === 0 ? 'ar-grid-zero' : 'ar-grid'} />
-          <text x={W - PAD.r + 8} y={y(v) + 4} className="ar-axis">{axis(v)}</text>
+          <text x={W - PAD.r + 8} y={y(v) + 4} className="ar-axis">{amount(v) ?? axis(v)}</text>
         </g>
       ))}
       <polyline fill="none" className="ar-curve" points={[`${x(0)},${y(0)}`, ...curve.map((p, i) => `${x(i + 1)},${y(p.cum)}`)].join(' ')} />
@@ -134,7 +138,7 @@ export function EquityCurve({
             <strong className={toneOf(tip.net)}>{tip.net > 0 ? '● Won' : tip.net < 0 ? '○ Lost' : 'Flat'} <span className="ar-num">{signed(tip.net, cur)}</span></strong>
           </span>
           <span>{labels.get(tip.key) ?? ''} · trade {hover! + 1} of {curve.length}</span>
-          <span className="ar-muted">Running total <span className={`ar-num ${toneOf(tip.cum)}`}>{signed(tip.cum, cur)}</span></span>
+          <span className="ar-muted">{balance == null ? 'Running total' : `Balance ₹${abs0(balance + tip.cum)}, in all`} <span className={`ar-num ${toneOf(tip.cum)}`}>{signed(tip.cum, cur)}</span></span>
         </div>
       ) : null}
     </div>

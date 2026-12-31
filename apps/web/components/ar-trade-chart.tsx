@@ -49,6 +49,8 @@ const TV = {
 };
 const FONT = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
 const CLEAR = 'rgba(0,0,0,0)';
+/** Candles an open trade's chart starts with. */
+const OPEN_CANDLES = 14;
 
 /** Bar times are exchange UTC; the chart shows the IST wall clock, passed as if it were UTC. */
 const wall = (t: number) => (t + IST) as UTCTimestamp;
@@ -103,6 +105,8 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
     lines: IPriceLine[];
     fitTradeTime: () => void;
   } | null>(null);
+  /** What was in view when the chart was last taken down, to put it back for the same trade. */
+  const inView = useRef<{ key: string; range: { from: number; to: number }; bars: number } | null>(null);
   const { trade, chart: c } = data;
   const bars = c.bars;
   const long = trade.dir === 'long';
@@ -166,25 +170,46 @@ export function ArTradeChart({ data }: { data: ArTradeChartResponse }) {
     const markers = createSeriesMarkers(candles as unknown as ISeriesApi<SeriesType, Time>, []);
     const timeScale = chart.timeScale();
     const first = candleOf(trade.confirmTime) ?? bars.length - 1;
-    const last = candleOf(trade.exitTime ?? trade.entryTime ?? trade.confirmTime) ?? first;
+    const open = trade.status === 'open';
+    const last = (open ? bars.length - 1 : candleOf(trade.exitTime ?? trade.entryTime ?? trade.confirmTime)) ?? first;
     const fitTradeTime = () => {
+      const from = Math.max(-1, Math.min(first, last) - 3);
       timeScale.setVisibleLogicalRange({
-        from: Math.max(-1, Math.min(first, last) - 3),
+        // an open trade is about now: its latest candles, few enough to read their footprint; the entry is a scroll away
+        from: open ? Math.max(from, last - OPEN_CANDLES) : from,
         to: Math.min(bars.length + 2, Math.max(first, last) + 3),
       });
+    };
+    // an open trade is read again as it runs, which draws the chart anew: stay where the user had it
+    const kept = inView.current?.key === trade.key ? inView.current : null;
+    const place = () => {
+      if (!kept) return fitTradeTime();
+      // looking at the newest candle: follow it
+      const moved = kept.range.to >= kept.bars - 1 ? bars.length - kept.bars : 0;
+      timeScale.setVisibleLogicalRange({ from: kept.range.from + moved, to: kept.range.to + moved });
     };
     // On mobile the chart starts inside the hidden trade detail. Fit when the pane first receives a width.
     const fitWhenVisible = (width: number) => {
       if (width <= 0) return;
       timeScale.unsubscribeSizeChange(fitWhenVisible);
-      fitTradeTime();
+      place();
     };
     parts.current = { fp, candles, markers, lines: [], fitTradeTime };
     chart.subscribeCrosshairMove((p) => setHover(p.logical == null ? null : Math.round(p.logical)));
-    if (timeScale.width() > 0) fitTradeTime();
+    if (timeScale.width() > 0) place();
     else timeScale.subscribeSizeChange(fitWhenVisible);
+    // until the chart has drawn once its range is not the one asked for: nothing worth keeping
+    let drawn = false;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        drawn = true;
+      });
+    });
     return () => {
       timeScale.unsubscribeSizeChange(fitWhenVisible);
+      cancelAnimationFrame(frame);
+      const range = drawn && timeScale.width() > 0 ? timeScale.getVisibleLogicalRange() : null;
+      if (range) inView.current = { key: trade.key, range: { from: range.from, to: range.to }, bars: bars.length };
       chart.remove();
       parts.current = null;
     };

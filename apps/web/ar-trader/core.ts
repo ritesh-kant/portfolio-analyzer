@@ -158,8 +158,9 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, kee
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
   const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2' || rest.flowRule === 'minute') && !keepFlowRule ? 'tree' : rest.flowRule;
   // a control or preset saved before the nested location model (2026-12-19) keeps its old locations (`migrateLocations`)
-  // the trader books one fixed quantity and takes the target: `afterTarget` is for the chart and replay (2026-12-30)
-  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off', afterTarget: 'exit' };
+  // the trader books one fixed quantity and takes the target: `afterTarget` is for the chart and replay (2026-12-30), and so is
+  // `stations`, which moves the stop inside a candle
+  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off', afterTarget: 'exit', stations: 'off' };
 }
 
 export interface Run {

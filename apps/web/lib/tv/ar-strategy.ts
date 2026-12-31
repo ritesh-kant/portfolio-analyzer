@@ -249,6 +249,27 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   /** With `targetR`: the nearer of the fixed-R and the level target, instead of always the fixed one. */
   targetCap: boolean;
   /**
+   * The nearest level as the target, whatever kind it is (F-024; "the next mapped level in the direction of the
+   * scenario", zT5jcvUM6iU 15:03): today's high / low so far, the previous session's levels, the weekly ones when they
+   * are on, the gamma level the regime allows, and the setup's own target (`nearestTarget`). Wins over `targetR`.
+   * 'off' (default): as before. 'exit': the same setups (`minRR` is still checked against the setup's own target), but the
+   * trade exits at the nearest level at least `NEAR_TARGET_MIN_R` away. 'both': `minRR` is measured to the very nearest
+   * level too, so a setup with a level closer than that is refused. His FVG and equal-highs trades keep their own target.
+   * Which levels count is OURS. A test (2026-12-30): the chart's own edits never send it to the trader (`CHART_ONLY_KEYS`).
+   */
+  nearTarget: 'off' | 'exit' | 'both';
+  /**
+   * The levels on the way to the target move the stop (F-039). His short of 31 July 2026: the full target stays, and once
+   * the Asia low on the way was taken the stop went "to the open of the 5-minute candle" (GfyeI6OozqA 8:43); his long
+   * from C2 of 1 June: "we need to start trailing the stop. We just took the highs" (0sM2WnM8Jvc 0:33). When price trades
+   * at a level between `NEAR_TARGET_MIN_R` and the target (those `nearTarget` can aim at, as known at the confirmation), the
+   * stop goes to the open of the running candle, or to that level where the candle opened past it. Never loosens.
+   * 'off' (default); 'all'; 'positive' = only in positive gamma, the case he words as his habit (0sM2WnM8Jvc 1:16).
+   * Which levels count, the 1R and every level (not only the first) are OURS. A test (2026-12-30), chart and replay only:
+   * `resolveCfg` keeps the trader on 'off' and `refusedLive` stops a preset with it from going live.
+   */
+  stations: 'off' | 'positive' | 'all';
+  /**
    * What happens when price reaches the target. 'exit' (default): the profit is taken, or `runner` below decides where
    * a preset still has it on. 'add': the same quantity is bought again at the target and the trade goes on with both
    * lots (YouTube Short dmzjcqTsHxc, The Funded Room; not Thraxx). 'keep': the trade goes on with the one lot (OURS).
@@ -261,10 +282,15 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   afterTarget: 'exit' | 'keep' | 'add';
   /**
    * With `afterTarget`: where the stop goes at the target. 'entry' (default) = the first entry, as the Short draws it: a
-   * second lot then loses the whole way back, 2.2R with a 2.2R target. 'middle' = halfway from the entry to the target,
-   * where two lots together come out even before costs (OURS, near his competition rule). Never loosens the stop.
+   * second lot then loses the whole way back, 2.2R with a 2.2R target. The others are OURS: 'costs' = where the whole
+   * position nets about ₹0 after every charge (`opts.costPoints`): past the entry with one lot, past halfway with two.
+   * 'middle' = halfway from the entry to the target, where two lots come out even before charges. 'distance' =
+   * `afterTargetStopR` from the entry. Never loosens the stop. Where the new stop would be at the target or past it (no
+   * order could rest there), the profit is taken as usual.
    */
-  afterTargetStop: 'entry' | 'middle';
+  afterTargetStop: 'entry' | 'costs' | 'middle' | 'distance';
+  /** `afterTargetStop: 'distance'`: that many R from the entry towards the target; below 0 = on the initial stop's side. */
+  afterTargetStopR: number;
   /**
    * The older way past the target (off the settings screen since `afterTarget`; kept so presets that use it trade as before).
    * Runner: when a candle reaches the target AND closes beyond it, keep the trade, move the stop to the target (the
@@ -1245,8 +1271,11 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   minRR: 1.5,
   targetR: 0,
   targetCap: false,
+  nearTarget: 'off',
+  stations: 'off',
   afterTarget: 'exit',
   afterTargetStop: 'entry',
+  afterTargetStopR: 1,
   runner: false,
   runnerLockR: 0,
   runnerTrail: 'follow',
@@ -1637,6 +1666,8 @@ export const FVG_K41N_R = 2;
 /** `eqhTrade`: how a trade at broken equal highs is taken (see the setting). */
 export type EqhTrade = 'strategy' | 'k41n';
 
+/** `nearTarget: 'exit'`: levels nearer than this many R are passed over. His floor, "above 1R in most cases" (XEQGkLfirgo 7:41). */
+export const NEAR_TARGET_MIN_R = 1;
 /** `eqhTrade: 'k41n'`: "we want to target at least a one to two" (k41n 20:52). */
 export const EQH_MIN_R = 2;
 
@@ -2332,7 +2363,7 @@ export function runArStrategy(bars: Bar[], opts: ArRunOpts): ArStrategyResult {
   const shared = new Map<string, unknown>();
   return mergeZoneRuns(
     bars,
-    sources.map((p, k) => runArStrategyOne(bars, { ...opts, shared, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1, compositeNote: c.compositeLevels === true })),
+    sources.map((p, k) => runArStrategyOne(bars, { ...opts, shared, cfg: { ...opts.cfg, ...p }, failureOnly: failure && k === sources.length - 1, compositeNote: c.compositeLevels === true, mapped: { session: c.sessionLevels === 'on', weekly: weeklyMode(c) } })),
     { allowOverlap: c.allowOverlap === true },
   );
 }
@@ -2447,6 +2478,8 @@ function runArStrategyOne(
     shared?: Map<string, unknown>;
     /** Side by side: write the 30-day composite on this run's location line though another run trades it (`compositeLevels`). */
     compositeNote?: boolean;
+    /** `nearTarget` with side-by-side locations: which levels the whole preset has on, since each run has the others switched off. */
+    mapped?: { session: boolean; weekly: WeeklyMode };
     /** Stacked-imbalance zones and which candles had a footprint to find them in (index-aligned with `bars`). */
     stacks?: { zones: StackZone[]; covered: boolean[] };
     /**
@@ -2510,7 +2543,7 @@ function runArStrategyOne(
   const shownTz = opts.displayTimeZone ?? tz;
   const avr = opts.avr ?? [];
   const hours = tradeClock(cfg);
-  const minuteMap = (cfg.flatExact || cfg.afterTarget !== 'exit') && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
+  const minuteMap = (cfg.flatExact || cfg.afterTarget !== 'exit' || cfg.stations !== 'off') && opts.minutes?.length ? new Map(opts.minutes.map((m) => [m.time, m])) : null;
   const minuteAt = cfg.flatExact ? minuteMap : null;
   /** `flowRule: 'minute'`: the 1-minute candles with their recorded buying and selling. */
   const mins: MinuteFlow | null = cfg.flowRule === 'minute' && opts.minutes?.length && opts.tape?.length ? minuteFlow(opts.minutes, opts.tape) : null;
@@ -2665,6 +2698,8 @@ function runArStrategyOne(
   const extended = new Set<number>();
   /** Trades kept past their target (`afterTarget`): no target any more, and the stop stays where the target put it. */
   const held = new Set<number>();
+  /** `stations`: per trade, the levels on the way that price has not traded at yet. */
+  const stationsOf = new Map<number, number[]>();
 
   const lastDecidable = opts.formingLast ? bars.length - 2 : bars.length - 1;
 
@@ -2793,6 +2828,9 @@ function runArStrategyOne(
   };
   const wkMode = weeklyMode(cfg);
   const wkOn = wkMode !== 'off';
+  /** `nearTarget`: the levels it may aim at, from the whole preset and not from this location's own run. */
+  const nearSess = opts.mapped?.session ?? cfg.sessionLevels === 'on';
+  const nearWk: WeeklyMode = cfg.nearTarget === 'exit' || cfg.nearTarget === 'both' || cfg.stations === 'all' || cfg.stations === 'positive' ? (opts.mapped?.weekly ?? wkMode) : 'off';
   const cpOn = cfg.compositeLevels === true;
   const cpNote = cpOn || opts.compositeNote === true;
   /**
@@ -2804,8 +2842,10 @@ function runArStrategyOne(
   /** `weeklyLevels`: the week's value area as read at candle `asOf` of the session starting at `ss`, from finished candles only (memoised). */
   const weekVas = new Map<number, WeeklyLevels | null>();
   const weekAt = (ss: number, asOf: number): WeeklyLevels | null => {
-    if (!weekVas.has(asOf))
-      weekVas.set(asOf, wkOn ? once(`week ${asOf}`, () => weeklyLevelsAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, RANGE_ROWS), wkMode, asOf)) : null);
+    if (!weekVas.has(asOf)) {
+      const mode = wkOn ? wkMode : nearWk;
+      weekVas.set(asOf, mode !== 'off' ? once(`week ${asOf}`, () => weeklyLevelsAt(bars, opts.fineBars ?? null, chartSecs, tz, sessionStarts.filter((k) => k < ss), ss, Math.max(cfg.valueRows, RANGE_ROWS), mode, asOf)) : null);
+    }
     return weekVas.get(asOf)!;
   };
   /**
@@ -2821,6 +2861,36 @@ function runArStrategyOne(
       if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
     }
     return best ?? sessionTarget(sessionStart > 0 ? levelsAt(sessionStart) : [], dir, from, bars, sessionStart, i, skip);
+  };
+  /**
+   * `nearTarget`: the nearest level past `from`, at least `minDist` away, as known at the close of candle `i`: the setup's
+   * own target, today's high / low so far, the previous session's levels, the weekly ones when they are on, and the gamma
+   * levels of a fresh snapshot (any in positive gamma, else a major one, as every gamma target). Not the level at `skip`.
+   */
+  const nearestTarget = (
+    dir: 'long' | 'short', from: number, i: number, own: { name?: string; price: number }, skip: number | undefined, minDist: number, regime: GammaRead['regime'] | undefined,
+  ): { name?: string; price: number } | null => {
+    const long = dir === 'long';
+    let best: { name?: string; price: number } | null = null;
+    for (const l of [own, ...levelsAhead(dir, i, regime)]) {
+      const away = long ? l.price - from : from - l.price;
+      if (!(away > 0) || away < minDist - 1e-9 || (skip != null && Math.abs(l.price - skip) < 1e-9)) continue;
+      if (!best || (long ? l.price < best.price : l.price > best.price)) best = { name: l.name, price: l.price };
+    }
+    return best;
+  };
+  /** Every level `nearestTarget` and `stations` may use for a trade in `dir`, as known at the close of candle `i`. */
+  const levelsAhead = (dir: 'long' | 'short', i: number, regime: GammaRead['regime'] | undefined): { name?: string; price: number }[] => {
+    const long = dir === 'long';
+    let ext = long ? -Infinity : Infinity;
+    for (let j = sessionStart; j <= i; j++) ext = long ? Math.max(ext, bars[j]!.high) : Math.min(ext, bars[j]!.low);
+    const out: { name?: string; price: number }[] = [{ name: long ? "today's high" : "today's low", price: ext }];
+    // a low-volume node is a location, never a target
+    if (nearSess && sessionStart > 0) for (const l of levelsAt(sessionStart)) if (!l.name.startsWith('pLVN')) out.push(l);
+    if (nearWk !== 'off') out.push(...(weekAt(sessionStart, wkAsOf)?.levels ?? []));
+    const snap = cfg.gamma === 'off' ? null : freshSnap(i);
+    if (snap) for (const l of levelsOf(snap)) if (regime === 'positive' || isMajor(l)) out.push(l);
+    return out;
   };
   /** `compositeLevels`: the composite as read at candle `asOf` of the session starting at `ss`, finished candles only (memoised). */
   const composites = new Map<number, CompositeRead>();
@@ -3063,17 +3133,22 @@ function runArStrategyOne(
       const hitStop = long ? lo <= stopPx : hi >= stopPx;
       const hitTarget = long ? hi >= open.target : lo <= open.target;
       const onEntryBar = i === open.entryIndex;
+      // `afterTarget`: where the stop goes if the trade is kept past the target now; null = it is not
+      const keepAt = hitTarget && !onEntryBar && cfg.afterTarget !== 'exit' && !flatNow && open.entryRule !== 'poc' && !held.has(open.id) ? stopPastTarget(open, i) : null;
       let exit: number | null = null;
-      if (hitStop) {
+      // `stations`: price reached a level on the way, so the stop moves now; it can end the trade later in this same candle
+      const station = hitStop || onEntryBar || held.has(open.id) || runners.has(open.id) ? null : passStation(open, i, hi, lo, flatNow ? (flatPx ?? b.close) : b.close, flatTime ?? b.time + chartSecs);
+      if (station != null) {
+        exit = station;
+        open.outcome = 'trail';
+      } else if (hitStop) {
         exit = long ? Math.min(stopPx, b.open) : Math.max(stopPx, b.open);
         if (onEntryBar) exit = stopPx;
         open.outcome = held.has(open.id) ? 'after' : open.stopMoves.length ? open.stopMoves[open.stopMoves.length - 1]!.why : 'stop';
-      } else if (hitTarget && !onEntryBar && cfg.afterTarget !== 'exit' && !flatNow && open.entryRule !== 'poc') {
+      } else if (keepAt != null) {
         // kept past the target: only the new stop, hit later in this same candle, can end it now
-        if (!held.has(open.id)) {
-          exit = passTarget(open, i);
-          if (exit != null) open.outcome = 'after';
-        }
+        exit = passTarget(open, i, keepAt);
+        if (exit != null) open.outcome = 'after';
       } else if (hitTarget && !onEntryBar && !held.has(open.id) && (!runners.has(open.id) || extended.has(open.id))) {
         // his FVG trade (`fvgTrade: 'k41n'`, entry 'poc') takes the 1:2 and is out: never a runner
         // positive gamma: he takes profit quickly, so no runner there unless `gammaPositiveRunner`
@@ -3497,7 +3572,7 @@ function runArStrategyOne(
       }
     }
     // ── weekly value-area levels (`weeklyLevels`): wVAH, wPOC, wVAL, each a zone as a previous-session level ──
-    if (wkOn || cpNote) {
+    if (wkOn || cpNote || nearWk !== 'off') {
       const dayOpens = arMarket(tz).hasAsia && i > sessionStart && minute >= arMarket(tz).window.start && minuteOf(bars[i - 1]!.time, tz) < arMarket(tz).window.start;
       if (i === sessionStart || dayOpens) wkAsOf = i;
       // the overnight read's zones end where the day session's read takes over (not one a waiting entry came from)
@@ -4127,8 +4202,20 @@ function runArStrategyOne(
         // fresh: within `gammaFresh` at this close, whatever the mode (gamma 'off' still says whether it was current)
         const gLevel = leg.noun === 'gamma level';
         if (snap && g) gamma = { ...g, legTarget: gLevel ? target : leg.target, level: lvl, at: gLevel ? (leg.level?.name ?? null) : null, fresh: freshSnap(i) != null };
+        // `nearTarget: 'both'`: the nearest level of any kind is the target, and `minRR` is measured to it
+        const nearOn = !k41n && !eqHis && (cfg.nearTarget === 'exit' || cfg.nearTarget === 'both');
+        if (nearOn && cfg.nearTarget === 'both') {
+          const t = nearestTarget(dir, entryPx, i, { name: lvl ?? leg.targetName, price: target }, leg.level?.price, 0, g?.regime);
+          target = t ? t.price : NaN;
+          lvl = t?.name ?? null;
+          leg.targetName = t?.name;
+          if (gamma) gamma.level = lvl;
+        }
         // no level past the entry to aim at: the reward is unknown, so the rr check below refuses it
         const rr = Number.isFinite(target) ? Math.abs(target - entryPx) / Math.max(1e-9, Math.abs(entryPx - stop)) : 0;
+        /** `nearTarget`: where the taken trade exits; `own` = the target its reward ÷ risk was checked against. */
+        const exitTarget = (own: number): number =>
+          cfg.nearTarget === 'both' ? own : (nearestTarget(dir, entryPx, i, { price: own }, leg.level?.price, NEAR_TARGET_MIN_R * Math.abs(entryPx - stop), g?.regime)?.price ?? own);
         const touch = leg.touchIndex ?? i;
         retire(leg, 'used', i);
         const skipsBefore = skips.length;
@@ -4159,7 +4246,8 @@ function runArStrategyOne(
               : '';
           skips.push({ index: i, price: bars[i]!.close, dir, step: 'entry', reason: `reward ÷ risk ${rr.toFixed(2)} below ${cfg.minRR}${why}` });
         } else if (rule === 'close') {
-          if (cfg.targetR > 0) target = fixedTarget(dir, b.close, stop, target);
+          if (nearOn) target = exitTarget(target);
+          else if (cfg.targetR > 0) target = fixedTarget(dir, b.close, stop, target);
           // market order at this (complete) close: managed from the next candle
           const flag = stackAt(dir, b.close, i, i, leg);
           const why = stackSkip(flag, leg);
@@ -4172,7 +4260,8 @@ function runArStrategyOne(
             Object.assign(open, turn);
           }
         } else {
-          if (cfg.targetR > 0 && !k41n && !eqHis) target = fixedTarget(dir, entryPx, stop, target);
+          if (nearOn) target = exitTarget(target);
+          else if (cfg.targetR > 0 && !k41n && !eqHis) target = fixedTarget(dir, entryPx, stop, target);
           // his FVG order has no time limit ("we want to see it come back, we need to be patient", k41n 14:44): it rests
           // until the flat time. His own fill came 4 candles after the flip (17:40 → 18:00), past the usual 3
           const wait = k41n || eqHis ? Math.max(1, Math.ceil(((hours.flat - closesAt) * 60) / chartSecs)) : cfg.entryWait;
@@ -4852,19 +4941,35 @@ function runArStrategyOne(
     return false;
   }
 
+  /** The price t's target is dealt at on candle i: the target, or the open where price jumped past it. */
+  function targetFill(t: ArTrade, i: number): number {
+    return t.dir === 'long' ? Math.max(t.target, bars[i]!.open) : Math.min(t.target, bars[i]!.open);
+  }
+
+  /** `afterTargetStop`: the stop of a trade kept past the target it reached on candle i, or null where none could rest. */
+  function stopPastTarget(t: ArTrade, i: number): number | null {
+    const price = targetFill(t, i);
+    const side = t.dir === 'long' ? 1 : -1;
+    // the position's average price: one lot's entry, or halfway once the second lot is on
+    const average = cfg.afterTarget === 'add' ? (t.entry + price) / 2 : t.entry;
+    let to = t.entry;
+    if (cfg.afterTargetStop === 'middle') to = (t.entry + price) / 2;
+    // each lot's own round trip, at the dearer of its two prices so the exit does not end a few paise short
+    else if (cfg.afterTargetStop === 'costs') to = average + side * Math.max(0, opts.costPoints?.(Math.max(t.entry, price)) ?? 0);
+    else if (cfg.afterTargetStop === 'distance') to = t.entry + side * cfg.afterTargetStopR * Math.abs(t.entry - t.stop);
+    return (price - to) * side > 1e-9 ? to : null;
+  }
+
   /**
-   * `afterTarget`: candle i reached t's target. Adds the second lot there, moves the stop, and answers the price it was
+   * `afterTarget`: candle i reached t's target. Adds the second lot there, moves the stop `to`, and answers the price it was
    * stopped at when that new stop was hit later in the same candle: in a 1-minute candle after the one that reached the
    * target, or, where those are not there to tell, when the candle closes beyond the stop (it must then have crossed it).
    */
-  function passTarget(t: ArTrade, i: number): number | null {
+  function passTarget(t: ArTrade, i: number, to: number): number | null {
     const b = bars[i]!;
     const long = t.dir === 'long';
-    // at the target, or at the open where price jumped past it
-    const price = long ? Math.max(t.target, b.open) : Math.min(t.target, b.open);
     held.add(t.id);
-    if (cfg.afterTarget === 'add') t.add = { index: i, price };
-    const to = cfg.afterTargetStop === 'middle' ? (t.entry + price) / 2 : t.entry;
+    if (cfg.afterTarget === 'add') t.add = { index: i, price: targetFill(t, i) };
     if (long ? to > t.stopNow : to < t.stopNow) {
       t.stopNow = to;
       t.stopMoves.push({ index: i, price: to, why: 'after' });
@@ -4878,6 +4983,43 @@ function runArStrategyOne(
       reached ||= long ? m.high >= t.target : m.low <= t.target;
     }
     return past(b.close) ? t.stopNow : null;
+  }
+
+  /**
+   * `stations`: candle i traded at one or more of t's levels on the way (up to `hi` / down to `lo`). Moves the stop to the
+   * candle's open, or to the farthest level it opened past, and answers the price t was stopped at when that new stop was
+   * hit later in the same candle, before the target: by its 1-minute candles (until `end`), or, where those are not there
+   * to tell, when it closes beyond the stop without having reached the target.
+   */
+  function passStation(t: ArTrade, i: number, hi: number, lo: number, close: number, end: number): number | null {
+    const left = stationsOf.get(t.id);
+    if (!left) return null;
+    const b = bars[i]!;
+    const long = t.dir === 'long';
+    const past = (p: number, level: number) => (long ? p >= level : p <= level);
+    const got = left.filter((p) => past(long ? hi : lo, p));
+    if (!got.length) return null;
+    stationsOf.set(t.id, left.filter((p) => !got.includes(p)));
+    // reached during the candle: its open is the stop. All of them behind the open: the farthest of those is
+    const during = got.filter((p) => !past(b.open, p));
+    const to = during.length ? b.open : long ? Math.max(...got) : Math.min(...got);
+    if (long ? to <= t.stopNow + 1e-9 : to >= t.stopNow - 1e-9) return null;
+    t.stopNow = to;
+    t.stopMoves.push({ index: i, price: to, why: 'trail' });
+    const first = long ? Math.min(...during) : Math.max(...during);
+    let reached = !during.length;
+    let seen = false;
+    for (let at = b.time; minuteMap && at < end; at += 60) {
+      const m = minuteMap.get(at);
+      if (!m) continue;
+      seen = true;
+      // the stop before the target when one minute holds both: the worse of the two
+      if (reached && (long ? m.low <= to : m.high >= to)) return long ? Math.min(to, m.open) : Math.max(to, m.open);
+      if (past(long ? m.high : m.low, t.target)) return null;
+      reached ||= past(long ? m.high : m.low, first);
+    }
+    if (!seen && past(long ? hi : lo, t.target)) return null;
+    return (long ? close <= to : close >= to) ? to : null;
   }
 
   /**
@@ -5021,6 +5163,13 @@ function runArStrategyOne(
     };
     trades.push(t);
     tradeLegs.set(t.id, leg);
+    // his FVG and equal-highs trades keep their own management
+    if ((cfg.stations === 'all' || (cfg.stations === 'positive' && gamma?.regime === 'positive')) && entryRule !== 'poc') {
+      const side = dir === 'long' ? 1 : -1;
+      const least = NEAR_TARGET_MIN_R * Math.abs(entry - stop) - 1e-9;
+      const on = levelsAhead(dir, confirmIndex, gamma?.regime).map((l) => l.price).filter((p) => (p - entry) * side >= least && (target - p) * side > 1e-9);
+      if (on.length) stationsOf.set(t.id, on);
+    }
     leg.trades++;
     if (leg.noun !== 'swing' && leg.trades >= cfg.legTrades && !leg.dead) {
       leg.dead = 'used';

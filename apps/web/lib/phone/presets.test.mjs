@@ -150,6 +150,12 @@ test('kept replays: a failed session is tried again after ten minutes, an empty 
 test('the exit rule says what a chart-only preset does at the target', () => {
   const say = (cfg) => plainRules({ ...resolveCfg({ locVersion: 2, targetR: 2.2, breakeven: 0, trail: 'off' }, true), ...cfg }).find((r) => r.name === 'Exit').text;
   assert.match(say({}), /it takes the profit\.$/);
+  assert.match(say({ targetR: 2.2, nearTarget: 'exit', runner: false }), /At the nearest level it takes the profit\.$/);
+  assert.match(say({ stations: 'all', runner: false }), /When price reaches a level on the way, the stop moves to where that candle opened\. At 2\.2 times the risk it takes the profit\.$/);
+  assert.doesNotMatch(say({ stations: 'all', nearTarget: 'exit' }), /on the way/);
   assert.match(say({ afterTarget: 'add', runner: true }), /takes the same quantity again, moves the stop to the entry price and holds until that stop or the closing time\.$/);
   assert.match(say({ afterTarget: 'keep', afterTargetStop: 'middle' }), /keeps the trade, moves the stop halfway back to the entry and holds/);
+  assert.match(say({ afterTarget: 'keep', afterTargetStop: 'costs' }), /moves the stop to where it breaks even after charges and holds/);
+  assert.match(say({ afterTarget: 'keep', afterTargetStop: 'distance', afterTargetStopR: 1 }), /moves the stop to 1 times the risk past the entry price and holds/);
+  assert.match(say({ afterTarget: 'keep', afterTargetStop: 'distance', afterTargetStopR: -0.5 }), /moves the stop to 0\.5 times the risk short of the entry price and holds/);
 });

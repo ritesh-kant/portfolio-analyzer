@@ -49,7 +49,7 @@ He uses only one of them by name: the HVL at 28,240. He does not say that it lat
 
 ### Acceptance means a break and then a failed reclaim
 - **What:** A close beyond a level is not enough. The other side must come back, try to regain the level and fail. Only then does he expect continuation to the next target. It works the same way for 28,620 (up) and 28,420 (down).
-- **Said:** [3:43](https://www.youtube.com/watch?v=GfyeI6OozqA&t=223s)–[4:21](https://www.youtube.com/watch?v=GfyeI6OozqA&t=261s), [5:09](https://www.youtube.com/watch?v=GfyeI6OozqA&t=309s), [6:20](https://www.youtube.com/watch?v=GfyeI6OozqA&t=380s)–[6:38](https://www.youtube.com/watch?v=GfyeI6OozqA&t=398s)   **Shown:** [6:32](https://www.youtube.com/watch?v=GfyeI6OozqA&t=392s) the 06:30 candle closes ≈62 points above 28,620, and he still waits.
+- **Said:** [3:43](https://www.youtube.com/watch?v=GfyeI6OozqA&t=223s)–[4:21](https://www.youtube.com/watch?v=GfyeI6OozqA&t=261s), [5:09](https://www.youtube.com/watch?v=GfyeI6OozqA&t=309s), [5:33](https://www.youtube.com/watch?v=GfyeI6OozqA&t=333s)–[5:51](https://www.youtube.com/watch?v=GfyeI6OozqA&t=351s) the down plan: price gets below 28,420, comes back and retests it, buyers fail to reclaim it, then lower towards 28,240 (added by the fact-check of 2026-12-30), [6:20](https://www.youtube.com/watch?v=GfyeI6OozqA&t=380s)–[6:38](https://www.youtube.com/watch?v=GfyeI6OozqA&t=398s)   **Shown:** [6:32](https://www.youtube.com/watch?v=GfyeI6OozqA&t=392s) the 06:30 candle closes ≈62 points above 28,620, and he still waits.
 - **How firm:** always, as he puts it. It is the core of the plan.
 - **Not said:** how far or how long the retest may go, which timeframe must close, how many attempts count.
 
