@@ -1,0 +1,151 @@
+{
+ "at": "2027-01-01T08:48:05.967Z",
+ "change": {
+  "stopBuffer": 0.2
+ },
+ "sessions": 251,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30",
+  "2026-12-31"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-31",
+ "basePreset": "broken-equal-highs",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2027-01-01T08:46:31.550Z",
+ "engine": {
+  "base": "4cd606145b08af77bcd2122293f551c37dcb8ce3",
+  "next": "4cd606145b08af77bcd2122293f551c37dcb8ce3"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset broken-equal-highs (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 3,
+    "winners": 3,
+    "net": 4939.888944534938,
+    "median": 2293.5674875040877,
+    "netWithoutBest": 2441.8981750240323
+   },
+   "on": {
+    "trades": 2,
+    "winners": 2,
+    "net": 2646.321457030851,
+    "median": 1323.1607285154255,
+    "netWithoutBest": 148.3306875199455
+   },
+   "added": [
+    {
+     "day": "2026-12-01",
+     "symbol": "NIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796105100,
+     "source": "eqh",
+     "location": "broken equal highs EQH 25953.75 (2 equal highs 25949.50 · 25958.00, broken 11-30 12:00)",
+     "entry": 26018.9,
+     "exit": 26073,
+     "stop": 25959.828992189694,
+     "target": 26148.856217182678,
+     "outcome": "time",
+     "net": 2497.9907695109055,
+     "cost": 1018.5092304890001
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "INFY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796808600,
+     "source": "eqh",
+     "location": "broken equal highs EQH 1253.80 (2 equal highs 1254.60 · 1253.00, broken 12-09 12:30)",
+     "entry": 1256.2,
+     "exit": 1257.6,
+     "stop": 1253.1619448260594,
+     "target": 1262.8837213826694,
+     "outcome": "time",
+     "net": 148.33068751994546,
+     "cost": 411.66931248
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-11-30",
+     "symbol": "BANKNIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796030100,
+     "source": "eqh",
+     "location": "broken equal highs EQH 64147.20 (2 equal highs 64154.40 · 64140.00, broken 11-30 12:45)",
+     "entry": 64211,
+     "exit": 64325.8,
+     "stop": 64092.59099152076,
+     "target": 64471.49981865433,
+     "outcome": "time",
+     "net": 2293.5674875040877,
+     "cost": 1150.4325124959998
+    },
+    {
+     "day": "2026-12-01",
+     "symbol": "NIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796105100,
+     "source": "eqh",
+     "location": "broken equal highs EQH 25953.75 (2 equal highs 25949.50 · 25958.00, broken 11-30 12:00)",
+     "entry": 26018.9,
+     "exit": 26073,
+     "stop": 25962.914496094847,
+     "target": 26142.068108591342,
+     "outcome": "time",
+     "net": 2497.9907695109055,
+     "cost": 1018.5092304890001
+    },
+    {
+     "day": "2026-12-09",
+     "symbol": "INFY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796808600,
+     "source": "eqh",
+     "location": "broken equal highs EQH 1253.80 (2 equal highs 1254.60 · 1253.00, broken 12-09 12:30)",
+     "entry": 1256.2,
+     "exit": 1257.6,
+     "stop": 1253.4809724130296,
+     "target": 1262.181860691335,
+     "outcome": "time",
+     "net": 148.33068751994546,
+     "cost": 411.66931248
+    }
+   ],
+   "chance": 1,
+   "verdict": "not enough trades to tell (5 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

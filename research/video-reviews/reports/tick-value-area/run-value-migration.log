@@ -1,0 +1,12 @@
+251 recorded sessions, 2026-11-30 → 2026-12-31
+251 replays run in 7.0 s, 502 taken from the cache
+
+base preset value-migration (live version)
+  backward compatible: yes, identical in 251 of 251 sessions
+  off    6 trades    6 won  net +₹11,824  median +₹1,663  without best +₹9,064
+  on     6 trades    4 won  net +₹4,561  median +₹1,545  without best +₹1,801
+  added 2, removed 2 → not enough trades to tell (4 changed; needs 30)
+
+defaults (compatibility only)
+  backward compatible: yes, identical in 251 of 251 sessions
+saved research/video-reviews/reports/tick-value-area/run-value-migration.json

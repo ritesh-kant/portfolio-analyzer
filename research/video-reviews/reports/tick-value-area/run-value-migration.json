@@ -1,0 +1,136 @@
+{
+ "at": "2027-01-01T08:56:01.529Z",
+ "change": {
+  "sessionProfile": "ticks"
+ },
+ "sessions": 251,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30",
+  "2026-12-31"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-31",
+ "basePreset": "value-migration",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2027-01-01T08:55:40.504Z",
+ "engine": {
+  "base": "4cd606145b08af77bcd2122293f551c37dcb8ce3",
+  "next": "4cd606145b08af77bcd2122293f551c37dcb8ce3"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset value-migration (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 6,
+    "winners": 6,
+    "net": 11824.119335489304,
+    "median": 1663.1581921516913,
+    "netWithoutBest": 9064.353585419536
+   },
+   "on": {
+    "trades": 6,
+    "winners": 4,
+    "net": 4560.5982473531285,
+    "median": 1544.9378567005724,
+    "netWithoutBest": 1800.8324972833598
+   },
+   "added": [
+    {
+     "day": "2026-12-28",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798440900,
+     "source": "value",
+     "location": "value migration pVAL 2469.05 (previous session, from ticks)",
+     "entry": 2465.9,
+     "exit": 2470.9398941791487,
+     "stop": 2470.9398941791487,
+     "target": 2454.812232805873,
+     "outcome": "stop",
+     "net": -1540.0062779760065,
+     "cost": 406.0300876675642
+    },
+    {
+     "day": "2026-12-31",
+     "symbol": "BHARTIARTL27JANFUT.NFO",
+     "dir": "short",
+     "at": 1798692600,
+     "source": "value",
+     "location": "value migration pVAL 1946.84 (previous session, from ticks)",
+     "entry": 1946.6,
+     "exit": 1950.3447980157905,
+     "stop": 1950.3447980157905,
+     "target": 1938.3614443652607,
+     "outcome": "stop",
+     "net": -2443.980617975937,
+     "cost": 665.2015604754056
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-09",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796799600,
+     "source": "value",
+     "location": "value migration pVAH 2710.88 (previous session)",
+     "entry": 2714.5,
+     "exit": 2723.3,
+     "stop": 2711.0004765941153,
+     "target": 2722.1989514929464,
+     "outcome": "target",
+     "net": 1541.3493971300409,
+     "cost": 438.65060287000006
+    },
+    {
+     "day": "2026-12-11",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796979900,
+     "source": "value",
+     "location": "value migration pVAH 1678.10 (previous session)",
+     "entry": 1678.6,
+     "exit": 1682.3018137920235,
+     "stop": 1676.917357367262,
+     "target": 1682.3018137920235,
+     "outcome": "target",
+     "net": 1738.1847950541921,
+     "cost": 853.084859362318
+    }
+   ],
+   "chance": 0.123,
+   "verdict": "not enough trades to tell (4 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

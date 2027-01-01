@@ -270,7 +270,8 @@ import { dropGamma, onShared, readShared, sameCfg, sharedPart, withShared, write
 import { type GammaScope, type GammaSnap, gammaLevelInfo, gammaSet } from '../../lib/tv/gamma-history';
 import { type TradeLevel, tradeLevel } from '../../lib/tv/ar-location';
 import { type TradeFocus, parseTradeParam } from '../../lib/tv/trade-focus';
-import { inTab } from '../../lib/tv/open-chart';
+import { whenIst } from '../../lib/tv/recorded-run';
+import { chartChannel } from '../../lib/tv/open-chart';
 import { endWithSession, stackedZones } from '../../lib/tv/stacked-imbalance';
 import { GEX_STRIP_WIDTH, GexProfilePrimitive } from './gex-profile-primitive';
 import {
@@ -1317,7 +1318,7 @@ export function TvChart({
   const syncedOnce = useRef(false);
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const ch = new BroadcastChannel('tv-layout');
+    const ch = new BroadcastChannel(chartChannel(window.name));
     chanRef.current = ch;
     ch.onmessage = (
       e: MessageEvent<{
@@ -1327,8 +1328,6 @@ export function TvChart({
         tfChanged: boolean;
         goTo?: number;
         trade?: TradeFocus;
-        /** The browser tab `trade` is for (AR Strategy's own chart tab); absent = every chart. */
-        tab?: string;
         live?: boolean;
         xhair?: XhairMsg | null;
         view?: { from: number; to: number };
@@ -1350,7 +1349,6 @@ export function TvChart({
       }
       // a trade was picked in another pane's trade list: this pane shows the same trade (symbol, moment, gamma)
       if (e.data.trade) {
-        if (e.data.tab && !inTab(e.data.tab)) return;
         showTradeRef.current(e.data.trade, false);
         return;
       }
@@ -1810,6 +1808,23 @@ export function TvChart({
   const arStratOn = !!arStratCfg;
   // a past trade shown on the chart: Bitcoin, Ether and gold load the snapshots around it (theirs are kept by the day)
   const [arGammaAt, setArGammaAt] = useState<{ symbol: string; at: number } | null>(null);
+  // several trades can be open, each in its own tab: the tab says which one it shows
+  useEffect(() => {
+    if (pane !== 0 || arGammaAt?.symbol !== symbol) return;
+    const usual = document.title;
+    const title = `${marketOf(symbol)} · ${whenIst(arGammaAt.at)}`;
+    const keep = () => {
+      if (document.title !== title) document.title = title;
+    };
+    keep();
+    // Next puts the page's own title back whenever the address changes (the trade leaves it once shown)
+    const watch = new MutationObserver(keep);
+    watch.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => {
+      watch.disconnect();
+      document.title = usual;
+    };
+  }, [pane, arGammaAt, symbol]);
   const gammaAt = arGammaAt && arGammaAt.symbol === symbol && isDeltaSymbol(symbol) ? `&at=${arGammaAt.at}` : '';
   useEffect(() => {
     if (!ready || !arStratOn) return;

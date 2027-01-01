@@ -174,3 +174,37 @@ test('ar-archive: a document missing a payload never replaces an archive; a dry 
   assert.equal(col.rows.get('live:NIFTY:2026-11-03').archive, undefined);
   assert.ok(col.rows.get('live:NIFTY:2026-11-03').live);
 });
+
+// The value area from ticks (`sessionProfile: 'ticks'`) reads the session before today's from this store (main.ts).
+const ofContract = (day, key, ticks, market = 'TCS') => {
+  const s = session(day, market);
+  return { ...s, contract: { ...s.contract, key }, live: pack({ ...LIVE, ticks }) };
+};
+const priorOf = (rows, day, key, market = 'TCS') => new ArStore({ collection: () => fakeCollection(rows) }).priorTicks('live', day, market, key);
+
+test('ar-archive: priorTicks are the last recorded session of the same contract, across a weekend', async () => {
+  const rows = [
+    ofContract('2026-12-17', 'NSE_FO|DEC', [{ t: 1, p: 2500, q: 1 }]),
+    ofContract('2026-12-18', 'NSE_FO|DEC', [{ t: 2, p: 2510, q: 1 }]),
+    ofContract('2026-12-18', 'NSE_FO|INFY', [{ t: 3, p: 1500, q: 1 }], 'INFY'),
+    ofContract('2026-12-21', 'NSE_FO|DEC', [{ t: 4, p: 2520, q: 1 }]),
+  ];
+  // Monday reads Friday: not its own ticks, and not another future's
+  assert.deepEqual(await priorOf(rows, '2026-12-21', 'NSE_FO|DEC'), [{ t: 2, p: 2510, q: 1 }]);
+});
+
+test("ar-archive: priorTicks never come from the expired contract on a new one's first day", async () => {
+  const rows = [
+    ofContract('2026-12-28', 'NSE_FO|DEC', [{ t: 1, p: 2500, q: 1 }]),
+    ofContract('2026-12-29', 'NSE_FO|DEC', [{ t: 2, p: 2510, q: 1 }]),
+    ofContract('2026-12-30', 'NSE_FO|JAN', [{ t: 3, p: 2540, q: 1 }]),
+  ];
+  assert.equal(await priorOf(rows, '2026-12-30', 'NSE_FO|JAN'), undefined, 'the first day has none: the candles are used');
+  assert.deepEqual(await priorOf(rows, '2026-12-31', 'NSE_FO|JAN'), [{ t: 3, p: 2540, q: 1 }], 'the second day reads the first');
+});
+
+test('ar-archive: priorTicks pass over a day without ticks and stop after a week', async () => {
+  const rows = [ofContract('2026-12-10', 'NSE_FO|DEC', [{ t: 1, p: 2500, q: 1 }]), ofContract('2026-12-15', 'NSE_FO|DEC', [])];
+  assert.deepEqual(await priorOf(rows, '2026-12-16', 'NSE_FO|DEC'), [{ t: 1, p: 2500, q: 1 }]);
+  assert.equal(await priorOf(rows, '2026-12-18', 'NSE_FO|DEC'), undefined);
+});

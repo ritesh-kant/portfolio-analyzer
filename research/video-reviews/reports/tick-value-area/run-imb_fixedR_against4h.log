@@ -1,0 +1,15 @@
+251 recorded sessions, 2026-11-30 → 2026-12-31
+502 replays run in 17.7 s, 502 taken from the cache
+
+base preset imb_fixedR_against4h (saved version)
+  backward compatible: yes, identical in 251 of 251 sessions
+  off   34 trades   25 won  net +₹56,717  median +₹1,502  without best +₹44,515
+  on    37 trades   23 won  net +₹43,778  median +₹913  without best +₹31,576
+  added 6, removed 3 → not enough trades to tell (9 changed; needs 30)
+
+defaults
+  backward compatible: yes, identical in 251 of 251 sessions
+  off   69 trades   16 won  net −₹43,119  median −₹540  without best −₹47,796
+  on    69 trades   16 won  net −₹43,119  median −₹540  without best −₹47,796
+  added 0, removed 0 → no trade changed
+saved research/video-reviews/reports/tick-value-area/run-imb_fixedR_against4h.json

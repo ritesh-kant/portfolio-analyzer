@@ -1,0 +1,106 @@
+{
+ "at": "2027-01-01T08:48:01.609Z",
+ "change": {
+  "stopBuffer": 0.5
+ },
+ "sessions": 251,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30",
+  "2026-12-31"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-31",
+ "basePreset": "stacked-value-area",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2027-01-01T08:46:31.009Z",
+ "engine": {
+  "base": "4cd606145b08af77bcd2122293f551c37dcb8ce3",
+  "next": "4cd606145b08af77bcd2122293f551c37dcb8ce3"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset stacked-value-area (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 1,
+    "winners": 1,
+    "net": 13902.0502598,
+    "median": 13902.0502598,
+    "netWithoutBest": 0
+   },
+   "on": {
+    "trades": 1,
+    "winners": 1,
+    "net": 14084.573984095083,
+    "median": 14084.573984095083,
+    "netWithoutBest": 0
+   },
+   "added": [
+    {
+     "day": "2026-12-30",
+     "symbol": "DIVISLAB27JANFUT.NFO",
+     "dir": "long",
+     "at": 1798613400,
+     "source": "stack",
+     "location": "stacked value stacked VAH 13040.60–13067.60 (3 sessions' value-area highs 13040.60 · 13067.60 · 13049.47)",
+     "entry": 13085,
+     "exit": 13235.796768050572,
+     "stop": 13016.456014522468,
+     "target": 13235.796768050572,
+     "outcome": "target",
+     "net": 14084.573984095083,
+     "cost": 995.1028209620868
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-30",
+     "symbol": "DIVISLAB27JANFUT.NFO",
+     "dir": "long",
+     "at": 1798611300,
+     "source": "stack",
+     "location": "stacked value stacked VAH 13040.60–13067.60 (3 sessions' value-area highs 13040.60 · 13067.60 · 13049.47)",
+     "entry": 13137,
+     "exit": 13286,
+     "stop": 13025.489723292387,
+     "target": 13382.32260875675,
+     "outcome": "time",
+     "net": 13902.0502598,
+     "cost": 997.9497402000001
+    }
+   ],
+   "chance": 1,
+   "verdict": "not enough trades to tell (2 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

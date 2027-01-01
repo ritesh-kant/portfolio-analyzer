@@ -1,0 +1,166 @@
+{
+ "at": "2027-01-01T08:47:52.227Z",
+ "change": {
+  "stopBuffer": 0.5
+ },
+ "sessions": 251,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30",
+  "2026-12-31"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-31",
+ "basePreset": "fib-his-rules",
+ "basePresetVersion": "live",
+ "basePresetReadAt": "2027-01-01T08:46:30.467Z",
+ "engine": {
+  "base": "4cd606145b08af77bcd2122293f551c37dcb8ce3",
+  "next": "4cd606145b08af77bcd2122293f551c37dcb8ce3"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset fib-his-rules (live version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 3,
+    "winners": 3,
+    "net": 13259.881041221804,
+    "median": 4987.988655109453,
+    "netWithoutBest": 6417.852198590123
+   },
+   "on": {
+    "trades": 3,
+    "winners": 3,
+    "net": 18262.935818156497,
+    "median": 6777.549179627138,
+    "netWithoutBest": 9314.776559830352
+   },
+   "added": [
+    {
+     "day": "2026-12-02",
+     "symbol": "BANKNIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796193600,
+     "source": "fib",
+     "location": "week range 63222.00 (11-27 15:10) → 64845.00 (12-01 09:30)",
+     "entry": 63620,
+     "exit": 63956.40133424198,
+     "stop": 63467.09030261728,
+     "target": 63956.40133424198,
+     "outcome": "target",
+     "net": 8948.159258326144,
+     "cost": 1143.8807689332107
+    },
+    {
+     "day": "2026-12-15",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797311700,
+     "source": "fib",
+     "location": "week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)",
+     "entry": 1665.6,
+     "exit": 1676.497315267073,
+     "stop": 1660.646674878603,
+     "target": 1676.497315267073,
+     "outcome": "target",
+     "net": 6777.549179627138,
+     "cost": 850.5715073240002
+    },
+    {
+     "day": "2026-12-30",
+     "symbol": "RELIANCE27JANFUT.NFO",
+     "dir": "short",
+     "at": 1798607400,
+     "source": "fib",
+     "location": "week range 1246.00 (12-28 10:20) → 1219.50 (12-29 13:00)",
+     "entry": 1237.2,
+     "exit": 1231.1317088190806,
+     "stop": 1239.9583141731453,
+     "target": 1231.1317088190806,
+     "outcome": "target",
+     "net": 2537.227380203216,
+     "cost": 496.9182102565137
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-02",
+     "symbol": "BANKNIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796193600,
+     "source": "fib",
+     "location": "week range 63222.00 (11-27 15:10) → 64845.00 (12-01 09:30)",
+     "entry": 63620,
+     "exit": 63886.1602668484,
+     "stop": 63499.01806052346,
+     "target": 63886.1602668484,
+     "outcome": "target",
+     "net": 6842.028842631681,
+     "cost": 1142.7791628202422
+    },
+    {
+     "day": "2026-12-15",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797311700,
+     "source": "fib",
+     "location": "week range 1655.00 (12-11 09:15) → 1690.00 (12-14 09:15)",
+     "entry": 1665.6,
+     "exit": 1673.9394630534146,
+     "stop": 1661.8093349757205,
+     "target": 1673.9394630534146,
+     "outcome": "target",
+     "net": 4987.988655109453,
+     "cost": 849.6354822808
+    },
+    {
+     "day": "2026-12-30",
+     "symbol": "RELIANCE27JANFUT.NFO",
+     "dir": "short",
+     "at": 1798607400,
+     "source": "fib",
+     "location": "week range 1246.00 (12-28 10:20) → 1219.50 (12-29 13:00)",
+     "entry": 1237.2,
+     "exit": 1233.346341763816,
+     "stop": 1238.9516628346291,
+     "target": 1233.346341763816,
+     "outcome": "target",
+     "net": 1429.8635434806706,
+     "cost": 496.9655746113027
+    }
+   ],
+   "chance": 0.25015,
+   "verdict": "not enough trades to tell (6 changed; needs 30)"
+  },
+  {
+   "name": "defaults (compatibility only)",
+   "compatible": true,
+   "different": []
+  }
+ ]
+}

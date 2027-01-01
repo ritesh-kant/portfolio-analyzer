@@ -365,4 +365,25 @@ export class ArStore {
     const live = storedLive ?? { minutes: [], ticks: [] };
     return { meta: doc, data: { day, contract: doc.contract, step: doc.step, ...hist, ...live } };
   }
+
+  /**
+   * The ticks of the last session recorded in the week before `day`, for the previous session's value area from ticks.
+   * Only the contract traded today counts: before the first day of a new month's future the sessions hold the expired
+   * one, at other prices. Undefined when there is none: the candles are used, as in the page's replay (`priorTape` in
+   * recorded-futures.server.ts).
+   */
+  async priorTicks(account: string, day: string, market: string, contractKey: string): Promise<SessionData['ticks'] | undefined> {
+    for (let back = 1; back <= 7; back += 1) {
+      const earlier = new Date(Date.parse(`${day}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
+      try {
+        // asked first, so another contract's session is not loaded (a few MB, or from S3)
+        const same = await this.sessions.findOne({ _id: `${account}:${market}:${earlier}`, 'contract.key': contractKey }, { projection: { _id: 1 } });
+        const ticks = same && (await this.loadSession(account, earlier, market))?.data.ticks;
+        if (ticks?.length) return ticks;
+      } catch {
+        /* not readable: the day before it */
+      }
+    }
+    return undefined;
+  }
 }

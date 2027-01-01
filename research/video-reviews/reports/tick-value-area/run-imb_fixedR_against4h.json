@@ -1,0 +1,229 @@
+{
+ "at": "2027-01-01T08:56:19.765Z",
+ "change": {
+  "sessionProfile": "ticks"
+ },
+ "sessions": 251,
+ "days": [
+  "2026-11-30",
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+  "2026-12-07",
+  "2026-12-08",
+  "2026-12-09",
+  "2026-12-10",
+  "2026-12-11",
+  "2026-12-14",
+  "2026-12-15",
+  "2026-12-16",
+  "2026-12-17",
+  "2026-12-18",
+  "2026-12-21",
+  "2026-12-22",
+  "2026-12-23",
+  "2026-12-24",
+  "2026-12-28",
+  "2026-12-29",
+  "2026-12-30",
+  "2026-12-31"
+ ],
+ "skipped": 0,
+ "from": "2026-11-30",
+ "to": "2026-12-31",
+ "basePreset": "imb_fixedR_against4h",
+ "basePresetVersion": "saved",
+ "basePresetReadAt": "2027-01-01T08:55:41.102Z",
+ "engine": {
+  "base": "4cd606145b08af77bcd2122293f551c37dcb8ce3",
+  "next": "4cd606145b08af77bcd2122293f551c37dcb8ce3"
+ },
+ "fresh": false,
+ "staleCache": 0,
+ "configs": [
+  {
+   "name": "base preset imb_fixedR_against4h (saved version)",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 34,
+    "winners": 25,
+    "net": 56717.18199532376,
+    "median": 1501.743594433263,
+    "netWithoutBest": 44515.204451323756
+   },
+   "on": {
+    "trades": 37,
+    "winners": 23,
+    "net": 43777.62641872003,
+    "median": 912.6347005092019,
+    "netWithoutBest": 31575.648874720027
+   },
+   "added": [
+    {
+     "day": "2026-12-09",
+     "symbol": "NIFTY26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796808000,
+     "source": "session",
+     "location": "session level pVAL 26071.84 (previous session, from ticks)",
+     "entry": 26089,
+     "exit": 26078.34475006015,
+     "stop": 26078.34475006015,
+     "target": 26112.441549867668,
+     "outcome": "stop",
+     "net": -1711.4769925741311,
+     "cost": 1018.8857464839165
+    },
+    {
+     "day": "2026-12-23",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1798017900,
+     "source": "session",
+     "location": "session level pVAL 2503.50 (previous session, from ticks)",
+     "entry": 2501.9,
+     "exit": 2499.8464779931346,
+     "stop": 2499.8464779931346,
+     "target": 2506.417748415104,
+     "outcome": "stop",
+     "net": -872.3634295341687,
+     "cost": 410.3209779894362
+    },
+    {
+     "day": "2026-12-28",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798440900,
+     "source": "value",
+     "location": "value migration pVAL 2469.05 (previous session, from ticks)",
+     "entry": 2465.9,
+     "exit": 2470.9398941791487,
+     "stop": 2470.9398941791487,
+     "target": 2454.812232805873,
+     "outcome": "stop",
+     "net": -1540.0062779760065,
+     "cost": 406.0300876675642
+    },
+    {
+     "day": "2026-12-29",
+     "symbol": "BHARTIARTL26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798517400,
+     "source": "session",
+     "location": "session level pLVN 1 1945.64 (previous session)",
+     "entry": 1944.3,
+     "exit": 1946.385489710209,
+     "stop": 1946.385489710209,
+     "target": 1939.71192263754,
+     "outcome": "stop",
+     "net": -1655.1575983892872,
+     "cost": 664.5499860400106
+    },
+    {
+     "day": "2026-12-29",
+     "symbol": "INFY26DECFUT.NFO",
+     "dir": "short",
+     "at": 1798518900,
+     "source": "value",
+     "location": "value migration pVAL 1086.07 (previous session, from ticks)",
+     "entry": 1084.8,
+     "exit": 1086.161099205801,
+     "stop": 1086.161099205801,
+     "target": 1081.8055817472375,
+     "outcome": "stop",
+     "net": -917.0655583434159,
+     "cost": 372.6258760229716
+    },
+    {
+     "day": "2026-12-31",
+     "symbol": "BHARTIARTL27JANFUT.NFO",
+     "dir": "short",
+     "at": 1798692600,
+     "source": "session",
+     "location": "session level pVAL 1946.84 (previous session, from ticks)",
+     "entry": 1946.6,
+     "exit": 1950.3447980157905,
+     "stop": 1950.3447980157905,
+     "target": 1938.3614443652607,
+     "outcome": "stop",
+     "net": -2443.980617975937,
+     "cost": 665.2015604754056
+    }
+   ],
+   "removed": [
+    {
+     "day": "2026-12-11",
+     "symbol": "ICICIBANK26DECFUT.NFO",
+     "dir": "long",
+     "at": 1796979900,
+     "source": "session",
+     "location": "session level pVAH 1678.10 (previous session)",
+     "entry": 1678.6,
+     "exit": 1682.3018137920235,
+     "stop": 1676.917357367262,
+     "target": 1682.3018137920235,
+     "outcome": "target",
+     "net": 1738.1847950541921,
+     "cost": 853.084859362318
+    },
+    {
+     "day": "2026-12-18",
+     "symbol": "TCS26DECFUT.NFO",
+     "dir": "long",
+     "at": 1797567900,
+     "source": "session",
+     "location": "session level pPOC 2497.95 (previous session)",
+     "entry": 2498.7,
+     "exit": 2522.3543117944887,
+     "stop": 2487.948040093414,
+     "target": 2522.3543117944887,
+     "outcome": "target",
+     "net": 4909.282508231336,
+     "cost": 412.9376455286617
+    },
+    {
+     "day": "2026-12-31",
+     "symbol": "RELIANCE27JANFUT.NFO",
+     "dir": "short",
+     "at": 1798691100,
+     "source": "session",
+     "location": "session level pVAH 1227.69 (previous session)",
+     "entry": 1226.6,
+     "exit": 1231.3076218623319,
+     "stop": 1231.3076218623319,
+     "target": 1216.2432319028696,
+     "outcome": "stop",
+     "net": -2847.9622014747506,
+     "cost": 494.15127030876977
+    }
+   ],
+   "chance": 0.02995,
+   "verdict": "not enough trades to tell (9 changed; needs 30)"
+  },
+  {
+   "name": "defaults",
+   "compatible": true,
+   "different": [],
+   "off": {
+    "trades": 69,
+    "winners": 16,
+    "net": -43118.52989749651,
+    "median": -539.8882538,
+    "netWithoutBest": -47796.45573885272
+   },
+   "on": {
+    "trades": 69,
+    "winners": 16,
+    "net": -43118.52989749651,
+    "median": -539.8882538,
+    "netWithoutBest": -47796.45573885272
+   },
+   "added": [],
+   "removed": [],
+   "chance": 1,
+   "verdict": "no trade changed"
+  }
+ ]
+}
