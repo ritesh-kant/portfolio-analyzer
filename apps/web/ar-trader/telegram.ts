@@ -31,6 +31,7 @@ const ENDED: Record<string, string> = {
   stop: 'stopped out',
   trail: 'trailing stop',
   breakeven: 'breakeven stop',
+  after: 'stopped after the target',
   time: 'closed at the flat time',
 };
 
@@ -63,7 +64,7 @@ export function alertText(t: BookedTrade, e: BookEvent, account = t.account, ver
     lines.push(
       `${won ? '✅' : '❌'} <b>${won ? 'WON' : 'LOST'} ${inr(net)}</b> · ${t.dir.toUpperCase()} ${esc(t.market)}${m ? ' · after charges' : ' · gross'}`,
       `${how} · ${signed(t.r)}R · ${signed(t.points)} pts · ${hhmm(t.entryTime)} → ${hhmm(t.exitTime)}`,
-      `Entry ${px(t.entry)} → exit ${px(t.exit)} · ${t.lots} lot${t.lots === 1 ? '' : 's'} (${t.qty})`,
+      `Entry ${px(t.entry)}${t.add ? ` and ${px(t.add.price)}` : ''} → exit ${px(t.exit)} · ${t.add ? '2 × ' : ''}${t.lots} lot${t.lots === 1 ? '' : 's'} (${t.add ? '2 × ' : ''}${t.qty})`,
     );
     if (m) lines.push(`Gross ${inr(m.gross)} · charges ₹${Math.round(m.charges.total).toLocaleString('en-IN')}`);
     lines.push(...preset, tail);

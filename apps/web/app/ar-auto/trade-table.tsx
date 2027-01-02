@@ -78,7 +78,7 @@ export function exportCsv(trades: BookedTrade[], account: string) {
   const lines = trades.map((t) => {
     const m = tradeMoney(t);
     const at = tradeLocation(t);
-    return [t.day, toIstInput(timeOf(t) * 1000).slice(11), t.market, t.preset ?? '', t.dir, at ? SOURCE_NAMES[at.source] : '', at?.where, t.status, t.outcome, n2(t.entry), n2(t.exit), n2(t.stop), n2(t.target), t.qty, n2(t.points), n2(t.r), n2(m?.gross), n2(m?.charges.total), n2(m?.net)].map(cell).join(',');
+    return [t.day, toIstInput(timeOf(t) * 1000).slice(11), t.market, t.preset ?? '', t.dir, at ? SOURCE_NAMES[at.source] : '', at?.where, t.status, t.outcome, n2(t.entry), n2(t.exit), n2(t.stop), n2(t.target), t.qty * (t.add ? 2 : 1), n2(t.points), n2(t.r), n2(m?.gross), n2(m?.charges.total), n2(m?.net)].map(cell).join(',');
   });
   const url = URL.createObjectURL(new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' }));
   const a = document.createElement('a');

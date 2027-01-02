@@ -7,7 +7,7 @@ import { STEPS } from '../../lib/tv/ar-strategy';
 import { tradeLevel } from '../../lib/tv/ar-location';
 import type { BookedFocus, TradeFocus } from '../../lib/tv/trade-focus';
 import { tradeChartSymbol } from '../../lib/tv/trade-contract';
-import { tradeMoney } from '../../lib/tv/ar-money';
+import { grossAt, tradeMoney } from '../../lib/tv/ar-money';
 
 const GREEN = '#089981';
 const RED = '#f23645';
@@ -109,7 +109,7 @@ export function ArAutoAccount({
   const lastOf = (t: BookedTrade) => (here(t) ? last : null);
   const upl = (t: BookedTrade) => {
     const l = lastOf(t);
-    return t.entry != null && l != null ? (l - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty : 0;
+    return l != null ? grossAt(t, l) : 0;
   };
   const openPnl = pos.reduce((a, t) => a + upl(t), 0);
   const closed = trades.filter((t) => t.status === 'closed');

@@ -614,6 +614,8 @@ export class LiveExecutor {
         const symbol = m.contract.symbol.replace(/\.NFO$/, '');
         const why =
           this.block ??
+          // one position per trade here: a second lot at the target is paper only
+          (p.settings?.afterTarget === 'add' ? 'its preset adds a second lot at the target, which real orders do not do' : null) ??
           entryBlock(c, this.dayState(markets), {
             day: this.d.day, minute: istMinute(now), market: m.market, dir: p.dir, entry, stop: p.stopNow, target: p.target,
             qty, cfgHash: m.cfgHash, quoteAge: q ? (now - q.t) / 1000 : null, far, ltp: q?.ltp ?? null,

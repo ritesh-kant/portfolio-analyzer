@@ -187,6 +187,7 @@ export const SETTING: Record<keyof ArStrategyCfg, string> = {
   afterTarget: 'At the target',
   afterTargetStop: 'After the target: stop goes to',
   afterTargetStopR: 'After the target: stop distance (R)',
+  afterTargetTrail: 'After the target: trail the stop',
   runner: 'Run past the target (old rule)',
   runnerLockR: 'Stop after the target (R)',
   runnerTrail: 'Trail after the target',

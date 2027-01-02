@@ -675,7 +675,7 @@ const GROUP_KEYS = {
   confirmation: ['flowRule', 'footprint', 'rangeShare', 'rangePast', 'rangeLeaves', 'rangeEffort', 'rangeWick', 'rangeLastPush', 'range2Share', 'range2Move', 'range2Entry', 'oneCandle', 'absorbVol', 'flipShare', 'confirmWithin'],
   continuation: ['continuation', 'contSignal', 'contBigX', 'contRows', 'contClose', 'contWithin', 'contEntry', 'contHold', 'stackRatio'],
   entry: ['entry', 'entryWait', 'stopBuffer', 'minRR', 'gammaNearLevel'],
-  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'stations', 'targetR', 'nearTarget', 'afterTarget', 'afterTargetStop', 'afterTargetStopR', ...OLD_RUNNER_KEYS],
+  exits: ['breakeven', 'breakevenUnit', 'breakevenRule', 'breakevenCosts', 'breakevenExtraR', 'trail', 'stations', 'targetR', 'nearTarget', 'afterTarget', 'afterTargetStop', 'afterTargetStopR', 'afterTargetTrail', ...OLD_RUNNER_KEYS],
   session: ['windowStart', 'windowEnd', 'flatAt', 'allowWarnings'],
 } satisfies Record<string, (keyof ArStrategyCfg)[]>;
 type GroupId = keyof typeof GROUP_KEYS;
@@ -844,6 +844,7 @@ export function ArStrategyFields({
   const lots = afterTarget === 'add' ? 2 : 1;
   const stopTo = v.afterTargetStop ?? 'entry';
   const stopR = v.afterTargetStopR ?? defaults.afterTargetStopR ?? 1;
+  const line = afterTarget === 'exit' ? null : v.afterTargetTrail === 'ema9' ? '9 EMA' : v.afterTargetTrail === 'ema21' ? '21 EMA' : null;
   const nearOn = v.nearTarget === 'exit' || v.nearTarget === 'both';
   const stationsOn = v.stations === 'all' || v.stations === 'positive';
   // with the nearest level as the target, `targetR` is not used
@@ -868,7 +869,7 @@ export function ArStrategyFields({
       ? 'The trade closes when price reaches the target.'
       : noRoom
         ? `The target is ${r1(fixedR)} R from the entry, so a stop at ${r1(stopR)} R has no room: the profit is taken as usual. Set less than ${r1(fixedR)} R.`
-      : `${heldText ? `If price falls back to that stop, ${heldText}${fixedR > 0 ? `, in place of the ${r1(fixedR)} R you would have taken` : ''}. ` : ''}Otherwise it holds until the flat-by time. Chart and replay only: a preset with this cannot go live.`;
+      : `${heldText ? `If price falls back to that stop, ${heldText}${fixedR > 0 ? `, in place of the ${r1(fixedR)} R you would have taken` : ''}. ` : ''}${line ? `Once the ${line} is past that stop, the stop follows it, candle by candle, until it is hit or the flat-by time.` : 'Otherwise it holds until the flat-by time.'}`;
   const exitPlan = [
     !beOn
       ? 'No breakeven'
@@ -881,7 +882,7 @@ export function ArStrategyFields({
     ...(stationsOn && !nearOn ? ['stop moves at levels on the way'] : []),
     `${nearOn ? 'target the nearest level' : fixedR > 0 ? `target ${r1(fixedR)} R` : 'target the next level'}${
       afterTarget !== 'exit'
-        ? `, then ${afterTarget === 'add' ? 'add the same quantity' : 'keep the trade'} with the stop ${{ entry: 'at the entry', costs: 'at breakeven with charges', middle: 'halfway', distance: `${r1(stopR)} R from the entry` }[stopTo]}`
+        ? `, then ${afterTarget === 'add' ? 'add the same quantity' : 'keep the trade'} with the stop ${{ entry: 'at the entry', costs: 'at breakeven with charges', middle: 'halfway', distance: `${r1(stopR)} R from the entry` }[stopTo]}${line ? `, then along the ${line}` : ''}`
         : v.runner
           ? `, then the stop goes to ${(v.runnerLockR ?? 0) > 0 ? `${r1(v.runnerLockR ?? 0)} R` : 'the target'}${v.runnerTrail === 'off' ? ' and stays' : ' and trails'}`
           : ''
@@ -2717,7 +2718,7 @@ export function ArStrategyFields({
           </div>
         ) : null}
         </>)}
-        {sub('After the target', ['afterTarget', 'afterTargetStop', 'afterTargetStopR', ...OLD_RUNNER_KEYS], <>
+        {sub('After the target', ['afterTarget', 'afterTargetStop', 'afterTargetStopR', 'afterTargetTrail', ...OLD_RUNNER_KEYS], <>
         <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
           <HintLabel
             label="At the target"
@@ -2728,7 +2729,11 @@ export function ArStrategyFields({
             onChange={(e) => {
               if (e.target.value === 'old') return;
               // the old rule goes with any new choice, so nothing hidden is left on
-              set({ ...Object.fromEntries(OLD_RUNNER_KEYS.map((k) => [k, defaults[k]])), afterTarget: e.target.value as ArStrategyCfg['afterTarget'] });
+              set({
+                ...Object.fromEntries(OLD_RUNNER_KEYS.map((k) => [k, defaults[k]])),
+                afterTarget: e.target.value as ArStrategyCfg['afterTarget'],
+                ...(e.target.value === 'exit' ? { afterTargetTrail: 'off' as const } : {}),
+              });
             }}
             {...controlStyle('afterTarget', 'w-56')}
           >
@@ -2742,7 +2747,7 @@ export function ArStrategyFields({
           <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
             <HintLabel
               label="Stop goes to"
-              hint="Where the stop of the whole position goes at the target. It then stays there: breakeven and the trailing stop no longer move it. The first entry: as the video draws it. Breakeven with all charges: where the whole trade nets about ₹0 after brokerage, taxes and fees (Strategy Tester costs). With one lot that is just past the entry; with two it is just past halfway, because the second lot was bought at the target. Halfway: the middle between the entry and the target, where two lots together come out even before charges. My own distance: as far from the entry as you set. All but the first are ours. A stop that is already closer stays where it is. Test."
+              hint="Where the stop of the whole position goes at the target. It then stays there, unless you trail it along an EMA below: breakeven and the trailing stop above no longer move it. The first entry: as the video draws it. Breakeven with all charges: where the whole trade nets about ₹0 after brokerage, taxes and fees (Strategy Tester costs). With one lot that is just past the entry; with two it is just past halfway, because the second lot was bought at the target. Halfway: the middle between the entry and the target, where two lots together come out even before charges. My own distance: as far from the entry as you set. All but the first are ours. A stop that is already closer stays where it is. Test."
             />
             <select
               value={v.afterTargetStop ?? 'entry'}
@@ -2767,6 +2772,29 @@ export function ArStrategyFields({
             onChange={(n) => set({ afterTargetStopR: Math.min(10, n) })}
           />
         ) : null}
+        <label className="flex items-center justify-between gap-6 py-1.5 text-[13px] text-[#d1d4dc]">
+          <HintLabel
+            label="Trail the stop along"
+            hint="From the YouTube Short 6gQ0lq7U7Qs by Booming Bulls: do not trail before the target, then follow an EMA (a moving average that weighs recent candles more) on 5-minute candles. 9 EMA: close to price, a quicker exit. 21 EMA: further away, sits through bigger pull-backs. The stop rests on the EMA of the last completed candle and only ever gets closer. Here the chart's candle is used. He shows no exact stop price, so resting it right on the line is ours. Choosing one keeps the trade at the target instead of taking the profit. Test."
+          />
+          <select
+            value={afterTarget === 'exit' ? 'off' : (v.afterTargetTrail ?? 'off')}
+            onChange={(e) => {
+              const afterTargetTrail = e.target.value as ArStrategyCfg['afterTargetTrail'];
+              // an EMA only works on a trade kept past its target, so the first choice of one keeps it
+              set(
+                afterTarget === 'exit' && afterTargetTrail !== 'off'
+                  ? { ...Object.fromEntries(OLD_RUNNER_KEYS.map((k) => [k, defaults[k]])), afterTarget: 'keep', afterTargetTrail }
+                  : { afterTargetTrail },
+              );
+            }}
+            {...controlStyle('afterTargetTrail', 'w-56')}
+          >
+            <option value="off">Off</option>
+            <option value="ema9">9 EMA (video, quicker exit)</option>
+            <option value="ema21">21 EMA (video, longer hold)</option>
+          </select>
+        </label>
         {/* in the warning colour, which stays on screen when "Explain each setting" is off: what it can cost */}
         <div className={`pb-1 text-[11px] leading-snug ${afterTarget === 'exit' && !oldRunner ? 'text-[#787b86]' : 'text-[#f7a600]'}`}>{afterTargetNote}</div>
         </>)}

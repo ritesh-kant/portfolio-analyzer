@@ -95,6 +95,8 @@ export interface Heartbeat {
   working: number;
   /** The live presets this future runs (absent from a trader that follows only one). */
   presets?: { name: string; on: boolean; openTrades: number; working: number }[];
+  /** The trader does at the target what each preset says (`afterTarget`); absent = it always takes the profit there. */
+  afterTarget?: boolean;
   /** Settings the last run used (resolved). */
   cfg: ArStrategyCfg | null;
   step: number | null;

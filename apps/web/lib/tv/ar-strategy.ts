@@ -43,7 +43,7 @@ import {
   snapAt,
 } from './gamma-history.ts';
 import { type MinuteFlow, minuteFlow, minuteFrom, minuteRead } from './ar-minute.ts';
-import { atr } from './indicators.ts';
+import { atr, ema } from './indicators.ts';
 import { givenBack, trendMoves, wrongSideOfVwap } from './market-turn.ts';
 import { type MtfRead, mtfGroupWords, mtfReader, mtfSide } from './mtf-sentiment.ts';
 import { type StackZone, zoneAt } from './stacked-imbalance.ts';
@@ -273,11 +273,10 @@ export interface ArStrategyCfg extends LocationTurnCfg {
    * What happens when price reaches the target. 'exit' (default): the profit is taken, or `runner` below decides where
    * a preset still has it on. 'add': the same quantity is bought again at the target and the trade goes on with both
    * lots (YouTube Short dmzjcqTsHxc, The Funded Room; not Thraxx). 'keep': the trade goes on with the one lot (OURS).
-   * Either way the stop of the whole position goes to `afterTargetStop` once and stays: no breakeven, no trail and no new
-   * target, so it ends at that stop or the flat time (the Short names no exit). It starts on a touch, as the exit it
+   * Either way the stop of the whole position goes to `afterTargetStop` once and stays (unless `afterTargetTrail` moves
+   * it on): no breakeven, no trail and no new target, so it ends at that stop or the flat time (the Short names no exit). It starts on a touch, as the exit it
    * replaces; a target reached on the candle of the flat time is taken. His FVG and equal-highs trades (entry 'poc') keep
-   * their own exit. Chart and replay only: `resolveCfg` keeps the trader on 'exit' and `refusedLive` stops a preset with
-   * it from going live. The user's choice, 2026-12-30.
+   * their own exit. Chart and replay only from 2026-12-30; since 2027-01-02 a live preset trades its own choice (the user's).
    */
   afterTarget: 'exit' | 'keep' | 'add';
   /**
@@ -291,6 +290,15 @@ export interface ArStrategyCfg extends LocationTurnCfg {
   afterTargetStop: 'entry' | 'costs' | 'middle' | 'distance';
   /** `afterTargetStop: 'distance'`: that many R from the entry towards the target; below 0 = on the initial stop's side. */
   afterTargetStopR: number;
+  /**
+   * With `afterTarget` 'keep' or 'add': from the target on, the stop follows the 9 or 21 EMA of the chart's candles
+   * (YouTube Short 6gQ0lq7U7Qs, Booming Bulls; not Thraxx). He uses 5-minute candles, does not trail before the target
+   * ("kharab risk reward", 0:38-0:41), and after it takes the 9 EMA for a quick exit or the 21 EMA to sit through bigger
+   * pull-backs (0:42-0:59). He shows no exact stop price. OURS: the stop rests on the EMA as it stood at the last completed
+   * candle's close, from the next candle on; it only tightens, never goes past that close, and until the EMA is past
+   * `afterTargetStop` that stop holds. 'off' (default). 2027-01-02.
+   */
+  afterTargetTrail: 'off' | 'ema9' | 'ema21';
   /**
    * The older way past the target (off the settings screen since `afterTarget`; kept so presets that use it trade as before).
    * Runner: when a candle reaches the target AND closes beyond it, keep the trade, move the stop to the target (the
@@ -1276,6 +1284,7 @@ export const AR_STRATEGY_DEFAULTS: ArStrategyCfg = {
   afterTarget: 'exit',
   afterTargetStop: 'entry',
   afterTargetStopR: 1,
+  afterTargetTrail: 'off',
   runner: false,
   runnerLockR: 0,
   runnerTrail: 'follow',
@@ -1586,6 +1595,8 @@ export interface ArTrade {
   outcome: 'target' | 'stop' | 'breakeven' | 'trail' | 'after' | 'time' | 'open';
   /** `afterTarget: 'add'`: the second lot, bought (sold, for a short) at the target. It leaves with the first, at `exit`. */
   add?: { index: number; price: number };
+  /** `afterTarget` 'keep' / 'add': the candle that reached the target, from which the trade has no target any more. */
+  kept?: number;
   /**
    * Unix seconds of a flat-time exit made at the flat minute (`flatExact`): the exit is the close of the 1-minute candle
    * ending then. Absent for every other exit, which is at a candle (`exitIndex`).
@@ -2596,6 +2607,12 @@ function runArStrategyOne(
         ? indexChop(chopIx[i] ?? null, cfg)
         : dayChop(dayRangeAt(i), cfg);
   const a14 = once('atr', () => atr(bars, 14));
+  /** `afterTargetTrail`: the EMA the stop of a trade kept past its target follows, or null. */
+  const trailEma =
+    cfg.afterTarget === 'exit' ? null
+    : cfg.afterTargetTrail === 'ema9' ? once('ema9', () => ema(bars.map((b) => b.close), 9))
+    : cfg.afterTargetTrail === 'ema21' ? once('ema21', () => ema(bars.map((b) => b.close), 21))
+    : null;
   const rvol = cfg.minVolume > 0 ? once('volume', () => relativeVolumeReader(bars, tz, chartSecs, 1800, 20, 5, opts.volumeSince ?? 0)) : null;
   const legs = new Map<string, Leg>();
   let known = 0; // pivots confirmed so far
@@ -3134,7 +3151,7 @@ function runArStrategyOne(
       const hitTarget = long ? hi >= open.target : lo <= open.target;
       const onEntryBar = i === open.entryIndex;
       // `afterTarget`: where the stop goes if the trade is kept past the target now; null = it is not
-      const keepAt = hitTarget && !onEntryBar && cfg.afterTarget !== 'exit' && !flatNow && open.entryRule !== 'poc' && !held.has(open.id) ? stopPastTarget(open, i) : null;
+      const keepAt = hitTarget && !onEntryBar && cfg.afterTarget !== 'exit' && !flatNow && !flatWait && open.entryRule !== 'poc' && !held.has(open.id) ? stopPastTarget(open, i) : null;
       let exit: number | null = null;
       // `stations`: price reached a level on the way, so the stop moves now; it can end the trade later in this same candle
       const station = hitStop || onEntryBar || held.has(open.id) || runners.has(open.id) ? null : passStation(open, i, hi, lo, flatNow ? (flatPx ?? b.close) : b.close, flatTime ?? b.time + chartSecs);
@@ -4969,6 +4986,7 @@ function runArStrategyOne(
     const b = bars[i]!;
     const long = t.dir === 'long';
     held.add(t.id);
+    t.kept = i;
     if (cfg.afterTarget === 'add') t.add = { index: i, price: targetFill(t, i) };
     if (long ? to > t.stopNow : to < t.stopNow) {
       t.stopNow = to;
@@ -5059,8 +5077,12 @@ function runArStrategyOne(
     }
     // his FVG trade is otherwise held to the 1:2 ("then we just hold our trade", k41n 18:22): no other breakeven, no trail
     if (t.entryRule === 'poc') return;
-    // kept past the target: the stop stays where the target put it (`afterTargetStop`)
-    if (held.has(t.id)) return;
+    // kept past the target: the stop stays where the target put it (`afterTargetStop`), or follows the EMA from there
+    if (held.has(t.id)) {
+      const line = trailEma?.[i];
+      if (line != null && tighter(line) && placeable(line)) move(line, 'trail');
+      return;
+    }
     if (cfg.breakeven > 0 && t.breakevenAt == null) {
       // positive gamma (fresh snapshot): he takes profit quicker and trails sooner, so breakeven comes at a shorter distance
       const tight = cfg.gamma !== 'off' && t.gamma?.fresh && t.gamma.regime === 'positive' ? cfg.gammaBreakeven : 1;

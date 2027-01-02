@@ -88,8 +88,9 @@ function exit(c: ArStrategyCfg): string {
     middle: 'halfway back to the entry',
     distance: away === 0 ? 'to the entry price' : `to ${times(Math.abs(away))} ${away > 0 ? 'past' : 'short of'} the entry price`,
   }[c.afterTargetStop];
+  const line = c.afterTargetTrail === 'ema9' ? '9 EMA' : c.afterTargetTrail === 'ema21' ? '21 EMA' : null;
   const kept = c.afterTarget !== 'exit'
-    ? `${at} it ${c.afterTarget === 'add' ? 'takes the same quantity again' : 'keeps the trade'}, moves the stop ${stopTo} and holds until that stop or the closing time.`
+    ? `${at} it ${c.afterTarget === 'add' ? 'takes the same quantity again' : 'keeps the trade'}, moves the stop ${stopTo} and ${line ? `then along the ${line}, until that stop` : 'holds until that stop'} or the closing time.`
     : null;
   const lock = c.runnerLockR > 0 ? `to ${times(c.runnerLockR)}` : 'up to that price';
   return [
@@ -139,6 +140,7 @@ const SHORT: Partial<Record<keyof ArStrategyCfg, string>> = {
   runnerTrail: 'Stop after the target',
   afterTargetStop: 'New stop at the target',
   afterTargetStopR: 'New stop: distance (times the risk)',
+  afterTargetTrail: 'Stop follows after the target',
   fibValue: 'Fib value area',
   rangeAnchor: 'Week range starts at',
   sessionLevels: 'Previous-day levels',
@@ -168,6 +170,7 @@ const WORDS: Partial<Record<keyof ArStrategyCfg, Record<string, string>>> = {
   stations: { all: 'on', positive: 'on, only in positive gamma' },
   afterTarget: { exit: 'take the profit', keep: 'keep the trade', add: 'add a second lot' },
   afterTargetStop: { entry: 'at the entry', costs: 'breakeven with charges', middle: 'halfway', distance: 'own distance' },
+  afterTargetTrail: { ema9: '9 EMA', ema21: '21 EMA' },
   runnerTrail: { follow: 'as before the target', candle: 'each candle', poc15: '15-minute busiest price' },
   fibValue: { range: 'range to now', leg: 'the leg' },
   rangeAnchor: { swing: 'the swing', window: 'a week back' },

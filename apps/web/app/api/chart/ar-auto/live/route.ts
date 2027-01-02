@@ -26,7 +26,7 @@ async function state(store: ArStore) {
   const [control, presets, beats] = await Promise.all([
     store.readControl(),
     store.listPresets(),
-    store.heartbeat.find({ _id: { $regex: '^live:' } }, { projection: { at: 1, presets: 1 } }).toArray(),
+    store.heartbeat.find({ _id: { $regex: '^live:' } }, { projection: { at: 1, presets: 1, afterTarget: 1 } }).toArray(),
   ]);
   const lives = livePresets(control).map((l) => {
     const saved = presets.find((p) => p._id === liveId(l));
@@ -41,6 +41,8 @@ async function state(store: ArStore) {
     live: lives.find((l) => l.market === 'futures') ?? null,
     enabled: control.enabled,
     trader: newest?.presets ? 'several' : 'one',
+    /** It follows each preset's own choice at the target; false = it takes the profit there, whatever the preset says. */
+    pastTarget: newest?.afterTarget === true,
     running: newest != null && Date.now() - newest.at < AR_AUTO_STALE_MS,
     traded: TRADED,
   };

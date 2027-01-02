@@ -104,7 +104,7 @@ function OpenBody({ t: listed, now, onOpen }: { t: BookedTrade; now: number; onO
   const t = full ?? listed;
   const flatAt = full?.settings.flatAt;
   const facts: [string, string][] = [
-    ['Quantity', `${t.qty} (${t.lots} lot${t.lots === 1 ? '' : 's'})`],
+    ['Quantity', `${t.add ? '2 × ' : ''}${t.qty} (${t.add ? '2 × ' : ''}${t.lots} lot${t.lots === 1 ? '' : 's'})`],
     ['In the trade', lasted(now - (t.entryTime ?? t.confirmTime) * 1000)],
     ...(flatAt ? [['If neither is hit', `Closes at ${String(Math.floor(flatAt / 60)).padStart(2, '0')}:${String(flatAt % 60).padStart(2, '0')}`] as [string, string]] : []),
   ];

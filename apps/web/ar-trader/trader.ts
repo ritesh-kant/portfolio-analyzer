@@ -559,6 +559,7 @@ export class Trader {
       openTrades: count(trades, 'open'),
       working: count(trades, 'working'),
       presets: this.slots.flatMap((s) => (s.preset && (s.on || busy(s)) ? [{ name: s.preset, on: s.on, openTrades: count(s.book.list(), 'open'), working: count(s.book.list(), 'working') }] : [])),
+      afterTarget: true,
       cfg: this.cfg,
       step: this.data?.step ?? null,
       tickCandles: run?.tickCandles ?? 0,

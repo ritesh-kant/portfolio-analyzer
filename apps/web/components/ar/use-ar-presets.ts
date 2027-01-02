@@ -19,6 +19,8 @@ export interface LiveState {
   enabled: boolean;
   /** 'one' = the trader's deployed version follows only the first live futures preset. */
   trader: 'several' | 'one';
+  /** The version that last ran follows each preset's own choice at the target; false = it always takes the profit. */
+  pastTarget: boolean;
   running: boolean;
   /** Markets the trader can trade. */
   traded: PresetMarket[];

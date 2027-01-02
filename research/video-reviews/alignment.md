@@ -72,7 +72,7 @@ Checked 2026-12-24 and again on 2026-12-31 (code at `981c9e6`, preset as read on
   the other way round, once it was defended and then broken (`levelFailure: true`). Trades of different groups may be open in the same future at the same time (`allowOverlap: true`, `:2325`). Premium and discount zones are off (`fibZones: false`, `:3805`).
 - **The target in force is always 2.2R** (2.2 times the risk): `targetR: 2.2` with `targetCap: false` (`ar-strategy.ts:4104`, `:4897`). The level target only decides whether the trade passes the minimum of 2R (`:4096`).
 - **At the target:** in positive gamma, read from a fresh snapshot, the trade ends there. Otherwise a candle that closes past it moves the stop to the target, and the stop then follows behind every closed candle (`runner: true`, `runnerTrail: 'candle'`,
-  `ar-strategy.ts:3030-3041`, `:4887`). The trader never keeps or adds to a trade at the target in another way (`afterTarget: 'exit'`, `core.ts:153`).
+  `ar-strategy.ts:3030-3041`, `:4887`). Since 2027-01-02 a live preset also keeps or adds to a trade at the target when it says so (`afterTarget`, `resolveCfg` in `core.ts`).
 - **No break-even and no trailing** before the target (`breakeven: 0`, `trail: 'off'`), so `gammaBreakeven` does nothing.
 - **"Closed at 15:22" means the close of the 5-minute candle that contains 15:22,** so the price of 15:25, because `flatExact` is off in the preset and in the defaults (`ar-strategy.ts:1215`, `:3012`, `:3056`).
 - **The trader and the chart can differ.** The trader always confirms on recorded ticks and never runs the continuation entry (`core.ts:153`). It keeps the preset's footprint rule

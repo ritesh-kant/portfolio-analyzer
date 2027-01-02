@@ -16,7 +16,7 @@ import { changes } from '../tv/strategy-tester-panel';
 import { Brokers } from './brokers';
 import { DeltaRecorder } from './delta-recorder';
 import { MoneyControls, type Need, useMoney } from './money-sim';
-import { GoLive, UpdateLive, appliedOn, offNote } from './go-live';
+import { GoLive, UpdateAllLive, UpdateLive, appliedOn, offNote } from './go-live';
 import { Results, type Side } from './results';
 import { type LiveSide, Together } from './together';
 import { Dialog, RefreshButton, Switch, button, field, goLive, link, money, plural, primary, tone } from './ui';
@@ -82,6 +82,7 @@ type Ask =
   | { kind: 'name'; title: string; action: string; name: string; settings: Settings; market: PresetMarket; rename?: Preset; from?: Preset; /** Asked from the list: what is open stays open. */ stay?: boolean; /** A name already used there is synced (overwritten), not refused. */ sync?: boolean }
   | { kind: 'live'; preset: Preset; settings: Settings; unsaved: boolean }
   | { kind: 'update'; preset: Preset }
+  | { kind: 'updateAll' }
   | { kind: 'delete'; preset: Preset };
 
 /** A hairline along the top of the results while a replay runs: it takes no room, and stays in sight when scrolled. */
@@ -307,6 +308,21 @@ export function ArStrategyPage() {
     else void act(() => store$.setLive(p, false), offNote(live, p));
   };
 
+  /** The live presets here that were saved with other settings since they went live. */
+  const behind = mine.filter((p) => liveOf(p)?.outdated);
+  /** Makes the saved version of each live; one that fails does not stop the others. */
+  const updateAll = (list: Preset[]) => act(async () => {
+    const failed: string[] = [];
+    for (const p of list) {
+      try {
+        await store$.setLive(p, true);
+      } catch (e) {
+        failed.push(`“${p.name}”: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (failed.length) throw new Error(`${list.length - failed.length} of ${plural(list.length, 'live preset')} updated. Not updated: ${failed.join('; ')}`);
+  }, `${plural(list.length, 'live preset')} updated to the saved version.`);
+
   const liveCount = live?.lives.length ?? 0;
   const liveHere = selected && liveOf(selected);
   const outdated = !!liveHere && liveHere.outdated;
@@ -489,7 +505,18 @@ export function ArStrategyPage() {
           )}
           {together ? (
             <>
-              <h2 className="text-[18px] font-bold text-white">All live presets</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-[18px] font-bold text-white">All live presets</h2>
+                <button
+                  type="button"
+                  disabled={busy || !canTrade || !behind.length}
+                  title={behind.length ? `Saved since they went live: ${behind.map((p) => p.name).join(', ')}. Shows what will change first.` : 'Every live preset already trades its saved version'}
+                  onClick={() => setAsk({ kind: 'updateAll' })}
+                  className={behind.length ? goLive : button}
+                >
+                  {behind.length ? `Update live (${behind.length})…` : 'Live is up to date'}
+                </button>
+              </div>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#9598a1]">
                 <label htmlFor="ar-days">Replayed over</label>
                 {pickDays}
@@ -648,6 +675,16 @@ export function ArStrategyPage() {
           busy={busy}
           onClose={() => setAsk(null)}
           onGo={() => void act(() => store$.setLive(ask.preset, true), `The saved version of “${ask.preset.name}” is now live.`)}
+        />
+      )}
+      {ask?.kind === 'updateAll' && (
+        <UpdateAllLive
+          items={behind.map((p) => ({ preset: p, running: liveOf(p), changed: changes(arDefaults(market), full(liveOf(p)?.cfg ?? {}), full(p.settings)) }))}
+          unsaved={mine.filter((p) => liveOf(p) && unsavedOf(p)).map((p) => p.name)}
+          live={live}
+          busy={busy}
+          onClose={() => setAsk(null)}
+          onGo={(list) => void updateAll(list)}
         />
       )}
       {ask?.kind === 'delete' && (

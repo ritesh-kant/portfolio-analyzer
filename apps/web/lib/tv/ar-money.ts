@@ -1,9 +1,9 @@
-import { type CostBreakdown, roundTripCost } from './strategy-tester.ts';
+import { type CostBreakdown, grossPoints, tradeCost } from './strategy-tester.ts';
 
 /**
  * Money view of one AR paper trade for the /ar-auto review: what the position was worth, what it earned gross, every
  * charge itemised, and what is left net. The trader books gross only (ar-trader/core.ts), so the charges are worked out
- * here with the Strategy Tester's own model (`roundTripCost`): ₹20 brokerage a side + STT, exchange, SEBI, stamp duty
+ * here with the Strategy Tester's own model (`tradeCost`): ₹20 brokerage a side + STT, exchange, SEBI, stamp duty
  * and GST for NSE futures; no slippage (a paper fill is already at the price it was booked at).
  */
 
@@ -15,6 +15,8 @@ export interface MoneyTrade {
   pnl: number | null;
   pointValue?: number;
   currency?: string;
+  /** A second lot of `qty` taken at the target; it leaves with the first and pays its own charges. */
+  add?: { price: number };
   status: string;
 }
 
@@ -41,16 +43,20 @@ export function tradeMoney(t: MoneyTrade): TradeMoney | null {
   const cfg = nse
     ? { instrument: 'NSEFUT', contracts: 1, commission: null, slipTicks: 0, lot: t.qty }
     : { instrument: 'NQ', contracts: t.qty, commission: null, slipTicks: 0 };
-  const charges = roundTripCost(cfg, t.dir, t.entry, t.exit);
-  const invested = t.entry * t.qty * pv;
+  const charges = tradeCost(cfg, { dir: t.dir, entry: t.entry, add: t.add }, t.exit);
+  const invested = (t.entry + (t.add?.price ?? 0)) * t.qty * pv;
   return { invested, margin: invested * MARGIN_RATE, gross: t.pnl, charges, net: t.pnl - charges.total, netPct: invested > 0 ? ((t.pnl - charges.total) / invested) * 100 : 0 };
+}
+
+/** What a filled trade makes at `price`, before charges; 0 without a fill. */
+export function grossAt(t: Pick<MoneyTrade, 'dir' | 'qty' | 'entry' | 'pointValue' | 'add'>, price: number): number {
+  return t.entry == null ? 0 : grossPoints({ dir: t.dir, entry: t.entry, add: t.add }, price) * t.qty * (t.pointValue ?? 1);
 }
 
 /** What an open trade would make if it were closed at `price`, with the same charges as a closed one; null when it is not open. */
 export function openMoney(t: MoneyTrade, price: number): TradeMoney | null {
   if (t.status !== 'open' || t.entry == null) return null;
-  const pnl = (price - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty * (t.pointValue ?? 1);
-  return tradeMoney({ ...t, status: 'closed', exit: price, pnl });
+  return tradeMoney({ ...t, status: 'closed', exit: price, pnl: grossAt(t, price) });
 }
 
 export interface MoneySum {

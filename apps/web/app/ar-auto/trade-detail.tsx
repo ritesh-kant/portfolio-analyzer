@@ -91,7 +91,8 @@ export function TradeDetail({ trade: listed, onOpen }: { trade: BookedTrade; onO
     ['Exit', px(t.exit)],
     ['Stop', px(t.stop)],
     ['Target', px(t.target)],
-    ['Quantity', `${t.qty} (${t.lots} lot${t.lots === 1 ? '' : 's'})`],
+    ['Quantity', `${t.add ? '2 × ' : ''}${t.qty} (${t.add ? '2 × ' : ''}${t.lots} lot${t.lots === 1 ? '' : 's'})`],
+    ...(t.add ? [['Added at', px(t.add.price)] as [string, string]] : []),
     ...(t.entryTime != null && t.exitTime != null ? [['In the trade', lasted((t.exitTime - t.entryTime) * 1000)] as [string, string]] : []),
   ];
   return (
@@ -185,7 +186,7 @@ function LogAndSettings({ t, loading }: { t: BookedTrade; loading: boolean }) {
   if (loading) return loadingText;
   const s = t.settings;
   const settings: [string, string | number][] = [
-    ['Quantity', `${t.qty} (${t.lots} lot${t.lots === 1 ? '' : 's'})`],
+    ['Quantity', `${t.add ? '2 × ' : ''}${t.qty} (${t.add ? '2 × ' : ''}${t.lots} lot${t.lots === 1 ? '' : 's'})`],
     ['Footprint', t.flow ? (t.flow.source === 'ticks' ? 'recorded ticks' : 'estimated') : '–'],
     ['Order flow', s.flowRule],
     ['Entry', s.entry],

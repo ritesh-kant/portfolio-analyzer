@@ -21,7 +21,7 @@ import { bucketStart } from '../lib/tv/futures-live.ts';
 import { NEW_YORK, deltaByKey, deltaWindow, isDeltaKey } from '../lib/tv/delta-market.ts';
 import { usDst } from '../lib/tv/mcx-hours.ts';
 import { stackedZones } from '../lib/tv/stacked-imbalance.ts';
-import { costPoints } from '../lib/tv/strategy-tester.ts';
+import { costPoints, grossPoints } from '../lib/tv/strategy-tester.ts';
 import { wallClock } from '../lib/tv/timeframes.ts';
 import { type TickFootprint, type TickSeries, buildTickFootprints, mergeFootprints, volumeSteps, withoutRecovered, withoutSpreadVolume } from '../lib/tv/tick-footprint.ts';
 import type { Bar, FootprintCandle } from '../lib/tv/types';
@@ -158,9 +158,9 @@ export function resolveCfg(saved: Partial<ArStrategyCfg> | null | undefined, kee
   // (a saved preset made live keeps its rule: the operator chose it on purpose, 2026-12-17)
   const flowRule = (rest.flowRule === 'range' || rest.flowRule === 'range2' || rest.flowRule === 'minute') && !keepFlowRule ? 'tree' : rest.flowRule;
   // a control or preset saved before the nested location model (2026-12-19) keeps its old locations (`migrateLocations`)
-  // the trader books one fixed quantity and takes the target: `afterTarget` is for the chart and replay (2026-12-30), and so is
-  // `stations`, which moves the stop inside a candle
-  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off', afterTarget: 'exit', stations: 'off' };
+  // `stations`, which moves the stop inside a candle, is for the chart and replay only (2026-12-30); what happens at the
+  // target (`afterTarget`) is each preset's own (2027-01-02)
+  return { ...arStrategyDefaults(NSE_TZ), ...migrateLocations(rest), ...(flowRule ? { flowRule } : {}), footprint: 'ticks', continuation: 'off', stations: 'off' };
 }
 
 export interface Run {
@@ -338,7 +338,7 @@ export type BookStatus = 'working' | 'open' | 'closed' | 'cancelled';
 export interface BookEvent {
   /** When the service saw it (ms; virtual clock in a replay). */
   at: number;
-  kind: 'order' | 'fill' | 'stop' | 'exit' | 'cancel' | 'revised' | 'vanished';
+  kind: 'order' | 'fill' | 'stop' | 'target' | 'exit' | 'cancel' | 'revised' | 'vanished';
   price?: number;
   text: string;
 }
@@ -375,6 +375,10 @@ export interface BookedTrade {
   stopNow: number;
   target: number;
   stopMoves: { time: number; price: number; why: StopMove['why'] }[];
+  /** `afterTarget` 'keep' / 'add': the candle (unix s) that reached the target. From then on only its stop and the flat time end it. */
+  keptFrom?: number;
+  /** `afterTarget: 'add'`: the second lot of `qty`, taken at the target. It leaves with the first; `points` holds both. */
+  add?: { time: number; price: number };
   exitTime: number | null;
   exit: number | null;
   outcome: ArTrade['outcome'] | 'cancelled' | null;
@@ -470,10 +474,11 @@ export interface OwnExit {
  * the strategy no longer shows (`droppedFrom`), whose exits would otherwise never come: the stop as it stood, the
  * target, and the flat time (at the close of the 5-minute candle that reaches it, or at that minute with `flatExact`).
  * As the strategy does it, the stop wins a minute that reaches both, and a gap through a level fills at the open. A
- * runner (its target already reached before it was dropped) has only its stop and the flat time left.
+ * runner, or a trade kept past its target (reached before it was dropped), has only its stop and the flat time left. One
+ * that had not reached it takes the profit there, whatever `afterTarget` says: nobody follows it any more.
  */
 export function exitOf(
-  t: Pick<BookedTrade, 'dir' | 'entryRule' | 'entryTime' | 'stop' | 'target' | 'stopMoves' | 'droppedFrom'>,
+  t: Pick<BookedTrade, 'dir' | 'entryRule' | 'entryTime' | 'stop' | 'target' | 'stopMoves' | 'droppedFrom' | 'keptFrom'>,
   minutes: Bar[],
   cfg: Pick<ArStrategyCfg, 'windowStart' | 'windowEnd' | 'flatAt' | 'flatExact'>,
   timeZone: string,
@@ -491,16 +496,19 @@ export function exitOf(
   const reached = (m: Bar) => (long ? m.high >= t.target : m.low <= t.target);
   const runner = minutes.some((m) => m.time >= start && m.time < from && reached(m));
   let last: Bar | null = null;
+  let passed = false; // a minute before this one reached the target
   for (const m of minutes) {
     if (m.time < start || m.time + 60 > flat) continue;
     last = m;
+    const after = passed;
+    passed ||= reached(m);
     if (m.time < from) continue;
-    // a move decided at a candle's close is in force from the next candle
-    const move = t.stopMoves.filter((x) => x.time + CANDLE_SECS <= m.time).at(-1);
+    // a move decided at a candle's close is in force from the next candle; the one made at the target, from there on
+    const move = t.stopMoves.filter((x) => x.time + CANDLE_SECS <= m.time || (x.why === 'after' && after && x.time <= m.time)).at(-1);
     const stop = move?.price ?? t.stop;
     const time = bucketStart(m.time, CANDLE_SECS);
-    if (long ? m.low <= stop : m.high >= stop) return { time, price: long ? Math.min(stop, m.open) : Math.max(stop, m.open), outcome: move?.why ?? 'stop' };
-    if (!runner && reached(m)) return { time, price: long ? Math.max(t.target, m.open) : Math.min(t.target, m.open), outcome: 'target' };
+    if (long ? m.low <= stop : m.high >= stop) return { time, price: long ? Math.min(stop, m.open) : Math.max(stop, m.open), outcome: t.keptFrom != null && after ? 'after' : (move?.why ?? 'stop') };
+    if (!runner && t.keptFrom == null && reached(m)) return { time, price: long ? Math.max(t.target, m.open) : Math.min(t.target, m.open), outcome: 'target' };
   }
   // the flat time: at its last minute's close, or the last one before it when that minute never came
   const done = last != null && (last.time + 60 === flat || nowS >= flat + 60);
@@ -651,7 +659,7 @@ export class Book {
         touch(t, { kind: 'order', price: tr.entry, text: `${tr.dir === 'long' ? 'buy' : 'sell'} ${t.qty} @ ${tr.entry.toFixed(2)} (${tr.entryRule})` });
       }
       delete t.droppedFrom; // shown again: the strategy follows it
-      const was = { status: t.status, exit: t.exit, outcome: t.outcome, moves: t.stopMoves.length };
+      const was = { status: t.status, exit: t.exit, outcome: t.outcome, moves: t.stopMoves.length, kept: t.keptFrom };
       // A flat-time exit is "the close of the candle that reaches the flat time". While that candle is still forming
       // its last price is not its close: booking (and alerting) it would be provisional, and every later tick revises
       // it (TCS 2026-12-21: alerted WON +₹151 at 2511.80, settled at 2510.90 = LOST −₹52). Stop and target exits are
@@ -669,8 +677,14 @@ export class Book {
       t.entry = tr.entry;
       t.stop = tr.stop;
       t.target = tr.target;
-      // a move decided at the close of the still-forming candle is not decided yet (and applies only from the next one)
-      const moves = tr.stopMoves.filter((m) => m.index <= lastDone);
+      // a move decided at the close of the still-forming candle is not decided yet (and applies only from the next one);
+      // the one made when price reaches the target is in force at once
+      const moves = tr.stopMoves.filter((m) => m.index <= lastDone || m.why === 'after');
+      const keptFrom = timeAt(bars, tr.kept ?? null);
+      if (keptFrom != null) t.keptFrom = keptFrom;
+      else delete t.keptFrom;
+      if (tr.add) t.add = { time: bars[tr.add.index]!.time, price: tr.add.price };
+      else delete t.add;
       t.stopMoves = moves.map((m) => ({ time: bars[m.index]!.time, price: m.price, why: m.why }));
       t.stopNow = settled ? tr.stopNow : (moves.at(-1)?.price ?? tr.stop);
       t.exitTime = settled ? (tr.exitAt ?? timeAt(bars, tr.exitIndex)) : null;
@@ -685,6 +699,8 @@ export class Book {
         if (t.liveFillAt == null) t.liveFillAt = ctx.nowMs;
         touch(t, { kind: 'fill', price: tr.entry, text: `filled ${t.dir} ${t.qty} @ ${tr.entry.toFixed(2)}` });
       }
+      if (t.keptFrom != null && was.kept == null)
+        touch(t, t.add ? { kind: 'target', price: t.add.price, text: `target reached: ${t.dir === 'long' ? 'bought' : 'sold'} ${t.qty} more @ ${t.add.price.toFixed(2)}` } : { kind: 'target', price: t.target, text: 'target reached: the trade is kept' });
       for (const m of t.stopMoves.slice(was.moves)) touch(t, { kind: 'stop', price: m.price, text: `stop → ${m.price.toFixed(2)} (${m.why})` });
       if (t.status === 'closed' && was.status !== 'closed') {
         if (t.liveExitAt == null) t.liveExitAt = ctx.nowMs;
@@ -716,7 +732,7 @@ export class Book {
         }
         const x = run.minutes && run.timeZone ? exitOf(t, run.minutes, ctx.cfg, run.timeZone, Math.floor(ctx.nowMs / 1000)) : null;
         if (x && t.entry != null) {
-          const points = (x.price - t.entry) * (t.dir === 'long' ? 1 : -1);
+          const points = grossPoints({ dir: t.dir, entry: t.entry, add: t.add }, x.price);
           Object.assign(t, { status: 'closed', exitTime: x.time, exit: x.price, outcome: x.outcome, points, r: points / Math.abs(t.entry - t.stop), pnl: points * t.qty * (t.pointValue ?? 1) });
           t.liveExitAt ??= ctx.nowMs;
           touch(t, { kind: 'exit', price: x.price, text: `${x.outcome} @ ${x.price.toFixed(2)}: ${fmtPts(points)} pts, ${t.currency ?? '₹'}${fmtInr(t.pnl)}` });
@@ -763,7 +779,7 @@ export function accountView(trades: BookedTrade[], initial: number, price: numbe
   const mine = (t: BookedTrade) => market == null || (t.market ?? 'NIFTY') === market;
   const open = trades.find((t) => t.status === 'open' && mine(t)) ?? null;
   const working = trades.find((t) => t.status === 'working' && mine(t)) ?? null;
-  const unrealized = open && open.entry != null && price != null ? (price - open.entry) * (open.dir === 'long' ? 1 : -1) * open.qty * (open.pointValue ?? 1) : 0;
+  const unrealized = open && open.entry != null && price != null ? grossPoints({ dir: open.dir, entry: open.entry, add: open.add }, price) * open.qty * (open.pointValue ?? 1) : 0;
   return {
     initial,
     realized,
@@ -785,7 +801,10 @@ export function crosses(book: Book, price: number, day: string): boolean {
     if (t.day !== day) continue;
     const long = t.dir === 'long';
     if (t.status === 'working' && (long ? price <= t.limit : price >= t.limit)) return true;
-    if (t.status === 'open' && (long ? price <= t.stopNow || price >= t.target : price >= t.stopNow || price <= t.target)) return true;
+    if (t.status !== 'open') continue;
+    if (long ? price <= t.stopNow : price >= t.stopNow) return true;
+    // kept past the target: it waits for its stop only
+    if (t.keptFrom == null && (long ? price >= t.target : price <= t.target)) return true;
   }
   return false;
 }

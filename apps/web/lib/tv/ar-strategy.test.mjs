@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { AR_STRATEGY_DEFAULTS, arStrategyDefaults, arSummary, bigTradesByCandle, fillRatioOf, makeFailureLeg, mergeZoneRuns, migrateLocations, runArStrategy, tradeClock } from './ar-strategy.ts';
 import { wallZoneEdge } from './gamma-history.ts';
 import { choppiness } from './ar.ts';
+import { ema } from './indicators.ts';
 import { COST_DEFAULTS, costPoints, tradeResults } from './strategy-tester.ts';
 
 const TZ = 'America/New_York';
@@ -1599,6 +1600,38 @@ test('afterTarget: the new stop hit later in the same candle ends the trade ther
   const closed = past([[0, 2.5, -0.3, -0.2], [-0.2, 3, -0.3, 2.9]]).take({ afterTarget: 'add' });
   assert.equal(closed.outcome, 'after');
   assert.equal(closed.exitIndex, closed.add.index);
+});
+
+test('afterTargetTrail: off by default, and nothing without a trade kept past its target', () => {
+  assert.equal(AR_STRATEGY_DEFAULTS.afterTargetTrail, 'off');
+  const { take } = past([[0, 1.5, -0.2, 1.4], [1.4, 2.5, 1.3, 2.4], [2.4, 4, 2.3, 3.9], [3.9, 6, 3.8, 5.9]]);
+  assert.deepEqual(take({ afterTargetTrail: 'ema9' }), take({}), 'the target still takes the profit');
+  assert.deepEqual(take({ afterTarget: 'keep', afterTargetTrail: 'odd' }), take({ afterTarget: 'keep' }), 'an odd value = off');
+});
+
+test('afterTargetTrail: from the target on the stop rests on the EMA of the last completed candle, and only tightens', () => {
+  const up = [[0, 1.5, -0.2, 1.4], [1.4, 2.5, 1.3, 2.4], [2.4, 4, 2.3, 3.9], [3.9, 6, 3.8, 5.9], [5.9, 8, 5.8, 7.9], [7.9, 10, 7.8, 9.9]];
+  const { take, bars, entryIndex, e } = past([...up, [9.9, 10, -3, -2.5], [-2.5, -2, -3, -2.5]]);
+  const closes = bars.map((b) => b.close);
+  const exits = {};
+  for (const [afterTargetTrail, n] of [['ema9', 9], ['ema21', 21]]) {
+    const line = ema(closes, n);
+    const t = take({ afterTarget: 'keep', afterTargetTrail });
+    const moves = t.stopMoves.filter((m) => m.why === 'trail');
+    assert.ok(moves.length >= 2, `${n}: ${moves.length} moves`);
+    assert.ok(moves.every((m) => m.index >= entryIndex + 2), 'never before the target, reached on the second candle');
+    for (const m of moves) near(m.price, line[m.index], `${n} EMA`);
+    for (let k = 1; k < t.stopMoves.length; k++) assert.ok(t.stopMoves[k].price > t.stopMoves[k - 1].price, 'only tightens');
+    assert.ok(t.stopMoves.every((m) => m.price >= e - 1e-9), 'never below the stop the target set');
+    assert.equal(t.outcome, 'after');
+    assert.equal(t.exitIndex, entryIndex + 7);
+    near(t.exit, line[entryIndex + 6], 'out at the line as it stood before the exit candle');
+    exits[n] = t.exit;
+    // nothing later than the candle itself is read
+    const cut = runAr(bars.slice(0, entryIndex + 6), { timeZone: TZ, chartSecs: H, cfg: { ...ALL_DAY, entry: 'close', breakeven: 0, trail: 'off', targetR: 2.2, afterTarget: 'keep', afterTargetTrail } }).trades[0];
+    assert.deepEqual(cut.stopMoves, t.stopMoves.filter((m) => m.index < entryIndex + 6));
+  }
+  assert.ok(exits[9] > exits[21], 'the 9 EMA is closer to price');
 });
 
 test('afterTarget wins over the older runner', () => {

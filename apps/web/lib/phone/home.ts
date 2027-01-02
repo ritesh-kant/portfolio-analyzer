@@ -5,7 +5,7 @@ import type { Heartbeat } from '../../ar-trader/store.ts';
 import { AR_AUTO_STALE_MS } from '../tv/ar-auto.ts';
 import { STEPS } from '../tv/ar-strategy.ts';
 import type { Located } from '../tv/ar-location.ts';
-import { tradeMoney } from '../tv/ar-money.ts';
+import { grossAt, tradeMoney } from '../tv/ar-money.ts';
 import { type PhoneTag, locationTag } from './tag.ts';
 
 /**
@@ -123,7 +123,7 @@ export function buildHome(a: { trades: HomeTrade[]; beats: HomeBeat[]; enabled: 
         name: t.market,
         text: `Open ${t.dir}, before charges`,
         tag: locationTag(t),
-        pnl: price == null ? null : (price - entry) * (t.dir === 'long' ? 1 : -1) * t.qty * (t.pointValue ?? 1),
+        pnl: price == null ? null : grossAt(t, price),
         price,
         stop: t.stopNow,
         target: t.target,

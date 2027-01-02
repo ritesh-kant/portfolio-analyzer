@@ -1,7 +1,7 @@
 'use client';
 
 import type { ArStrategyCfg } from '../../lib/tv/ar-strategy';
-import { refusedLive, untestedLive } from '../../lib/tv/ar-shared';
+import { goesPastTarget, refusedLive, untestedLive } from '../../lib/tv/ar-shared';
 import { SETTING } from '../tv/setting-names';
 import { Dialog, button, caution, plural, primary } from './ui';
 import { type LiveState, type Preset, idOf } from './use-ar-presets';
@@ -51,6 +51,7 @@ export function UpdateLive({ preset, running, changed, unsaved, live, busy, onGo
       </p>
       {unsaved && <p className="mt-2 text-[#f5a623]">Your unsaved changes are not included. Save them first if you want them live.</p>}
       {live && !live.enabled && <p className="mt-2 text-[#f5a623]">“Take new trades” is off on AR auto, so nothing is traded until you turn it on.</p>}
+      <TakesProfit live={live} names={goesPastTarget(preset.settings) ? [preset.name] : []} />
       {refused ? <p className="mt-2 text-[#f5a623]">{refused}</p> : untested.length > 0 && <Untested keys={untested} />}
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" onClick={onClose} className={button}>Cancel</button>
@@ -58,6 +59,64 @@ export function UpdateLive({ preset, running, changed, unsaved, live, busy, onGo
       </div>
     </Dialog>
   );
+}
+
+/** Asked before every live preset saved since it went live is switched to its saved version. */
+export function UpdateAllLive({ items, unsaved, live, busy, onGo, onClose }: {
+  /** The live presets that are behind; `changed` = what differs, live → saved. */
+  items: { preset: Preset; running: LiveState['lives'][number] | undefined; changed: string[] }[];
+  /** Live presets with edits on screen that are not in their saved version. */
+  unsaved: string[];
+  live: LiveState | null;
+  busy: boolean;
+  /** Called with those that may go live. */
+  onGo: (presets: Preset[]) => void;
+  onClose: () => void;
+}) {
+  const ready = items.filter((i) => refusedLive(i.preset.settings) == null).map((i) => i.preset);
+  const untested = [...new Set(ready.flatMap((p) => untestedLive(p.settings)))];
+  return (
+    <Dialog title={ready.length ? `Update ${plural(ready.length, 'live preset')}?` : 'No live preset can be updated'} onClose={onClose}>
+      <p className="mt-2 leading-relaxed">
+        {ready.length
+          ? 'The live trader switches each to its saved version, within about 10 seconds if it is running.'
+          : 'Their saved versions use settings the live trader can’t trade. They stay live with their older versions until you change that.'}
+      </p>
+      <ul className="mt-3 max-h-64 space-y-3 overflow-auto rounded-md bg-[#131722] px-3 py-2 text-[12px]">
+        {items.map(({ preset, running, changed }) => {
+          const refused = refusedLive(preset.settings);
+          return (
+            <li key={idOf(preset)}>
+              <h3 className="text-[13px] font-semibold text-white">{preset.name}</h3>
+              {running && <p className="text-[#9598a1]">{appliedOn(running.appliedAt)} → {appliedOn(preset.updatedAt)}</p>}
+              {refused ? <p className="mt-1 text-[#f5a623]">Skipped. {refused}</p> : (
+                <ul className="mt-1 space-y-1">{changed.map((c) => <li key={c}>{c}</li>)}</ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {ready.length > 0 && (
+        <p className="mt-3 leading-relaxed">
+          Only setups confirmed after the switch use the new settings. A trade already open keeps the settings it was taken with until it exits.
+        </p>
+      )}
+      {unsaved.length > 0 && <p className="mt-2 text-[#f5a623]">Unsaved changes are not included: {unsaved.join(', ')}. Save them first if you want them live.</p>}
+      {live && !live.enabled && <p className="mt-2 text-[#f5a623]">“Take new trades” is off on AR auto, so nothing is traded until you turn it on.</p>}
+      <TakesProfit live={live} names={ready.filter((p) => goesPastTarget(p.settings)).map((p) => p.name)} />
+      {untested.length > 0 && <Untested keys={untested} />}
+      <div className="mt-5 flex justify-end gap-2">
+        <button type="button" onClick={onClose} className={button}>Cancel</button>
+        <button type="button" disabled={busy || !ready.length} onClick={() => onGo(ready)} className={caution}>Update live</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Said while the deployed trader cannot go on past a target yet, which these presets ask for. */
+function TakesProfit({ live, names }: { live: LiveState | null; names: string[] }) {
+  if (!live || live.pastTarget || !names.length) return null;
+  return <p className="mt-2 text-[#f5a623]">The trader that last ran always takes the profit at the target. Until the new version is deployed and has run, it does so for {names.join(', ')} too.</p>;
 }
 
 function Untested({ keys }: { keys: string[] }) {
@@ -92,6 +151,7 @@ export function GoLive({ preset, settings, unsaved, live, busy, onGo, onClose }:
       {live?.trader === 'one' && first && idOf(first) !== idOf(preset) && (
         <p className="mt-2 text-[#f5a623]">The trader now deployed follows only {first.name}. This one starts once the new version is deployed.</p>
       )}
+      <TakesProfit live={live} names={goesPastTarget(settings) ? [preset.name] : []} />
       {refused ? <p className="mt-2 text-[#f5a623]">{refused}</p> : untested.length > 0 && <Untested keys={untested} />}
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" onClick={onClose} className={button}>Cancel</button>

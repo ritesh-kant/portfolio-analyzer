@@ -1,6 +1,6 @@
 import type { BookedTrade } from '../../ar-trader/core.ts';
 import { ENDED } from '../../ar-trader/push-text.ts';
-import { tradeMoney } from '../tv/ar-money.ts';
+import { grossAt, tradeMoney } from '../tv/ar-money.ts';
 import { type PhoneTag, locationTag } from './tag.ts';
 import { type PlainStep, plainSteps } from './words.ts';
 
@@ -66,7 +66,7 @@ export function buildTrade(t: TradeDoc, price: number | null = null): TradeView 
     dir: t.dir,
     net: m?.net ?? null,
     charges: m?.charges.total ?? null,
-    open: t.status === 'open' && price != null ? (price - t.entry) * (t.dir === 'long' ? 1 : -1) * t.qty * (t.pointValue ?? 1) : null,
+    open: t.status === 'open' && price != null ? grossAt(t, price) : null,
     entry: t.entry,
     entryTime: t.entryTime,
     entryAt: t.liveFillAt ?? t.entryTime * 1000,

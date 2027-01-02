@@ -8,7 +8,7 @@ import { type PresetMarket, presetId } from '../../lib/tv/ar-presets';
 
 /** How /ar-auto names what a booked trade carries. */
 
-const OUTCOMES: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', time: 'End of day' };
+const OUTCOMES: Record<string, string> = { target: 'Target', stop: 'Stop', breakeven: 'Breakeven', trail: 'Trailing stop', after: 'Stop after the target', time: 'End of day' };
 export const outcomeOf = (t: BookedTrade) =>
   t.status === 'open' ? 'Open' : t.status === 'working' ? 'Order waiting' : t.status === 'cancelled' ? 'Cancelled' : (OUTCOMES[t.outcome ?? ''] ?? 'Closed');
 

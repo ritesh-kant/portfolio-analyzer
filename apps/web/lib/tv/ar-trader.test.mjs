@@ -8,8 +8,9 @@ import { checkSession } from '../../ar-trader/replay-check.ts';
 import { controlCfg } from '../../ar-trader/store.ts';
 import { alertText, daySummary } from '../../ar-trader/telegram.ts';
 import { Trader } from '../../ar-trader/trader.ts';
-import { CHART_ONLY_KEYS, cleanCfg, refusedLive, untestedLive } from './ar-shared.ts';
+import { CHART_ONLY_KEYS, cleanCfg, goesPastTarget, refusedLive, untestedLive } from './ar-shared.ts';
 import { arAutoStatusLine } from './ar-auto.ts';
+import { openMoney, tradeMoney } from './ar-money.ts';
 
 // The AR auto paper trader (apps/web/ar-trader/): feed decoding, candles, the paper book and the replay check.
 // The end-to-end check on real sessions is `node ar-trader/main.ts --replay DAY` + `ar-trader/replay-check.ts`.
@@ -412,13 +413,16 @@ test('ar-trader live preset: its settings win over the chart\u2019s; without one
   assert.equal(resolveCfg({ flowRule: 'range' }, true).flowRule, 'range');
 });
 
-test('afterTarget is for the chart and replay only: the trader always takes the target, and such a preset cannot go live', () => {
-  for (const keep of [false, true]) assert.equal(resolveCfg({ afterTarget: 'add', targetR: 2.2 }, keep).afterTarget, 'exit');
-  assert.equal(refusedLive({}), null);
-  assert.equal(refusedLive({ runner: true, afterTarget: 'exit' }), null);
-  assert.match(refusedLive({ afterTarget: 'add' }), /second lot/);
-  assert.match(refusedLive({ afterTarget: 'keep' }), /keeps the trade/);
-  for (const k of ['afterTarget', 'afterTargetStop', 'afterTargetStopR']) assert.ok(CHART_ONLY_KEYS.includes(k), k);
+test('afterTarget: every preset keeps its own choice at the target when it goes live; the chart\u2019s own edits never bring one', () => {
+  for (const afterTarget of ['exit', 'keep', 'add']) {
+    const own = { afterTarget, afterTargetStop: 'costs', afterTargetTrail: 'ema9' };
+    const run = resolveCfg(own, true);
+    assert.deepEqual([run.afterTarget, run.afterTargetStop, run.afterTargetTrail], [afterTarget, 'costs', 'ema9']);
+    assert.equal(refusedLive(own), null);
+    assert.equal(goesPastTarget(own), afterTarget !== 'exit');
+  }
+  assert.equal(resolveCfg(null).afterTarget, 'exit');
+  for (const k of ['afterTarget', 'afterTargetStop', 'afterTargetStopR', 'afterTargetTrail']) assert.ok(CHART_ONLY_KEYS.includes(k), k);
 });
 
 test('stations is for the chart and replay only: the trader never moves the stop at a level, and such a preset cannot go live', () => {
@@ -700,6 +704,49 @@ test('ar-trader book: a dropped trade is closed at the flat time; one the strate
   assert.equal(back.t.status, 'open', 'its exits are the strategy\u2019s again');
 });
 
+test('ar-trader book: a trade kept past its target has its new stop at once, waits only for that, and ends there', () => {
+  const book = new Book();
+  const see = (n, formingLast, t) => book.apply(fakeRun({ n, formingLast, trades: [trade(t)] }), ctx()).changes.flatMap((c) => c.events.map((e) => e.kind));
+  see(5, false, {});
+  const t = book.list()[0];
+  assert.equal(crosses(book, 106, DAY), true, 'the target is waited for');
+  // candle 5 is still forming when price reaches the target; the trail it proposes is not decided before its close
+  const kept = { kept: 5, stopNow: 101, stopMoves: [{ index: 5, price: 100, why: 'after' }, { index: 5, price: 101, why: 'trail' }] };
+  assert.deepEqual(see(6, true, kept), ['target', 'stop']);
+  assert.deepEqual([t.status, t.keptFrom, t.stopNow, t.add], ['open', OPEN + 1500, 100, undefined]);
+  assert.equal(crosses(book, 110, DAY), false, 'past the target nothing waits above');
+  assert.equal(crosses(book, 100, DAY), true);
+  assert.deepEqual(see(6, false, kept), ['stop']);
+  assert.equal(t.stopNow, 101);
+  assert.deepEqual(see(8, true, { ...kept, exitIndex: 7, exit: 101, outcome: 'after', points: 1, r: 0.5 }), ['exit']);
+  assert.deepEqual([t.status, t.outcome, t.pnl], ['closed', 'after', 65]);
+  assert.match(alertText(t, t.events.at(-1)), /stopped after the target/);
+});
+
+test('ar-trader book: a second lot at the target counts in the result, the open P&L and the charges', () => {
+  const book = new Book();
+  const added = { kept: 5, add: { index: 5, price: 106 }, stopNow: 100, stopMoves: [{ index: 5, price: 100, why: 'after' }] };
+  const r = book.apply(fakeRun({ n: 6, trades: [trade(added)] }), ctx());
+  const t = book.list()[0];
+  assert.deepEqual(r.changes[0].events.map((e) => e.kind), ['order', 'fill', 'target', 'stop']);
+  assert.deepEqual([t.qty, t.add], [65, { time: OPEN + 1500, price: 106 }]);
+  assert.equal(accountView(book.list(), 500_000, 110).unrealized, (10 + 4) * 65);
+  assert.equal(openMoney(t, 110).gross, (10 + 4) * 65);
+  book.apply(fakeRun({ n: 8, trades: [trade({ ...added, exitIndex: 7, exit: 109, outcome: 'time', points: 9 + 3, r: 6 })] }), ctx());
+  assert.equal(t.pnl, 12 * 65);
+  const m = tradeMoney(t);
+  const one = (entry) => tradeMoney({ ...t, add: undefined, entry });
+  assert.ok(Math.abs(m.charges.total - one(100).charges.total - one(106).charges.total) < 1e-9, 'each lot its own round trip');
+  assert.equal(m.invested, (100 + 106) * 65);
+  // dropped by the strategy after the second lot: both leave at its stop
+  const lost = new Book();
+  lost.apply(fakeRun({ n: 6, trades: [trade(added)] }), ctx({ nowMs: (OPEN + 1800) * 1000 }));
+  const minutes = [...mins(25, [[107, 104]]), ...mins(26, [[107, 104], [107, 104], [107, 104], [107, 104], [103, 99, 102]])];
+  lost.apply({ ...fakeRun({ n: 7 }), minutes, timeZone: 'Asia/Kolkata' }, ctx({ nowMs: (OPEN + 1900) * 1000 }));
+  const d = lost.list()[0];
+  assert.deepEqual([d.status, d.outcome, d.exit, d.points], ['closed', 'after', 100, 0 - 6]);
+});
+
 test('exitOf: moved stops, gaps, runners, the exact flat minute and a missing last minute', () => {
   const t = { dir: 'long', entryRule: 'close', entryTime: OPEN + 600, stop: 98, target: 106, stopMoves: [] };
   const go = (over, minutes, c = {}, nowS = OPEN + 1200) => exitOf({ ...t, ...over }, minutes, { ...cfg, ...c }, 'Asia/Kolkata', nowS);
@@ -711,6 +758,10 @@ test('exitOf: moved stops, gaps, runners, the exact flat minute and a missing la
   assert.equal(go({ dir: 'short', stop: 102, target: 94 }, mins(15, [[95, 93]])).outcome, 'target');
   // the target was reached while the strategy still followed it: a runner, so only the stop and the flat time are left
   assert.equal(go({ droppedFrom: OPEN + 960 }, mins(15, [[107, 105], [108, 106]])), null);
+  // kept past its target: the new stop holds from the minute after the one that got there
+  const after = { droppedFrom: OPEN + 960, keptFrom: OPEN + 900, stopMoves: [{ time: OPEN + 900, price: 100, why: 'after' }] };
+  assert.equal(go(after, mins(15, [[107, 105], [108, 106]])), null);
+  assert.deepEqual(go(after, mins(15, [[107, 105], [106, 99, 102]])), { time: OPEN + 900, price: 100, outcome: 'after' });
   const c = { flatAt: 922, flatExact: true }; // 15:22
   const end = mins(364, [[101, 99, 100], [101, 99, 100.2], [101, 99, 100.4], [101, 99, 100.6]]);
   assert.deepEqual(go({}, end, c), { time: OPEN + 367 * 60, price: 100.4, outcome: 'time' });
